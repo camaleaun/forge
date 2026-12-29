@@ -38,6 +38,7 @@ forge_i18n::Pack g_pack;
 bool g_has_pack = false;
 std::string g_active = "en";
 std::string g_wanted = "en";
+std::string g_chosen;  // the last pick of the user, stored once it applies; empty: none, or Auto
 void (*g_hook)() = nullptr;
 // Tiny lists (at most one entry per language pack): cheaper than std::set.
 std::vector<std::string> g_offline;
@@ -346,7 +347,6 @@ void forget_download(const std::string& tag) {
 
 struct Job {
   std::string tag;
-  bool store_choice;
   bool ok;
   int posted;  // the last per mille handed to the main thread (worker thread only)
 };
@@ -393,7 +393,7 @@ void job_done(void* context) {
   Job* job = static_cast<Job*>(context);
   forget_download(job->tag);
   if (job->ok) {
-    if (g_wanted == job->tag && apply_cached(job->tag) && job->store_choice) store_language(job->tag);
+    if (g_wanted == job->tag && apply_cached(job->tag) && g_chosen == job->tag) store_language(job->tag);
   } else {
     add(g_offline, job->tag);
   }
@@ -401,11 +401,11 @@ void job_done(void* context) {
   notify();
 }
 
-void download_and_apply(const std::string& tag, bool store_choice) {
+void download_and_apply(const std::string& tag) {
   if (has(g_inflight, tag)) return;
   g_inflight.push_back(tag);
   g_permille.push_back(0);
-  platform::run_in_background(job_work, job_done, new Job{tag, store_choice, false, 0});
+  platform::run_in_background(job_work, job_done, new Job{tag, false, 0});
   notify();  // a bar bound to the download shows up at 0%
 }
 
@@ -464,12 +464,13 @@ void start_gui_language() {
   const std::string tag = pick_gui_tag(true);
   g_wanted = tag;
   if (tag == "en" || apply_cached(tag)) return;
-  if (download_allowed()) download_and_apply(tag, false);
+  if (download_allowed()) download_and_apply(tag);
   else add(g_offline, tag);
 }
 
 void choose_language(const std::string& value) {
   std::string tag = value;
+  g_chosen = value;
   if (value.empty()) {
     store_language("");
     tag = pick_gui_tag(false);
@@ -482,7 +483,7 @@ void choose_language(const std::string& value) {
   } else if (apply_cached(tag)) {
     if (!value.empty()) store_language(value);
   } else if (download_allowed() && !has(g_offline, tag)) {
-    download_and_apply(tag, !value.empty());
+    download_and_apply(tag);
     return;  // the hook runs when the download finishes
   } else {
     add(g_offline, tag);

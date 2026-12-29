@@ -60,6 +60,13 @@ describe('given the portable language loader and a fake platform adapter', { ski
     const out = drive([...setup(), 'hook', 'syslang en', 'choose pt-BR', 'active', 'pump', 'active', 'stored', 'cache', 'render Greet']);
     assert.deepEqual(out, ['hook', 'en', 'hook', 'hook', 'hook', 'pt-BR', 'pt-BR', ptName(), 'Cumprimentar']);
   });
+  it('when a language is chosen while its automatic download is already running, then the choice is stored when it ends', () => {
+    const out = drive([...setup(), 'syslang pt-BR', 'start', 'choose en', 'choose pt-BR', 'jobs', 'pump', 'active', 'stored']);
+    assert.deepEqual(out, ['1', 'pt-BR', 'pt-BR']);
+  });
+  it('when the system language is downloaded without a choice, then nothing is stored', () => {
+    assert.deepEqual(drive([...setup(), 'syslang pt-BR', 'start', 'pump', 'active', 'stored']), ['pt-BR', '<auto>']);
+  });
   it('when the download fails, then the language is marked offline and nothing is stored', () => {
     const out = drive([...setup(), 'hook', 'http fail', 'choose pt-BR', 'pump', 'offline pt-BR', 'active', 'stored']);
     assert.deepEqual(out, ['hook', 'hook', 'yes', 'en', '<auto>']);
