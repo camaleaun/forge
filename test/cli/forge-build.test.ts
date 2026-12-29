@@ -4,8 +4,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, stat
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = join(root, 'test/fixtures/hello-app');
 const GENERATED_FILES = [
   'CMakeLists.txt', 'actions.cpp', 'cli_router.cpp', 'cli_surface.hpp', 'dmg', 'forge_app.hpp', 'main.cpp', 'ui_macos.mm',
@@ -67,7 +68,7 @@ describe('given an app with package.json, App.tsx and App.css', () => {
   it('when the target is not supported, then the exit code is 1 and stderr names the target', () => {
     const result = forge('build', '--project', fixture, '--target', 'beos', '--out', out);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /unsupported target "beos" \(supported: macos, linux\)/);
+    assert.match(result.stderr, /unsupported target "beos" \(supported: macos, linux, windows\)/);
   });
 });
 
@@ -106,7 +107,7 @@ describe('given an app with an icon/ folder of glass layers', () => {
     try {
       const result = forge('build', '--project', glassFixture, '--out', target);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(readdirSync(join(target, 'AppIcon.icon'), { recursive: true }).map(String).sort(), ['Assets', 'Assets/background.svg', 'Assets/foreground-1.svg', 'icon.json']);
+      assert.deepEqual(readdirSync(join(target, 'AppIcon.icon'), { recursive: true }).map((name) => String(name).replaceAll('\\', '/')).sort(), ['Assets', 'Assets/background.svg', 'Assets/foreground-1.svg', 'icon.json']);
       assert.ok(readFileSync(join(target, 'CMakeLists.txt'), 'utf8').includes('xcrun actool'));
     } finally {
       rmSync(target, { recursive: true, force: true });
@@ -148,7 +149,7 @@ describe('given an app with several mistakes', () => {
   });
 });
 
-describe('given the bin/forge shim', () => {
+describe('given the bin/forge shim', { skip: process.platform === 'win32' && 'a sh script: Windows uses bin/forge.cmd (forge-cmd.test.ts)' }, () => {
   it('when invoked through a symlink elsewhere on disk, then it still finds the forge sources and builds', () => {
     const bin = mkdtempSync(join(tmpdir(), 'forge-bin-'));
     const target = mkdtempSync(join(tmpdir(), 'forge-bin-out-'));

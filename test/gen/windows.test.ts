@@ -1,0 +1,132 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { generateProject, runtimeFilesFor } from '../../src/gen/index.ts';
+import { generateCmakeWindows } from '../../src/gen/cmake-windows.ts';
+import { generateManifest, generateResources, upgradeCode, windowsVersion } from '../../src/gen/windows-resources.ts';
+import { generateWindowsUi } from '../../src/gen/windows.ts';
+import { ICO_SIZES, buildIco } from '../../src/icon/ico.ts';
+import { decodePng, svgOf } from '../icon/helpers.ts';
+import { helloI18nIr, helloI18nOptions, helloIr, node, serializers, variantsIr } from './helpers.ts';
+import { stepsIr } from './native/steps-irs.ts';
+
+const golden = (folder: string, name: string) => fileURLToPath(new URL(`../golden/${folder}/${name}`, import.meta.url));
+
+describe('given the hello IR and the windows target', () => {
+  const files = generateProject(helloIr(), 'windows');
+  for (const name of ['ui_windows.cpp', 'CMakeLists.txt', 'app.rc', 'app.manifest']) {
+    it(`when generating, then ${name} matches golden/ir-hello-windows`, (t) => {
+      t.assert.fileSnapshot(files.get(name) as string, golden('ir-hello-windows', name), { serializers });
+    });
+  }
+  it('when generating, then there is nothing of the other targets', () => {
+    assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'ui_windows.cpp']);
+  });
+  it('when the runtime files are listed, then the window, the layout and the console are there, and no HTTP', () => {
+    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp']);
+  });
+});
+
+describe('given the hello IR with language packs and the windows target', () => {
+  it('when generating the UI, then it matches golden/ir-hello-i18n-windows/ui_windows.cpp', (t) => {
+    t.assert.fileSnapshot(generateWindowsUi(helloI18nIr(), helloI18nOptions()), golden('ir-hello-i18n-windows', 'ui_windows.cpp'), { serializers });
+  });
+  it('when downloads are possible, then WinHTTP is linked and its adapter copied; a bundled language needs neither', () => {
+    const bundled = helloI18nOptions({ bundle: { tag: 'pt-BR', text: 'x' } });
+    assert.ok(runtimeFilesFor(helloI18nOptions(), 'windows').includes('http_windows.cpp'));
+    assert.ok(!runtimeFilesFor(bundled, 'windows').includes('http_windows.cpp'));
+    assert.match(generateProject(helloI18nIr(), 'windows', { i18n: helloI18nOptions() }).get('CMakeLists.txt') as string, /winhttp/);
+    assert.doesNotMatch(generateProject(helloI18nIr(), 'windows', { i18n: bundled }).get('CMakeLists.txt') as string, /http/);
+  });
+  it('when a language dropdown has no pack to offer, then it is an error', () => {
+    assert.throws(() => generateWindowsUi(helloI18nIr()), /<select language> needs at least one language pack/);
+  });
+});
+
+describe('given @media variants, steps and buttons with colors', () => {
+  it('when a variant changes the layout or the paint, then it becomes a function over the properties, in cascade order', () => {
+    const source = generateWindowsUi(variantsIr());
+    assert.ok(source.includes('w_window_0->variants.push_back({kAuto, 500, kAuto, kAuto, [](Props& p) { p.layout.horizontal = true; p.layout.gap = 4; p.layout.padding = {1, 2, 3, 4}; p.background = rgba(0x102030ff); p.radius = 6; }});'));
+    assert.ok(source.includes('w_window_0->variants.push_back({400, kAuto, kAuto, 300, [](Props& p) { p.layout.gap = 2; }});'));
+    assert.ok(source.includes('p.layout.width = kAuto;'), 'width: auto');
+  });
+  it('when the app has steps, then each one is a page with its size, and a missing side is the root size', () => {
+    const source = generateWindowsUi(stepsIr());
+    assert.ok(source.includes('g_window.add_step(w_first, 420, 180);'));
+    assert.ok(source.includes('g_window.add_step(w_second, 600, 200);'));
+    assert.ok(source.includes('void go_step(StepId id) override'));
+  });
+  it('when a button has a background, then forge draws it; a plain one keeps the look of the system', () => {
+    const ir = helloIr();
+    ir.root.children.push(node('button', 'red', { content: { kind: 'literal', value: 'Red' }, style: { background: '#ff0000ff' } }));
+    const source = generateWindowsUi(ir);
+    assert.ok(source.includes('w_red->custom = true;'));
+    assert.ok(!source.includes('w_button_2->custom'));
+  });
+});
+
+describe('given the version of the app', () => {
+  it('when it becomes a Windows version, then release candidates come in order and before the final one', () => {
+    assert.deepEqual(windowsVersion('0.5.0-rc.1'), [0, 5, 0, 1]);
+    assert.deepEqual(windowsVersion('0.5.0-rc.12+build'), [0, 5, 0, 12]);
+    assert.deepEqual(windowsVersion('0.5.0'), [0, 5, 0, 65535]);
+    assert.deepEqual(windowsVersion('1.2.3-beta'), [1, 2, 3, 0]);
+  });
+  it('when it has a prerelease, then CMake gets the numbers and the file name and the properties the whole version', () => {
+    const ir = helloIr();
+    ir.app.version = '0.5.0-rc.1';
+    const cmake = generateCmakeWindows(ir);
+    assert.ok(cmake.includes('project(hello VERSION 0.5.0 LANGUAGES CXX RC)'));
+    assert.ok(cmake.includes('set(CPACK_PACKAGE_FILE_NAME "hello-0.5.0-rc.1-windows-${FORGE_ARCH}${FORGE_VARIANT_SUFFIX}")'));
+    const rc = generateResources(ir, false);
+    assert.ok(rc.includes('FILEVERSION 0,5,0,1'));
+    assert.ok(rc.includes('VALUE "ProductVersion", "0.5.0-rc.1"'));
+  });
+});
+
+describe('given the resources of a Windows app', () => {
+  it('when the description has quotes and accents, then the script escapes the quotes', () => {
+    assert.ok(generateResources(helloIr(), true, { description: 'A "small" olá' }).includes('VALUE "Comments", "A ""small"" olá"'));
+  });
+  it('when the manifest is read, then it asks for the modern controls, UTF-8, per-monitor DPI and no administrator', () => {
+    const manifest = generateManifest('local.forge.hello');
+    for (const text of ['Microsoft.Windows.Common-Controls', '>UTF-8</activeCodePage>', '>PerMonitorV2</dpiAwareness>', 'level="asInvoker"', 'name="local.forge.hello"']) assert.ok(manifest.includes(text), text);
+  });
+  it('when the app has an icon, then app.ico holds a PNG of every size and app.rc refers to it', () => {
+    const ico = Buffer.from(buildIco(svgOf('<rect width="100" height="100" fill="orange"/>')));
+    assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, ICO_SIZES.length]);
+    ICO_SIZES.forEach((size, index) => {
+      const at = 6 + 16 * index;
+      const [length, offset] = [ico.readUInt32LE(at + 8), ico.readUInt32LE(at + 12)];
+      assert.equal(ico[at], size % 256);
+      assert.equal(decodePng(ico.subarray(offset, offset + length)).width, size);
+    });
+    assert.ok(generateResources(helloIr(), true).includes('1 ICON "app.ico"'));
+    assert.ok(!generateResources(helloIr(), false).includes('ICON'));
+  });
+});
+
+describe('given the installers of a Windows app', () => {
+  it('when the upgrade code is made, then it is a version 5 UUID that depends only on the app id, forever the same', () => {
+    assert.equal(upgradeCode('local.forge.hello'), upgradeCode('local.forge.hello'));
+    assert.notEqual(upgradeCode('local.forge.hello'), upgradeCode('local.forge.other'));
+    assert.match(upgradeCode('local.forge.hello'), /^[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/);
+    // The RFC 9562 example: DNS name space, www.example.com.
+    assert.equal(upgradeCode('www.example.com'), '2ED6657D-E927-568B-95E1-2665A8AEA6A2');
+  });
+  it('when the .exe is described, then it installs for the current user and the .msi for the machine', () => {
+    const cmake = generateCmakeWindows(helloIr(), false, { appId: 'local.forge.hello' });
+    assert.ok(cmake.includes('set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)'));
+    assert.ok(cmake.includes('set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "local.forge.hello")'));
+    assert.ok(cmake.includes('set(CPACK_WIX_INSTALL_SCOPE perMachine)'));
+    assert.ok(cmake.includes(`set(CPACK_WIX_UPGRADE_GUID "${upgradeCode('local.forge.hello')}")`));
+  });
+  it('when the app has an icon, then the installers use it', () => {
+    assert.ok(generateCmakeWindows(helloIr(), false, { icon: true }).includes('set(CPACK_WIX_PRODUCT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app.ico")'));
+    assert.ok(!generateCmakeWindows(helloIr()).includes('app.ico'));
+  });
+  it('when the app speaks other languages, then the .exe installer does too, where Inno Setup can', () => {
+    assert.ok(generateCmakeWindows(helloIr(), true, { languages: ['pt-BR', 'de', 'tlh'] }).includes('set(CPACK_INNOSETUP_LANGUAGES english brazilianPortuguese german)'));
+    assert.ok(generateCmakeWindows(helloIr()).includes('set(CPACK_INNOSETUP_LANGUAGES english)'));
+  });
+});

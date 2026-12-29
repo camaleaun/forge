@@ -1,0 +1,510 @@
+#include "win_ui.hpp"
+
+#include <commctrl.h>
+#include <uxtheme.h>
+
+#include <algorithm>
+#include <cstring>
+#include <memory>
+
+namespace forge::win {
+namespace {
+
+constexpr UINT kLayoutMessage = WM_APP + 1;
+constexpr int kFirstId = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
+constexpr int kProgressRange = 1000;
+
+std::wstring wide(const std::string& text) {
+  const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  std::wstring out(static_cast<std::size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
+  return out;
+}
+
+// The color painted over `behind` (GDI has no alpha for plain fills).
+COLORREF over(Color color, COLORREF behind) {
+  const int alpha = static_cast<int>(color.rgba & 0xff);
+  const auto mix = [alpha](int front, int back) { return (front * alpha + back * (255 - alpha) + 127) / 255; };
+  return RGB(mix(static_cast<int>(color.rgba >> 24), GetRValue(behind)), mix(static_cast<int>(color.rgba >> 16 & 0xff), GetGValue(behind)),
+             mix(static_cast<int>(color.rgba >> 8 & 0xff), GetBValue(behind)));
+}
+
+void fill(HDC dc, const RECT& area, COLORREF color, int radius) {
+  SetDCBrushColor(dc, color);
+  if (radius <= 0) {
+    FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    return;
+  }
+  const HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH)), pen = SelectObject(dc, GetStockObject(NULL_PEN));
+  RoundRect(dc, area.left, area.top, area.right + 1, area.bottom + 1, 2 * radius, 2 * radius);
+  SelectObject(dc, pen);
+  SelectObject(dc, brush);
+}
+
+RECT to_rect(const Rect& rect) { return {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h}; }
+
+bool matches(const Variant& variant, int width, int height) {
+  return (variant.min_width == kAuto || width >= variant.min_width) && (variant.max_width == kAuto || width <= variant.max_width) &&
+         (variant.min_height == kAuto || height >= variant.min_height) && (variant.max_height == kAuto || height <= variant.max_height);
+}
+
+}  // namespace
+
+Window::Window() { widgets_.push_back(std::make_unique<Widget>()); }
+
+Window::~Window() {
+  for (const auto& widget : widgets_)
+    if (widget->font) DeleteObject(widget->font);
+}
+
+Widget* Window::add(Kind kind, Widget* parent) {
+  widgets_.push_back(std::make_unique<Widget>());
+  Widget* widget = widgets_.back().get();
+  widget->kind = kind;
+  parent->children.push_back(widget);
+  return widget;
+}
+
+void Window::add_step(Widget* page, int width, int height) {
+  page->item.hidden = !steps_.empty();
+  steps_.push_back({page, width, height});
+}
+
+int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
+
+// The size of the whole window for a content area of width x height.
+Size Window::outer_size(int width, int height) const {
+  const DWORD style = steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  RECT area = {0, 0, scaled(width), scaled(height)};
+  AdjustWindowRectExForDpi(&area, style, FALSE, 0, dpi_);
+  return {area.right - area.left, area.bottom - area.top};
+}
+
+// --- State ----------------------------------------------------------------------------------------
+
+void Window::set_title(const std::string& title) {
+  title_ = title;
+  if (window_) SetWindowTextW(window_, wide(title).c_str());
+}
+
+void Window::set_text(Widget* widget, const std::string& text) {
+  if (widget->text == text) return;
+  widget->text = text;
+  if (!widget->handle) return;
+  SetWindowTextW(widget->handle, wide(text).c_str());
+  layout_soon();
+}
+
+void Window::set_choices(Widget* widget, const std::vector<std::string>& names, int selected) {
+  const bool changed = names != widget->choices;
+  widget->choices = names;
+  widget->selected = selected;
+  if (!widget->handle) return;
+  if (changed) {
+    SendMessageW(widget->handle, CB_RESETCONTENT, 0, 0);
+    for (const std::string& name : names) SendMessageW(widget->handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+    layout_soon();
+  }
+  SendMessageW(widget->handle, CB_SETCURSEL, static_cast<WPARAM>(selected), 0);
+}
+
+void Window::set_visible(Widget* widget, bool visible) {
+  if (widget->item.hidden == !visible) return;
+  widget->item.hidden = !visible;
+  layout_soon();
+}
+
+void Window::set_enabled(Widget* widget, bool enabled) {
+  if (widget->enabled == enabled) return;
+  widget->enabled = enabled;
+  if (!widget->handle) return;
+  // A disabled control that keeps the focus would swallow the keys: the window holds it meanwhile.
+  if (!enabled && GetFocus() == widget->handle) SetFocus(window_);
+  EnableWindow(widget->handle, enabled);
+  if (enabled && GetFocus() == window_) focus_default();
+}
+
+void Window::set_fraction(Widget* widget, double fraction) {
+  widget->fraction = fraction;
+  if (widget->handle) SendMessageW(widget->handle, PBM_SETPOS, static_cast<WPARAM>(fraction * kProgressRange + 0.5), 0);
+}
+
+void Window::show_step(std::size_t index) {
+  if (index >= steps_.size()) return;
+  step_ = index;
+  for (std::size_t i = 0; i < steps_.size(); ++i) steps_[i].page->item.hidden = i != index;
+  if (!window_) return;
+  resize_to_step();
+  layout();
+  focus_default();
+}
+
+void Window::close() {
+  if (window_) PostMessageW(window_, WM_CLOSE, 0, 0);
+}
+
+// --- Layout ---------------------------------------------------------------------------------------
+
+void Window::layout_soon() {
+  if (!window_ || layout_pending_) return;
+  layout_pending_ = true;
+  PostMessageW(window_, kLayoutMessage, 0, 0);
+}
+
+// Applies the @media variants for a window of width x height (96 DPI pixels) and measures the controls.
+void Window::prepare(Widget& widget, int width, int height) {
+  widget.now = widget.base;
+  for (const Variant& variant : widget.variants)
+    if (matches(variant, width, height)) variant.apply(widget.now);
+  Style style = widget.now.layout;
+  const auto fixed = [this](int value) { return value == kAuto ? kAuto : std::max(value > 0 ? 1 : 0, scaled(value)); };
+  style.gap = scaled(style.gap);
+  style.padding = {scaled(style.padding.top), scaled(style.padding.right), scaled(style.padding.bottom), scaled(style.padding.left)};
+  style.width = fixed(style.width);
+  style.height = fixed(style.height);
+  widget.item.style = style;
+  widget.item.children.clear();
+  if (widget.handle) {
+    update_font(widget);
+    widget.item.content = natural_size(widget);
+  }
+  for (Widget* child : widget.children) {
+    prepare(*child, width, height);
+    widget.item.children.push_back(&child->item);
+  }
+}
+
+void Window::update_font(Widget& widget) {
+  const int key[3] = {static_cast<int>(dpi_), widget.now.font_size, widget.now.font_weight};
+  if (widget.font && std::memcmp(key, widget.font_key, sizeof key) == 0) return;
+  NONCLIENTMETRICSW metrics = {};
+  metrics.cbSize = sizeof(metrics);
+  SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_);
+  LOGFONTW& font = metrics.lfMessageFont;
+  if (widget.now.font_size > 0) font.lfHeight = -scaled(widget.now.font_size);
+  if (widget.now.font_weight > 0) font.lfWeight = widget.now.font_weight;
+  const HFONT previous = widget.font;
+  widget.font = CreateFontIndirectW(&font);
+  std::memcpy(widget.font_key, key, sizeof key);
+  SendMessageW(widget.handle, WM_SETFONT, reinterpret_cast<WPARAM>(widget.font), TRUE);
+  if (previous) DeleteObject(previous);
+}
+
+Size Window::natural_size(const Widget& widget) const {
+  if (widget.kind == Kind::Progress) return {scaled(150), scaled(15)};
+  const HDC dc = GetDC(widget.handle);
+  const HGDIOBJ previous = SelectObject(dc, widget.font);
+  Size size;
+  const auto grow_to = [&](const std::string& text) {
+    const std::wstring line = wide(text);
+    RECT area = {};
+    DrawTextW(dc, line.empty() ? L" " : line.c_str(), -1, &area, DT_CALCRECT | DT_NOPREFIX);
+    size.w = std::max(size.w, static_cast<int>(line.empty() ? 0 : area.right));
+    size.h = std::max(size.h, static_cast<int>(area.bottom));
+  };
+  if (widget.kind == Kind::Select) {
+    for (const std::string& name : widget.choices) grow_to(name);
+    size = {size.w + scaled(34), std::max(size.h + scaled(8), scaled(23))};
+  } else {
+    grow_to(widget.text);
+    if (widget.kind == Kind::Button) size = {std::max(size.w + scaled(24), scaled(75)), std::max(size.h + scaled(8), scaled(23))};
+  }
+  SelectObject(dc, previous);
+  ReleaseDC(widget.handle, dc);
+  return size;
+}
+
+void Window::place(Widget& widget, bool visible) {
+  visible = visible && !widget.item.hidden;
+  if (widget.handle) {
+    Rect rect = widget.item.rect;
+    if (widget.kind == Kind::Text) {  // the padding is painted by the window; the line sits in the middle of the height
+      const Sides& padding = widget.item.style.padding;
+      rect.x += padding.left;
+      rect.w = std::max(0, rect.w - padding.left - padding.right);
+      const int room = std::max(0, rect.h - padding.top - padding.bottom), line = std::min(room, widget.item.content.h);
+      rect.y += padding.top + (room - line) / 2;
+      rect.h = line;
+      const LONG_PTR align = widget.now.text_align == Align::Center ? SS_CENTER : widget.now.text_align == Align::End ? SS_RIGHT : SS_LEFT;
+      const LONG_PTR style = GetWindowLongPtrW(widget.handle, GWL_STYLE);
+      if ((style & SS_TYPEMASK) != align) SetWindowLongPtrW(widget.handle, GWL_STYLE, (style & ~static_cast<LONG_PTR>(SS_TYPEMASK)) | align);
+    }
+    // The closed height of a dropdown is its selection field plus the frame.
+    if (widget.kind == Kind::Select) SendMessageW(widget.handle, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), std::max(1, rect.h - 6));
+    SetWindowPos(widget.handle, nullptr, rect.x, rect.y, rect.w, rect.h, SWP_NOZORDER | SWP_NOACTIVATE);
+    ShowWindow(widget.handle, visible ? SW_SHOWNA : SW_HIDE);
+  }
+  for (Widget* child : widget.children) place(*child, visible);
+}
+
+void Window::layout() {
+  layout_pending_ = false;
+  RECT area;
+  GetClientRect(window_, &area);
+  if (area.right <= 0 || area.bottom <= 0) return;  // minimized
+  prepare(*root(), MulDiv(area.right, 96, static_cast<int>(dpi_)), MulDiv(area.bottom, 96, static_cast<int>(dpi_)));
+  arrange(root()->item, {0, 0, area.right, area.bottom});
+  find_colors(*root(), GetSysColor(COLOR_3DFACE));
+  place(*root(), true);
+  RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+// Sizes the window to the current page, and moves it only as much as needed to keep it on the screen.
+void Window::resize_to_step() {
+  const Size size = outer_size(steps_[step_].width, steps_[step_].height);
+  RECT now;
+  GetWindowRect(window_, &now);
+  MONITORINFO monitor = {};
+  monitor.cbSize = sizeof(monitor);
+  GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &monitor);
+  const int x = std::max(static_cast<int>(monitor.rcWork.left), std::min(static_cast<int>(now.left), static_cast<int>(monitor.rcWork.right) - size.w));
+  const int y = std::max(static_cast<int>(monitor.rcWork.top), std::min(static_cast<int>(now.top), static_cast<int>(monitor.rcWork.bottom) - size.h));
+  SetWindowPos(window_, nullptr, x, y, size.w, size.h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// --- Painting -------------------------------------------------------------------------------------
+
+// What each widget is drawn on, worked out by layout(): a control may paint before the window does.
+void Window::find_colors(Widget& widget, COLORREF behind) {
+  const bool painted = widget.kind == Kind::Box || widget.kind == Kind::Text;
+  if (painted && widget.now.background.set) behind = over(widget.now.background, behind);
+  widget.behind = behind;
+  for (Widget* child : widget.children) find_colors(*child, behind);
+}
+
+// Boxes and the background of texts have no window of their own.
+void Window::paint(HDC dc, Widget& widget) {
+  if (widget.item.hidden) return;
+  const bool painted = widget.kind == Kind::Box || widget.kind == Kind::Text;
+  if (painted && widget.now.background.set) fill(dc, to_rect(widget.item.rect), widget.behind, scaled(widget.now.radius));
+  for (Widget* child : widget.children) paint(dc, *child);
+}
+void Window::draw_button(const DRAWITEMSTRUCT& draw) {
+  const Widget* widget = reinterpret_cast<const Widget*>(GetWindowLongPtrW(draw.hwndItem, GWLP_USERDATA));
+  if (!widget) return;
+  RECT area = draw.rcItem;
+  fill(draw.hDC, area, widget->behind, 0);
+  COLORREF face = widget->now.background.set ? over(widget->now.background, widget->behind) : GetSysColor(COLOR_BTNFACE);
+  if (draw.itemState & ODS_SELECTED) face = over(rgba(0x00000030), face);
+  fill(draw.hDC, area, face, scaled(widget->now.radius));
+  SetBkMode(draw.hDC, TRANSPARENT);
+  const COLORREF text = widget->now.color.set ? over(widget->now.color, face) : GetSysColor(COLOR_BTNTEXT);
+  SetTextColor(draw.hDC, draw.itemState & ODS_DISABLED ? GetSysColor(COLOR_GRAYTEXT) : text);
+  const HGDIOBJ previous = SelectObject(draw.hDC, widget->font);
+  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  SelectObject(draw.hDC, previous);
+  if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
+    InflateRect(&area, -scaled(2), -scaled(2));
+    DrawFocusRect(draw.hDC, &area);
+  }
+}
+
+// --- Keys and clicks ------------------------------------------------------------------------------
+
+Widget* Window::find(Widget& from, bool Widget::*flag) {
+  if (from.item.hidden) return nullptr;
+  if (from.*flag) return &from;
+  for (Widget* child : from.children)
+    if (Widget* found = find(*child, flag)) return found;
+  return nullptr;
+}
+
+Widget* Window::focused() const {
+  const HWND focus = GetFocus();
+  for (const auto& widget : widgets_)
+    if (widget->handle && widget->handle == focus) return widget.get();
+  return nullptr;
+}
+
+// The default button of the page, or its first control.
+void Window::focus_default() {
+  const Widget* primary = find(*page(), &Widget::primary);
+  if (primary && primary->enabled) SetFocus(primary->handle);
+  else if (const HWND first = GetNextDlgTabItem(window_, nullptr, FALSE)) SetFocus(first);
+  else SetFocus(window_);
+}
+
+void Window::click(Widget& widget) {
+  if (widget.enabled && widget.handler >= 0 && on_click) on_click(widget.handler);
+}
+
+// Enter presses the focused button or else the default one, Escape the cancel button. An open dropdown keeps its keys.
+bool Window::handle_key(const MSG& message) {
+  if (message.message != WM_KEYDOWN || (message.wParam != VK_RETURN && message.wParam != VK_ESCAPE)) return false;
+  Widget* focus = focused();
+  if (focus && focus->kind == Kind::Select && SendMessageW(focus->handle, CB_GETDROPPEDSTATE, 0, 0)) return false;
+  Widget* target = nullptr;
+  if (message.wParam == VK_ESCAPE) target = find(*page(), &Widget::cancel);
+  else target = focus && focus->kind == Kind::Button ? focus : find(*page(), &Widget::primary);
+  const bool repeated = (message.lParam & (1 << 30)) != 0;  // a key held down must not walk through the screens
+  if (target && !repeated) click(*target);
+  return true;
+}
+
+// --- Window ---------------------------------------------------------------------------------------
+
+void Window::create_controls(Widget& widget) {
+  const wchar_t* type = nullptr;
+  DWORD style = WS_CHILD | WS_CLIPSIBLINGS;
+  switch (widget.kind) {
+    case Kind::Box: break;
+    case Kind::Text: type = L"STATIC", style |= SS_LEFT | SS_NOPREFIX; break;
+    case Kind::Button: type = L"BUTTON", style |= WS_TABSTOP | (widget.custom ? BS_OWNERDRAW : widget.primary ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON); break;
+    case Kind::Select: type = L"COMBOBOX", style |= WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS; break;
+    case Kind::Progress: type = PROGRESS_CLASSW, style |= widget.indeterminate ? PBS_MARQUEE : 0; break;
+  }
+  if (type) {
+    std::size_t index = 0;
+    while (widgets_[index].get() != &widget) ++index;
+    std::wstring text = widget.kind == Kind::Text || widget.kind == Kind::Button ? wide(widget.text) : L"";
+    if (!widget.enabled) style |= WS_DISABLED;
+    widget.handle = CreateWindowExW(0, type, text.c_str(), style, 0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kFirstId + index)),
+                                    GetModuleHandleW(nullptr), nullptr);
+    SetWindowLongPtrW(widget.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&widget));
+  }
+  if (widget.kind == Kind::Select) {
+    for (const std::string& name : widget.choices) SendMessageW(widget.handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+    SendMessageW(widget.handle, CB_SETCURSEL, static_cast<WPARAM>(widget.selected), 0);
+  } else if (widget.kind == Kind::Progress) {
+    if (widget.base.color.set) {  // the themed bar ignores colors
+      SetWindowTheme(widget.handle, L"", L"");
+      SendMessageW(widget.handle, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(over(widget.base.color, GetSysColor(COLOR_3DFACE))));
+    }
+    SendMessageW(widget.handle, PBM_SETRANGE32, 0, kProgressRange);
+    if (widget.indeterminate) SendMessageW(widget.handle, PBM_SETMARQUEE, TRUE, 30);
+    else set_fraction(&widget, widget.fraction);
+  }
+  for (Widget* child : widget.children) create_controls(*child);
+}
+
+LRESULT CALLBACK Window::procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_NCCREATE) SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<const CREATESTRUCTW*>(lparam)->lpCreateParams));
+  Window* self = reinterpret_cast<Window*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+  return self ? self->handle_message(window, message, wparam, lparam) : DefWindowProcW(window, message, wparam, lparam);
+}
+
+LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+  const auto widget_of = [](LPARAM control) { return reinterpret_cast<Widget*>(GetWindowLongPtrW(reinterpret_cast<HWND>(control), GWLP_USERDATA)); };
+  switch (message) {
+    case WM_CREATE:
+      window_ = window;
+      create_controls(*root());
+      return 0;
+    case WM_SIZE:
+      if (wparam != SIZE_MINIMIZED) layout();
+      return 0;
+    case kLayoutMessage:
+      if (layout_pending_) layout();
+      return 0;
+    case WM_GETMINMAXINFO:
+      if (steps_.empty()) {
+        const Size size = outer_size(width_, height_);
+        reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.w, size.h};
+      }
+      return 0;
+    case WM_DPICHANGED: {  // another scale: Windows suggests the rectangle that keeps the window under the pointer
+      dpi_ = HIWORD(wparam);
+      const RECT* area = reinterpret_cast<const RECT*>(lparam);
+      SetWindowPos(window, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
+      if (!steps_.empty()) resize_to_step();
+      layout();
+      return 0;
+    }
+    case WM_ERASEBKGND: return 1;  // WM_PAINT covers everything
+    case WM_PAINT: {
+      PAINTSTRUCT info;
+      const HDC target = BeginPaint(window, &info);
+      RECT area;
+      GetClientRect(window, &area);
+      HDC dc = nullptr;
+      const HPAINTBUFFER buffer = BeginBufferedPaint(target, &area, BPBF_COMPATIBLEBITMAP, nullptr, &dc);
+      fill(buffer ? dc : target, area, GetSysColor(COLOR_3DFACE), 0);
+      paint(buffer ? dc : target, *root());
+      if (buffer) EndBufferedPaint(buffer, TRUE);
+      EndPaint(window, &info);
+      return 0;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+      if (const Widget* widget = widget_of(lparam)) {
+        const HDC dc = reinterpret_cast<HDC>(wparam);
+        SetTextColor(dc, widget->now.color.set ? over(widget->now.color, widget->behind) : GetSysColor(COLOR_BTNTEXT));
+        SetBkColor(dc, widget->behind);
+        SetDCBrushColor(dc, widget->behind);
+        return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+      }
+      break;
+    case WM_DRAWITEM:
+      draw_button(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
+      return TRUE;
+    case WM_COMMAND:
+      if (Widget* widget = lparam ? widget_of(lparam) : nullptr) {
+        if (widget->kind == Kind::Button && HIWORD(wparam) == BN_CLICKED) click(*widget);
+        if (widget->kind == Kind::Select && HIWORD(wparam) == CBN_SELCHANGE && on_select)
+          on_select(widget, static_cast<int>(SendMessageW(widget->handle, CB_GETCURSEL, 0, 0)));
+      }
+      return 0;
+    case DM_GETDEFID:  // the dialog keys ask which button looks like the default one
+      if (const Widget* primary = find(*page(), &Widget::primary)) return MAKELRESULT(GetDlgCtrlID(primary->handle), DC_HASDEFID);
+      return 0;
+    case WM_ACTIVATE:  // coming back to the window returns the focus to the control that had it
+      if (LOWORD(wparam) == WA_INACTIVE) {
+        last_focus_ = GetFocus();
+        return 0;
+      }
+      if (last_focus_ && IsWindowVisible(last_focus_) && IsWindowEnabled(last_focus_)) SetFocus(last_focus_);
+      else focus_default();
+      return 0;
+    case WM_DESTROY:
+      window_ = nullptr;
+      for (const auto& widget : widgets_) widget->handle = nullptr;
+      PostQuitMessage(0);
+      return 0;
+  }
+  return DefWindowProcW(window, message, wparam, lparam);
+}
+
+int Window::run() {
+  INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
+  InitCommonControlsEx(&controls);
+  BufferedPaintInit();
+  const HINSTANCE instance = GetModuleHandleW(nullptr);
+  WNDCLASSEXW type = {};
+  type.cbSize = sizeof(type);
+  type.lpfnWndProc = procedure;
+  type.hInstance = instance;
+  type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+  type.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+  type.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+  type.lpszClassName = L"forge-window";
+  RegisterClassExW(&type);
+
+  dpi_ = GetDpiForSystem();
+  if (!steps_.empty()) width_ = steps_[step_].width, height_ = steps_[step_].height;
+  const Size size = outer_size(width_, height_);
+  // Only an app without steps can be resized.
+  const DWORD style = WS_CLIPCHILDREN | (steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, wide(title_).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, nullptr, instance, this);
+  if (!window) return 1;
+  // The monitor where Windows put the window may have another scale than the main one.
+  if (const UINT dpi = GetDpiForWindow(window); dpi != dpi_) {
+    dpi_ = dpi;
+    const Size actual = outer_size(width_, height_);
+    SetWindowPos(window, nullptr, 0, 0, actual.w, actual.h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
+  layout();
+  ShowWindow(window, SW_SHOWDEFAULT);
+
+  MSG message;
+  while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+    if (window_ && (message.hwnd == window_ || IsChild(window_, message.hwnd))) {
+      if (handle_key(message) || (window_ && IsDialogMessageW(window_, &message))) continue;
+    }
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+  BufferedPaintUnInit();
+  return static_cast<int>(message.wParam);
+}
+
+}  // namespace forge::win

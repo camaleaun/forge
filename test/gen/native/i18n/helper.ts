@@ -2,12 +2,14 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ROOT } from '../../helpers.ts';
+import { buildCxx } from '../cxx.ts';
 
-export const hasClang = spawnSync('clang++', ['--version']).status === 0;
+export { hasClang, skipNoCxx } from '../cxx.ts';
 export const RUNTIME = join(ROOT, 'src/gen/runtime');
 export const DRIVER = join(ROOT, 'test/gen/native/i18n/driver.cpp');
-export const VECTORS = new URL('../../../fixtures/i18n/vectors.json', import.meta.url).pathname;
+export const VECTORS = fileURLToPath(new URL('../../../fixtures/i18n/vectors.json', import.meta.url));
 
 export const CXXFLAGS = ['-std=c++20', '-Wall', '-Wextra', '-Werror'];
 
@@ -21,9 +23,7 @@ export interface Driver {
 // Compiles the driver against the runtime once per test file.
 export function buildDriver(): Driver {
   const dir = mkdtempSync(join(tmpdir(), 'forge-i18n-'));
-  const binary = join(dir, 'driver');
-  const build = spawnSync('clang++', [...CXXFLAGS, '-I', RUNTIME, DRIVER, join(RUNTIME, 'i18n.cpp'), '-o', binary], { encoding: 'utf8' });
-  if (build.status !== 0) throw new Error(`driver build failed:\n${build.stderr}`);
+  const binary = buildCxx(dir, 'driver', [DRIVER, join(RUNTIME, 'i18n.cpp')], [RUNTIME]);
   return {
     dir,
     run: (...args) => {

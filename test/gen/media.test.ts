@@ -1,10 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateLinuxUi } from '../../src/gen/linux.ts';
 import { generateMacosUi } from '../../src/gen/macos.ts';
 import { helloI18nOptions, helloIr, serializers, variantsI18nIr, variantsIr } from './helpers.ts';
 
-const GOLDEN = new URL('../golden/ir-hello-variants/', import.meta.url).pathname;
+const GOLDEN = fileURLToPath(new URL('../golden/ir-hello-variants/', import.meta.url));
 const macos = generateMacosUi(variantsIr());
 const linux = generateLinuxUi(variantsIr(), 'dev.forge.hello');
 

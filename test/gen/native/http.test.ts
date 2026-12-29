@@ -1,5 +1,5 @@
 // forge::remote: the portable policy against a scripted adapter (any machine with a C++ compiler), and the
-// platform adapter (NSURLSession on macOS, libsoup 3 on Linux) against a fake loopback server.
+// platform adapter (NSURLSession on macOS, libsoup 3 on Linux, WinHTTP on Windows) against a fake loopback server.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -11,16 +11,21 @@ import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { ROOT } from '../helpers.ts';
+import { compile, hasMsvc } from './msvc.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
 const FIXTURES = join(ROOT, 'test/gen/fixtures');
 const darwin = process.platform === 'darwin' && has('clang++', ['--version']);
 const linux = process.platform === 'linux' && has('g++', ['--version']) && has('pkg-config', ['--exists', 'glib-2.0', 'gio-2.0', 'libsoup-3.0']);
-const anyCompiler = has('c++', ['--version']);
+const anyCompiler = hasMsvc || has('c++', ['--version']);
 const work = mkdtempSync(join(tmpdir(), 'forge-http-'));
 after(() => rmSync(work, { recursive: true, force: true }));
 
 function build(name: string, extra: string[]): string {
+  if (hasMsvc) {
+    const native = extra.includes('native');
+    return compile(work, name, [join(FIXTURES, 'http-driver.cpp'), join(RUNTIME_DIR, 'http_common.cpp'), native ? join(RUNTIME_DIR, 'http_windows.cpp') : join(FIXTURES, 'http_fake_adapter.cpp')], { include: [RUNTIME_DIR], libs: native ? ['winhttp.lib'] : [] });
+  }
   const out = join(work, name);
   const common = [`-I${RUNTIME_DIR}`, '-o', out];
   const sources = [join(FIXTURES, 'http-driver.cpp'), join(RUNTIME_DIR, 'http_common.cpp')];
@@ -36,7 +41,8 @@ function build(name: string, extra: string[]): string {
 }
 
 interface Parsed { code: number; message: string; error: string; headers: string[]; lookup: string; progress: number[][]; body: string; raw: string }
-function parse(raw: string): Parsed {
+function parse(output: string): Parsed {
+  const raw = output.replaceAll('\r\n', '\n'); // the driver prints text, which Windows ends with CRLF
   const at = raw.indexOf('BODY\n');
   const lines = raw.slice(0, at).split('\n');
   const pick = (prefix: string) => lines.filter((l) => l.startsWith(prefix + ' ')).map((l) => l.slice(prefix.length + 1));
@@ -63,7 +69,7 @@ describe('given the portable policy of forge::remote and a scripted adapter', { 
   const sent = (p: Parsed) => p.raw.split('\n').filter((l) => l.startsWith('X '));
   // The fake prints its exchanges before the driver's facts, so run() cannot hide them: read the whole output.
   const exchanges = (args: string[], env = {}) => {
-    const out = spawnSync(binary, args, { encoding: 'utf8', env: { ...process.env, ...env } }).stdout;
+    const out = spawnSync(binary, args, { encoding: 'utf8', env: { ...process.env, ...env } }).stdout.replaceAll('\r\n', '\n');
     return { out, parsed: parse(out), sent: out.split('\n').filter((l) => l.startsWith('X ')) };
   };
 
@@ -156,7 +162,7 @@ describe('given the portable policy of forge::remote and a scripted adapter', { 
   });
 });
 
-describe('given the platform adapter of forge::remote and a fake loopback server', { skip: darwin || linux ? false : 'needs macOS with clang++, or Linux with g++ and pkg-config glib-2.0 gio-2.0 libsoup-3.0' }, () => {
+describe('given the platform adapter of forge::remote and a fake loopback server', { skip: darwin || linux || hasMsvc ? false : 'needs macOS with clang++, Windows with Visual C++, or Linux with g++ and pkg-config glib-2.0 gio-2.0 libsoup-3.0' }, () => {
   let binary = '';
   let server: Server;
   let base = '';

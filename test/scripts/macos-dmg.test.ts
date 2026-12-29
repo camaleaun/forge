@@ -4,8 +4,10 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { skipOnWindows } from './shell.ts';
 
-const script = new URL('../../scripts/macos-dmg.sh', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../../scripts/macos-dmg.sh', import.meta.url));
 const hasShellcheck = spawnSync('shellcheck', ['--version']).status === 0;
 
 // Runs the script with fake `cpack` and `hdiutil` first in PATH; cpack fails `failures` times, then succeeds.
@@ -32,7 +34,7 @@ n=$(cat "${counter}" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "${counter}
 
 const ARGS = ['build/out/CPackConfig.cmake', 'build/cpack', 'hello'];
 
-describe('given cpack that works', () => {
+describe('given cpack that works', { skip: skipOnWindows }, () => {
   it('when running macos-dmg.sh, then cpack runs once for the DragNDrop generator and nothing is detached', () => {
     const { status, calls } = run(ARGS, 0);
     assert.equal(status, 0);
@@ -40,7 +42,7 @@ describe('given cpack that works', () => {
   });
 });
 
-describe('given cpack that fails because the Finder keeps the volume busy', () => {
+describe('given cpack that fails because the Finder keeps the volume busy', { skip: skipOnWindows }, () => {
   it('when it fails twice and then works, then the volume is force-detached between attempts and the exit code is 0', () => {
     const { status, calls, stderr } = run(ARGS, 2);
     assert.equal(status, 0);
@@ -57,7 +59,7 @@ describe('given cpack that fails because the Finder keeps the volume busy', () =
   });
 });
 
-describe('given wrong usage or the script itself', () => {
+describe('given wrong usage or the script itself', { skip: skipOnWindows }, () => {
   it('when an argument is missing, then the exit code is 2 and the usage is shown', () => {
     const { status, stderr } = run(['only-one'], 0);
     assert.equal(status, 2);

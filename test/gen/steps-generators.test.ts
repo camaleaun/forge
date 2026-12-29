@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateProject } from '../../src/gen/index.ts';
 import { generateMacosUi } from '../../src/gen/macos.ts';
 import { generateLinuxUi } from '../../src/gen/linux.ts';
@@ -9,8 +10,8 @@ import { layoutOf } from '../../src/gen/layout.ts';
 import { buildProjectIr } from '../../src/project/build.ts';
 import { helloI18nOptions, helloIr, serializers } from './helpers.ts';
 
-const fixture = (name: string) => new URL(`../fixtures/${name}`, import.meta.url).pathname;
-const golden = (name: string) => new URL(`../golden/ir-steps-native/${name}`, import.meta.url).pathname;
+const fixture = (name: string) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
+const golden = (name: string) => fileURLToPath(new URL(`../golden/ir-steps-native/${name}`, import.meta.url));
 const options = helloI18nOptions({ appId: 'dev.forge.steps' });
 
 async function irOf(name: string, target: 'macos' | 'linux') {

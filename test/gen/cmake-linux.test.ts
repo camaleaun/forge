@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateCmakeLinux } from '../../src/gen/cmake-linux.ts';
 import { helloIr, serializers } from './helpers.ts';
 
-const GOLDEN = new URL('../golden/ir-hello-linux/', import.meta.url).pathname;
+const GOLDEN = fileURLToPath(new URL('../golden/ir-hello-linux/', import.meta.url));
 
 describe('given the hello IR', () => {
   const cmake = generateCmakeLinux(helloIr());

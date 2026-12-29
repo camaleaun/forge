@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 
-const fixture = new URL('../fixtures/hello-app', import.meta.url).pathname;
+const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
 const expected = JSON.parse(readFileSync(new URL('../fixtures/hello.ir.json', import.meta.url), 'utf8'));
 
 // Source positions depend on the exact App.tsx layout; they are covered by the error tests.
@@ -219,7 +220,7 @@ describe('given an app with an icon/ folder of glass layers', () => {
       try {
         writeFileSync(join(elsewhere, 'background.svg'), LAYER);
         writeFileSync(join(elsewhere, 'foreground-1.svg'), LAYER);
-        symlinkSync(elsewhere, join(dir, 'icon'));
+        symlinkSync(elsewhere, join(dir, 'icon'), 'junction');
         const { ir, errors } = await buildProjectIr(dir);
         assert.equal(ir, undefined);
         assert.deepEqual(errors, ['icon: a symbolic link is not allowed here (icon/ must be a real folder inside the project)']);

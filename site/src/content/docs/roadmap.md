@@ -1,17 +1,17 @@
 ---
 title: Roadmap
-description: "What is planned for forge and not built yet: Windows packages, web and mobile, internationalization, Liquid Glass icons and more widgets."
+description: "What is planned for forge and not built yet: web and mobile, internationalization, Liquid Glass icons and more widgets."
 order: 7
 ---
 
 # Roadmap
 
-> Everything on this page is **planned** (or still being validated), except Linux, which is marked available. forge v1 is macOS plus a CLI in the same binary, and Linux is available as a release candidate (see below).
+> Everything on this page is **planned** (or still being validated), except Linux and Windows, which are marked available. forge v1 is macOS plus a CLI in the same binary, and Linux and Windows are available as release candidates (see below).
 
 ## Targets
 
 - **Linux:** a GTK 4 app with `.deb`, `.rpm`, `.tar.gz`, snap and AppImage packages, for x86_64 and arm64. <span class="badge">available (release candidate)</span> It builds and tests on real Linux runners; see [Packaging and releases](../packaging-and-releases/#linux). Not on Linux yet: the optional Language menu bar item (the in-window language dropdown works) and the Liquid Glass icon.
-- **Windows:** MSI and EXE installers. <span class="badge">planned</span>
+- **Windows:** a Win32 app with an `.exe` installer for the current user, an `.msi` for the whole machine and a portable `.zip`, for x86_64 and arm64. <span class="badge">available (release candidate)</span> CI installs, updates and removes the packages on real Windows runners. Not on Windows yet: signed files, dark mode and the optional Language menu bar item (the in-window language dropdown works).
 - **Web:** a classic web output, with an installable PWA as an option. <span class="badge">planned</span>
 - **Mobile:** Android and iOS builds. <span class="badge">planned</span> A native "Forge Preview" shell app that loads a project from your network, in the spirit of Expo Go, is an idea and not designed yet.
 

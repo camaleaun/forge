@@ -9,9 +9,9 @@ import { encodeLang } from '../../../src/i18n/lang.ts';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import { ROOT } from '../helpers.ts';
+import { buildCxx, skipNoCxx } from './cxx.ts';
 import { optionsFor, PT_PACK, pluralIr, sha256 } from './i18n-app.ts';
 
-const compiler = ['clang++', 'g++', 'c++'].find((name) => spawnSync(name, ['--version']).status === 0);
 const DE_PACK = encodeLang({ tag: 'de', app: 'hello', version: '0.1.0', entries: [{ text: 'Greet', forms: ['Grüßen'] }] });
 
 let dir = '';
@@ -22,13 +22,9 @@ function build(name: string, options: I18nGenOptions): string {
   const out = join(dir, name);
   mkdirSync(out);
   writeProjectFiles(generateProject(pluralIr(), 'macos', { i18n: options }), out);
-  const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', '-I', out, '-I', RUNTIME_DIR];
   const http = options.packs.some((pack) => pack.tag !== options.bundle?.tag) && options.download ? [join(RUNTIME_DIR, 'http_common.cpp')] : [];
   const sources = [join(out, 'messages.cpp'), join(RUNTIME_DIR, 'i18n.cpp'), join(RUNTIME_DIR, 'i18n_common.cpp'), ...http, join(ROOT, 'test/gen/fixtures/platform_fake.cpp')];
-  const binary = join(out, 'driver');
-  const built = spawnSync(compiler as string, [...flags, ...sources, '-o', binary], { encoding: 'utf8' });
-  assert.equal(built.status, 0, built.stderr);
-  return binary;
+  return buildCxx(out, 'driver', sources, [out, RUNTIME_DIR], ['-fno-exceptions', '-fno-rtti']);
 }
 
 const drive = (binary: string, script: string[], env: Record<string, string> = {}): string[] => {
@@ -37,7 +33,7 @@ const drive = (binary: string, script: string[], env: Record<string, string> = {
   return result.stdout.split('\n').slice(0, -1);
 };
 
-describe('given a loader with pt-BR bundled and de downloadable', { skip: !compiler && 'no C++ compiler' }, () => {
+describe('given a loader with pt-BR bundled and de downloadable', { skip: skipNoCxx }, () => {
   let variant = '';
   let tampered = '';
   const setup = (packfile = 'de.lang') => [`cachebase ${cache}`, `packfile ${join(dir, packfile)}`];

@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import type { Ir, Node } from '../../src/ir/types.ts';
 import type { I18nGenOptions } from '../../src/gen/i18n-options.ts';
 
-export const GOLDEN_DIR = new URL('../golden/ir-hello/', import.meta.url).pathname;
+export const GOLDEN_DIR = fileURLToPath(new URL('../golden/ir-hello/', import.meta.url));
 export const golden = (name: string): string => GOLDEN_DIR + name;
-export const ROOT = new URL('../../', import.meta.url).pathname;
+export const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const serializers = [(value: unknown) => value as string];
 
 // A fresh copy on every call: tests mutate it.
@@ -16,7 +17,7 @@ export function node(kind: Node['kind'], id: string, extra: Partial<Node> = {}):
   return { kind, id, classes: [], style: {}, children: [], loc: [1, 1], ...extra };
 }
 
-export const GOLDEN_I18N_DIR = new URL('../golden/ir-hello-i18n/', import.meta.url).pathname;
+export const GOLDEN_I18N_DIR = fileURLToPath(new URL('../golden/ir-hello-i18n/', import.meta.url));
 export const goldenI18n = (name: string): string => GOLDEN_I18N_DIR + name;
 
 const message = (text: string, extra: Record<string, unknown> = {}) => ({ kind: 'message' as const, text, ...extra });

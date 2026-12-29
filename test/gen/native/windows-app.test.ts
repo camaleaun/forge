@@ -1,0 +1,242 @@
+// Generated Windows apps, built with the generated CMakeLists.txt and driven through their real windows.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from '../../../src/gen/index.ts';
+import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
+import type { Ir } from '../../../src/ir/types.ts';
+import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
+import { svgOf } from '../../icon/helpers.ts';
+import { PT_FILE, PT_PACK, optionsFor, ptName } from './i18n-app.ts';
+import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
+import { footerIr, stepsIr } from './steps-irs.ts';
+
+const hasCmake = spawnSync('cmake', ['--version']).status === 0;
+const skip = skipNoMsvc || (!hasCmake && 'needs cmake');
+const APP_ID = `local.forge.test-${process.pid}`; // its settings live in the registry: a key of its own, removed at the end
+const running = new Set<ChildProcess>();
+let base = '';
+let probe = '';
+
+function start(command: string, args: string[], env = process.env): Promise<{ status: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env });
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    child.on('close', (status) => resolve({ status, output }));
+  });
+}
+
+// Generates and builds an app. NMake is the quickest generator; the default one is what users get.
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; iconSvg?: string } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
+  const source = join(base, `${name} source`);
+  const out = join(base, `${name} build`);
+  writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, ...options }), source);
+  for (const file of runtimeFilesFor(options.i18n, 'windows', ir)) writeFileSync(join(source, file), readFileSync(join(RUNTIME_DIR, file)));
+  const configured = await start('cmake', ['-S', source, '-B', out, ...generator], msvcEnvironment());
+  assert.equal(configured.status, 0, configured.output);
+  const built = await start('cmake', ['--build', out, '--config', 'Release'], msvcEnvironment());
+  assert.equal(built.status, 0, built.output);
+  assert.doesNotMatch(built.output, /warning C\d+|warning LNK\d+/, built.output);
+  return join(out, `${ir.app.name}.exe`);
+}
+
+const cleanEnv = (env: Record<string, string>) => ({ ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: '', FORGE_I18N_CACHE_DIR: join(base, 'no-cache'), FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/', ...env });
+
+interface App { drive: (...commands: string[]) => Promise<string[]>; exit: Promise<number | null>; stop: () => void }
+function open(binary: string, env: Record<string, string> = {}): App {
+  const child = spawn(binary, [], { env: cleanEnv(env), stdio: 'ignore' });
+  running.add(child);
+  const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => { running.delete(child); resolve(code); }));
+  return {
+    exit,
+    stop: () => child.kill(),
+    drive: async (...commands) => {
+      const result = await start(probe, [String(child.pid), ...commands]);
+      assert.equal(result.status, 0, result.output);
+      return result.output.trim().split(/\r?\n/);
+    },
+  };
+}
+const cli = (binary: string, args: string[], env: Record<string, string> = {}) => spawnSync(binary, args, { encoding: 'utf8', env: cleanEnv(env) });
+
+describe('given generated Windows apps', { skip }, () => {
+  let hello = '';
+  let steps = '';
+  let footer = '';
+  let translated = '';
+  let bundled = '';
+
+  before(async () => {
+    base = mkdtempSync(join(tmpdir(), 'forge win app '));
+    probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+    const withIcon = helloIr();
+    withIcon.app.icon = 'AppIcon.icns';
+    const waiting = helloI18nIr();
+    waiting.root.children[1].disabledDuringDownload = true;
+    [hello, steps, footer, translated, bundled] = await Promise.all([
+      build('hello', withIcon, { iconSvg: svgOf('<rect width="100" height="100" fill="orange"/>') }, []),
+      build('steps', stepsIr()),
+      build('footer', footerIr()),
+      build('translated', waiting, { i18n: optionsFor({ appId: APP_ID }) }),
+      build('bundled', helloI18nIr(), { i18n: optionsFor({ appId: APP_ID, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
+    ]);
+  });
+  after(() => {
+    for (const child of running) child.kill();
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  describe('and the command line of the hello app', () => {
+    it('when run with --greet, then it prints the greeting with a plain newline and exits 0', () => {
+      const result = cli(hello, ['--greet']);
+      assert.deepEqual([result.stdout, result.stderr, result.status], ['Hello, world!\n', '', 0]);
+    });
+    it('when run with an unknown option, then it exits 2 and points to --help', () => {
+      const result = cli(hello, ['--nope']);
+      assert.deepEqual([result.stdout, result.stderr, result.status], ['', 'unknown option: --nope (see --help)\n', 2]);
+    });
+    it('when built, then its size is reported and it needs no DLL of the Visual C++ Redistributable', () => {
+      console.log(`Windows hello binary: ${statSync(hello).size} bytes; with language packs: ${statSync(translated).size}; bundled language: ${statSync(bundled).size}`);
+      const imports = spawnSync('dumpbin', ['/nologo', '/dependents', hello], { encoding: 'utf8', env: msvcEnvironment() }).stdout;
+      assert.match(imports, /USER32\.dll/i);
+      assert.doesNotMatch(imports, /vcruntime|msvcp|api-ms-win-crt/i);
+    });
+    it('when packaged with cpack, then the .zip has the platform name and holds only the program', () => {
+      const out = join(hello, '..');
+      const packed = spawnSync('cpack', ['-C', 'Release', '-G', 'ZIP'], { cwd: out, encoding: 'utf8' });
+      assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
+      const zip = `hello-0.1.0-windows-${arch}.zip`;
+      assert.ok(existsSync(join(out, zip)), readdirSync(out).join(' '));
+      assert.equal(spawnSync('cmake', ['-E', 'tar', 'tf', zip], { cwd: out, encoding: 'utf8' }).stdout.trim(), 'hello.exe');
+    });
+  });
+
+  it('when the hello window opens and Greet is clicked, then the label changes; closing it exits 0', async () => {
+    const app = open(hello);
+    const before = await app.drive('dump');
+    assert.equal(before[0], 'window 320 120 Hello, forge');
+    assert.match(before[1], /^Static 20 20 \d+ \d+ on Press the button$/);
+    assert.match(before[2], /^Button 20 \d+ 100 \d+ on\S* Greet$/);
+    assert.match((await app.drive('click', 'Greet', 'wait', '100', 'dump'))[1], /on Hello, world!$/);
+    await app.drive('close');
+    assert.equal(await app.exit, 0);
+  });
+
+  it('when the hello window is made smaller than its first size, then it stays at that size; bigger is fine', async () => {
+    const app = open(hello);
+    assert.equal((await app.drive('resize', '100', '50', 'dump'))[0], 'window 320 120 Hello, forge');
+    assert.equal((await app.drive('resize', '500', '300', 'dump'))[0], 'window 500 300 Hello, forge');
+    app.stop();
+  });
+
+  it('when the app has steps, then Enter and Escape press the primary and cancel buttons and the window takes the size of each page', async () => {
+    const app = open(steps);
+    const first = await app.drive('dump');
+    assert.match(first[0], /^window 420 180 /);
+    assert.deepEqual(first.slice(1).map((line) => line.split(' ').at(-1)), ['Next', 'Back']);
+    assert.match(first[1], /on\+focus Next$/, 'the primary button has the focus');
+    const second = await app.drive('key', 'enter', 'dump');
+    assert.match(second[0], /^window 600 200 /, 'no height of its own: the root one');
+    assert.deepEqual(second.slice(1).map((line) => line.split(' ').at(-1)), ['Back', 'Again', 'Next', 'Quit']);
+    assert.match((await app.drive('key', 'escape', 'dump'))[0], /^window 420 180 /);
+    assert.match((await app.drive('click', 'Next', 'wait', '50', 'click', 'Again', 'wait', '50', 'dump'))[0], /^window 420 180 /, 'go to a step by name');
+    await app.drive('click', 'Next', 'wait', '50', 'click', 'Quit');
+    assert.equal(await app.exit, 0);
+  });
+
+  it('when Tab moves the focus to another button, then Enter presses that one', async () => {
+    const app = open(steps);
+    await app.drive('key', 'enter', 'key', 'tab', 'dump');
+    const lines = await app.drive('dump');
+    const focused = lines.find((line) => line.includes('+focus'))!;
+    assert.match(focused, / Quit$/, lines.join('\n'));
+    await app.drive('key', 'enter');
+    assert.equal(await app.exit, 0);
+  });
+
+  it('when a page has a content, a divider and a footer, then the footer is at the bottom right', async () => {
+    const app = open(footer);
+    const lines = await app.drive('dump');
+    assert.deepEqual(lines.slice(2).map((line) => line.split(' ').slice(1, 5).join(' ')), ['404 402 85 24', '501 402 85 24']);
+    app.stop();
+  });
+
+  describe('and an app with a downloadable language', () => {
+    let server: Server;
+    let answer: (res: ServerResponse) => void = () => {};
+    let url = '';
+    before(async () => {
+      server = createServer((req, res) => (req.url === `/${PT_FILE}` ? answer(res) : res.writeHead(404).end()));
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    });
+    after(() => { server?.closeAllConnections(); server?.close(); });
+
+    it('when Portuguese is chosen, then a bar shows the download, the button waits, and the texts change when it ends', async () => {
+      const cache = join(base, 'cache olá');
+      const bytes = Buffer.from(PT_PACK);
+      let finish = () => {};
+      answer = (res) => {
+        res.writeHead(200, { 'Content-Length': bytes.length });
+        res.write(bytes.subarray(0, bytes.length / 2));
+        finish = () => res.end(bytes.subarray(bytes.length / 2));
+      };
+      const app = open(translated, { FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: cache, FORGE_LOCALE_PREFERENCE: 'en' });
+      assert.ok(!(await app.drive('dump')).some((line) => line.startsWith('msctls_progress32')), 'no bar without a download');
+      const during = await app.drive('select', '1', 'wait', '600', 'dump');
+      const bar = during.find((line) => line.startsWith('msctls_progress32'))!;
+      const position = Number(bar.split(' ').at(-1));
+      assert.ok(position >= 400 && position <= 600, bar);
+      assert.match(during.find((line) => line.startsWith('Button'))!, / off\S* Greet$/);
+      finish();
+      const done = await app.drive('until', 'Cumprimentar', '5000', 'dump');
+      assert.ok(done.some((line) => / on\S* Cumprimentar$/.test(line)), done.join('\n'));
+      assert.ok(done.some((line) => line.endsWith('Aperte o botão')));
+      assert.ok(done.some((line) => /^ComboBox .* Português \(Brasil\)$/.test(line)));
+      assert.ok(!done.some((line) => line.startsWith('msctls_progress32')));
+      assert.deepEqual(readdirSync(cache), [ptName()]);
+      app.stop();
+      await app.exit;
+      assert.equal(cli(translated, ['--greet'], { FORGE_I18N_CACHE_DIR: cache }).stdout, 'Olá, mundo!\n', 'the choice is remembered');
+      assert.equal(cli(translated, ['--locale', 'en', '--greet'], { FORGE_I18N_CACHE_DIR: cache }).stdout, 'Hello, world!\n');
+    });
+
+    it('when the server cannot be reached, then the language is marked offline and English stays', async () => {
+      const app = open(translated, { FORGE_LOCALE_PREFERENCE: 'en' });
+      await app.drive('select', '1');
+      const lines = await app.drive('wait', '3000', 'dump');
+      assert.ok(lines.some((line) => /^ComboBox .* English$/.test(line)), lines.join('\n'));
+      assert.ok(lines.some((line) => / on\S* Greet$/.test(line)), 'the button works again');
+      app.stop();
+    });
+
+    it('when a cached pack is newer, then the older pack of the same language is removed', () => {
+      const cache = join(base, 'old packs');
+      mkdirSync(cache);
+      writeFileSync(join(cache, 'pt-BR-000000000000.lang'), 'old');
+      answer = (res) => res.end(PT_PACK);
+      return start(translated, ['--forge-fetch-locale', 'pt-BR'], cleanEnv({ FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: cache })).then(({ status, output }) => {
+        assert.deepEqual([status, output], [0, 'Language pack pt-BR installed\n']);
+        assert.deepEqual(readdirSync(cache), [ptName()]);
+      });
+    });
+  });
+
+  it('when the language is bundled, then the app opens in it with no cache and no network code', async () => {
+    assert.equal(cli(bundled, ['--greet']).stdout, 'Olá, mundo!\n');
+    assert.equal(cli(bundled, ['--locale', 'en', '--greet']).stdout, 'Hello, world!\n');
+    const app = open(bundled, { FORGE_LOCALE_PREFERENCE: 'pt-BR' });
+    assert.ok((await app.drive('dump')).some((line) => line.endsWith('Cumprimentar')));
+    app.stop();
+    assert.doesNotMatch(spawnSync('dumpbin', ['/nologo', '/dependents', bundled], { encoding: 'utf8', env: msvcEnvironment() }).stdout, /WINHTTP/i);
+  });
+});

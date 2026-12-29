@@ -4,8 +4,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { skipOnWindows } from './shell.ts';
 
-const script = new URL('../../scripts/macos-sign.sh', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../../scripts/macos-sign.sh', import.meta.url));
 const hasShellcheck = spawnSync('shellcheck', ['--version']).status === 0;
 
 // Runs the script in dry-run mode: commands are printed with "+ " instead of executed.
@@ -23,7 +25,7 @@ const IDENTITY = { MACOS_SIGNING_IDENTITY: 'Developer-ID' };
 const NOTARY = { NOTARY_KEY_P8: Buffer.from('fake-key').toString('base64'), NOTARY_KEY_ID: 'KEYID', NOTARY_ISSUER_ID: 'ISSUER' };
 const CERT = { MACOS_CERTIFICATE_P12: Buffer.from('fake-p12').toString('base64'), MACOS_CERTIFICATE_PASSWORD: 'sekret-pass', ...IDENTITY };
 
-describe('given no signing secrets', () => {
+describe('given no signing secrets', { skip: skipOnWindows }, () => {
   it('when asking the status, then both signing and notarization are reported as disabled', () => {
     const { stdout, status } = run(['status']);
     assert.equal(status, 0);
@@ -45,7 +47,7 @@ describe('given no signing secrets', () => {
   });
 });
 
-describe('given a Developer ID identity', () => {
+describe('given a Developer ID identity', { skip: skipOnWindows }, () => {
   it('when asking the status, then signing is enabled', () => {
     assert.match(run(['status'], IDENTITY).stdout, /signing: Developer ID/);
   });
@@ -64,7 +66,7 @@ describe('given a Developer ID identity', () => {
   });
 });
 
-describe('given App Store Connect API credentials', () => {
+describe('given App Store Connect API credentials', { skip: skipOnWindows }, () => {
   it('when asking the status, then notarization is enabled', () => {
     assert.match(run(['status'], NOTARY).stdout, /notarization: enabled/);
   });
@@ -87,7 +89,7 @@ describe('given App Store Connect API credentials', () => {
   });
 });
 
-describe('given a certificate to import', () => {
+describe('given a certificate to import', { skip: skipOnWindows }, () => {
   it('when importing it, then a temporary keychain is created, unlocked, filled and made available to codesign', () => {
     const { stdout, status } = run(['import-certificate'], CERT);
     assert.equal(status, 0);
@@ -107,7 +109,7 @@ describe('given a certificate to import', () => {
   });
 });
 
-describe('given wrong usage', () => {
+describe('given wrong usage', { skip: skipOnWindows }, () => {
   it('when the subcommand is unknown or the path is missing, then the exit code is 2 and the usage is shown', () => {
     for (const args of [['frobnicate'], ['sign'], ['notarize'], []]) {
       const { status, out } = run(args);

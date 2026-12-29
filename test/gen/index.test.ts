@@ -33,7 +33,7 @@ describe('given the hello IR and the macos target', () => {
 
 describe('given an unsupported target', () => {
   it('when generating, then it throws naming the supported targets', () => {
-    assert.throws(() => generateProject(helloIr(), 'beos'), { message: 'unsupported target "beos" (supported: macos, linux)' });
+    assert.throws(() => generateProject(helloIr(), 'beos'), { message: 'unsupported target "beos" (supported: macos, linux, windows)' });
   });
 });
 
@@ -95,7 +95,7 @@ describe('given the hello IR and the linux target', () => {
     assert.ok(generateProject(helloIr(), 'linux', { appId: 'org.example.Hello' }).has('org.example.Hello.desktop'));
   });
   it('when listing targets, then macos and linux are supported', () => {
-    assert.deepEqual(TARGETS, ['macos', 'linux']);
+    assert.deepEqual(TARGETS, ['macos', 'linux', 'windows']);
   });
 });
 

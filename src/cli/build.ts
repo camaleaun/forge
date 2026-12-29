@@ -18,7 +18,7 @@ function hasLanguageSelect(node: Ir['root']): boolean {
 
 // Returns the process exit code; messages go to stderr.
 export async function build(options: BuildOptions): Promise<number> {
-  // Generators exist for TARGETS only; windows, android and ios are valid names in TSX/CSS but build nothing yet.
+  // Generators exist for TARGETS only; web, android and ios are valid names in TSX/CSS but build nothing yet.
   if (!TARGETS.includes(options.target)) {
     console.error(`error: unsupported target "${options.target}" (supported: ${TARGETS.join(', ')})`);
     return 1;

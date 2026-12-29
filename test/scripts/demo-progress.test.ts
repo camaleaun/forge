@@ -5,12 +5,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { skipOnWindows } from './shell.ts';
 
-const demo = new URL('../../scripts/demo-download-progress.sh', import.meta.url).pathname;
-const server = new URL('../../scripts/slow-pack-server.py', import.meta.url).pathname;
+const demo = fileURLToPath(new URL('../../scripts/demo-download-progress.sh', import.meta.url));
+const server = fileURLToPath(new URL('../../scripts/slow-pack-server.py', import.meta.url));
 const hasPython = spawnSync('python3', ['--version']).status === 0;
 
-describe('given the download progress demo script', () => {
+describe('given the download progress demo script', { skip: skipOnWindows }, () => {
   it('when run without arguments, then it prints usage on stderr and exits 2', () => {
     const result = spawnSync('bash', [demo], { encoding: 'utf8' });
     assert.equal(result.status, 2);

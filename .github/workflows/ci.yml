@@ -13,15 +13,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # Inno Setup comes with the image. WiX 6 and later ask for a paid license, so it stays at 4.
+      - name: Install the .msi tool
+        if: runner.os == 'Windows'
+        run: |
+          dotnet tool install --global wix --version 4.0.4
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/4.0.4
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - name: Test
         run: npm test
+        env:
+          # Installs, updates and removes the packages of a sample app on the Windows runners.
+          FORGE_INSTALL_TESTS: '1'
 
   # Builds for real on Linux: the native suites that skip elsewhere run here (GTK 4, libsoup 3, cmake, packages),
   # and the sample app's window is started under a virtual display so the result can be looked at.

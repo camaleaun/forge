@@ -1,11 +1,15 @@
 // Language loader and renderer shared by every platform: selection, cache, verification and download
 // logic. The platform adapter (i18n_platform.hpp) supplies settings, the HTTP GET and threading.
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -34,6 +38,7 @@ forge_i18n::Pack g_pack;
 bool g_has_pack = false;
 std::string g_active = "en";
 std::string g_wanted = "en";
+std::string g_chosen;  // the last pick of the user, stored once it applies; empty: none, or Auto
 void (*g_hook)() = nullptr;
 // Tiny lists (at most one entry per language pack): cheaper than std::set.
 std::vector<std::string> g_offline;
@@ -195,6 +200,30 @@ bool load_cached(const PackDef& pack, forge_i18n::Pack& out) {
 }
 
 #ifdef FORGE_HTTP
+#ifdef _WIN32
+// The app manifest sets the UTF-8 code page, so these take the same strings as fopen.
+bool make_dirs(const std::string& path) {
+  for (std::size_t i = 1; i <= path.size(); ++i) {
+    if (i < path.size() && path[i] != '/' && path[i] != '\\') continue;
+    const std::string part = path.substr(0, i);
+    const DWORD attributes = GetFileAttributesA(part.c_str());  // a drive ("C:") exists and cannot be created
+    if (attributes != INVALID_FILE_ATTRIBUTES ? !(attributes & FILE_ATTRIBUTE_DIRECTORY) : !CreateDirectoryA(part.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+  }
+  return true;
+}
+unsigned long process_id() { return GetCurrentProcessId(); }
+bool replace_file(const std::string& from, const std::string& to) { return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) != 0; }
+std::vector<std::string> file_names(const std::string& dir) {
+  std::vector<std::string> out;
+  WIN32_FIND_DATAA entry;
+  const HANDLE listing = FindFirstFileA((dir + "\\*").c_str(), &entry);
+  if (listing == INVALID_HANDLE_VALUE) return out;
+  do out.emplace_back(entry.cFileName);
+  while (FindNextFileA(listing, &entry));
+  FindClose(listing);
+  return out;
+}
+#else
 // mkdir -p
 bool make_dirs(const std::string& path) {
   for (std::size_t i = 1; i <= path.size(); ++i) {
@@ -205,30 +234,37 @@ bool make_dirs(const std::string& path) {
   }
   return true;
 }
+long process_id() { return static_cast<long>(getpid()); }
+bool replace_file(const std::string& from, const std::string& to) { return std::rename(from.c_str(), to.c_str()) == 0; }
+std::vector<std::string> file_names(const std::string& dir) {
+  std::vector<std::string> out;
+  if (DIR* listing = opendir(dir.c_str())) {
+    while (const dirent* entry = readdir(listing)) out.emplace_back(entry->d_name);
+    closedir(listing);
+  }
+  return out;
+}
+#endif
 
 bool store_in_cache(const PackDef& pack, const std::string& bytes) {
   const std::string dir = cache_dir();
   if (!make_dirs(dir)) return false;
   const std::string final_path = dir + "/" + cache_name(pack);
-  const std::string temp_path = final_path + ".tmp" + std::to_string(getpid());
+  const std::string temp_path = final_path + ".tmp" + std::to_string(process_id());
   FILE* file = std::fopen(temp_path.c_str(), "wb");
   if (!file) return false;
   const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
-  if (std::fclose(file) != 0 || !written || std::rename(temp_path.c_str(), final_path.c_str()) != 0) {
+  if (std::fclose(file) != 0 || !written || !replace_file(temp_path, final_path)) {
     std::remove(temp_path.c_str());
     return false;
   }
   // Older packs of the same language are no longer pinned by this binary.
   const std::string current = cache_name(pack);
   const std::string prefix = std::string(pack.tag) + "-";
-  if (DIR* listing = opendir(dir.c_str())) {
-    while (const dirent* entry = readdir(listing)) {
-      const std::string name = entry->d_name;
-      if (name != current && name.size() == current.size() && name.compare(0, prefix.size(), prefix) == 0 &&
-          name.compare(name.size() - 5, 5, ".lang") == 0)
-        std::remove((dir + "/" + name).c_str());
-    }
-    closedir(listing);
+  for (const std::string& name : file_names(dir)) {
+    if (name != current && name.size() == current.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+        name.compare(name.size() - 5, 5, ".lang") == 0)
+      std::remove((dir + "/" + name).c_str());
   }
   return true;
 }
@@ -311,7 +347,6 @@ void forget_download(const std::string& tag) {
 
 struct Job {
   std::string tag;
-  bool store_choice;
   bool ok;
   int posted;  // the last per mille handed to the main thread (worker thread only)
 };
@@ -358,7 +393,7 @@ void job_done(void* context) {
   Job* job = static_cast<Job*>(context);
   forget_download(job->tag);
   if (job->ok) {
-    if (g_wanted == job->tag && apply_cached(job->tag) && job->store_choice) store_language(job->tag);
+    if (g_wanted == job->tag && apply_cached(job->tag) && g_chosen == job->tag) store_language(job->tag);
   } else {
     add(g_offline, job->tag);
   }
@@ -366,11 +401,11 @@ void job_done(void* context) {
   notify();
 }
 
-void download_and_apply(const std::string& tag, bool store_choice) {
+void download_and_apply(const std::string& tag) {
   if (has(g_inflight, tag)) return;
   g_inflight.push_back(tag);
   g_permille.push_back(0);
-  platform::run_in_background(job_work, job_done, new Job{tag, store_choice, false, 0});
+  platform::run_in_background(job_work, job_done, new Job{tag, false, 0});
   notify();  // a bar bound to the download shows up at 0%
 }
 
@@ -429,12 +464,13 @@ void start_gui_language() {
   const std::string tag = pick_gui_tag(true);
   g_wanted = tag;
   if (tag == "en" || apply_cached(tag)) return;
-  if (download_allowed()) download_and_apply(tag, false);
+  if (download_allowed()) download_and_apply(tag);
   else add(g_offline, tag);
 }
 
 void choose_language(const std::string& value) {
   std::string tag = value;
+  g_chosen = value;
   if (value.empty()) {
     store_language("");
     tag = pick_gui_tag(false);
@@ -447,7 +483,7 @@ void choose_language(const std::string& value) {
   } else if (apply_cached(tag)) {
     if (!value.empty()) store_language(value);
   } else if (download_allowed() && !has(g_offline, tag)) {
-    download_and_apply(tag, !value.empty());
+    download_and_apply(tag);
     return;  // the hook runs when the download finishes
   } else {
     add(g_offline, tag);

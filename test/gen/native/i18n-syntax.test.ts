@@ -6,8 +6,8 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { helloI18nIr, helloI18nOptions, variantsI18nIr } from '../helpers.ts';
+import { hasClang } from './cxx.ts';
 
-const hasClang = spawnSync('clang++', ['--version']).status === 0;
 const FLAGS = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', '-fsyntax-only'];
 const MM_FLAGS = ['-x', 'objective-c++', '-fobjc-arc'];
 

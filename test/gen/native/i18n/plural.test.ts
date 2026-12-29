@@ -1,14 +1,14 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildDriver, hasClang, VECTORS } from './helper.ts';
+import { buildDriver, skipNoCxx, VECTORS } from './helper.ts';
 import type { Driver } from './helper.ts';
 
 const vectors = JSON.parse(readFileSync(VECTORS, 'utf8'));
 let d: Driver;
 const plural = (formula: string, n: number | string) => Number(d.run('plural', formula, String(n)));
 
-describe('given the C++ gettext plural evaluator', { skip: !hasClang && 'clang++ not installed' }, () => {
+describe('given the C++ gettext plural evaluator', { skip: skipNoCxx }, () => {
   before(() => { d = buildDriver(); });
   after(() => d.dispose());
 

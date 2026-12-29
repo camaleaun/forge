@@ -3,6 +3,12 @@
 #include "cli_surface.hpp"
 #include "forge_app.hpp"
 
+#ifdef _WIN32
+namespace forge_app {
+void use_parent_console();  // win_console.cpp
+}
+#endif
+
 #ifdef FORGE_I18N
 #include <vector>
 
@@ -42,6 +48,9 @@ int main(int argc, char** argv) {
   // Finder may pass a single -psn_* argument when launching an app: that is a UI launch.
   const bool finder_launch = argc == 2 && std::strncmp(argv[1], "-psn_", 5) == 0;
   if (argc > 1 && !finder_launch) {
+#ifdef _WIN32
+    forge_app::use_parent_console();
+#endif
 #ifdef FORGE_I18N
     return run_cli_with_language(argc, argv);
 #else

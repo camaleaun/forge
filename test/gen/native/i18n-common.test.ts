@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { ROOT } from '../helpers.ts';
+import { buildCxx, skipNoCxx } from './cxx.ts';
 import { optionsFor, PT_PACK, ptName, pluralIr, sha256 } from './i18n-app.ts';
 
-const compiler = ['clang++', 'g++', 'c++'].find((name) => spawnSync(name, ['--version']).status === 0);
 
 let dir = '';
 let driver = '';
@@ -25,15 +25,12 @@ function drive(script: string[], env: Record<string, string> = {}): string[] {
 }
 const setup = () => [`cachebase ${cache}`, `packfile ${packFile}`];
 
-describe('given the portable language loader and a fake platform adapter', { skip: !compiler && 'no C++ compiler' }, () => {
+describe('given the portable language loader and a fake platform adapter', { skip: skipNoCxx }, () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'forge-i18n-common-'));
     writeProjectFiles(generateProject(pluralIr(), 'macos', { i18n: optionsFor() }), dir);
-    const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', '-I', dir, '-I', RUNTIME_DIR];
     const sources = [join(dir, 'messages.cpp'), join(RUNTIME_DIR, 'i18n.cpp'), join(RUNTIME_DIR, 'i18n_common.cpp'), join(RUNTIME_DIR, 'http_common.cpp'), join(ROOT, 'test/gen/fixtures/platform_fake.cpp')];
-    driver = join(dir, 'driver');
-    const built = spawnSync(compiler as string, [...flags, ...sources, '-o', driver], { encoding: 'utf8' });
-    assert.equal(built.status, 0, built.stderr);
+    driver = buildCxx(dir, 'driver', sources, [dir, RUNTIME_DIR], ['-fno-exceptions', '-fno-rtti']);
     packFile = join(dir, 'pt.lang');
     writeFileSync(packFile, PT_PACK);
   });
@@ -62,6 +59,13 @@ describe('given the portable language loader and a fake platform adapter', { ski
   it('when the pack is missing, then it is downloaded in the background, applied by the refresh and stored', () => {
     const out = drive([...setup(), 'hook', 'syslang en', 'choose pt-BR', 'active', 'pump', 'active', 'stored', 'cache', 'render Greet']);
     assert.deepEqual(out, ['hook', 'en', 'hook', 'hook', 'hook', 'pt-BR', 'pt-BR', ptName(), 'Cumprimentar']);
+  });
+  it('when a language is chosen while its automatic download is already running, then the choice is stored when it ends', () => {
+    const out = drive([...setup(), 'syslang pt-BR', 'start', 'choose en', 'choose pt-BR', 'jobs', 'pump', 'active', 'stored']);
+    assert.deepEqual(out, ['1', 'pt-BR', 'pt-BR']);
+  });
+  it('when the system language is downloaded without a choice, then nothing is stored', () => {
+    assert.deepEqual(drive([...setup(), 'syslang pt-BR', 'start', 'pump', 'active', 'stored']), ['pt-BR', '<auto>']);
   });
   it('when the download fails, then the language is marked offline and nothing is stored', () => {
     const out = drive([...setup(), 'hook', 'http fail', 'choose pt-BR', 'pump', 'offline pt-BR', 'active', 'stored']);
@@ -171,17 +175,14 @@ describe('given the portable language loader and a fake platform adapter', { ski
   });
 });
 
-describe('given the portable language loader built without the HTTP library (downloads off)', { skip: !compiler && 'no C++ compiler' }, () => {
+describe('given the portable language loader built without the HTTP library (downloads off)', { skip: skipNoCxx }, () => {
   let plain = '';
   let plainDir = '';
   before(() => {
     plainDir = mkdtempSync(join(tmpdir(), 'forge-i18n-nohttp-'));
     writeProjectFiles(generateProject(pluralIr(), 'macos', { i18n: optionsFor({ download: false }) }), plainDir);
-    const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', '-I', plainDir, '-I', RUNTIME_DIR];
     const sources = [join(plainDir, 'messages.cpp'), join(RUNTIME_DIR, 'i18n.cpp'), join(RUNTIME_DIR, 'i18n_common.cpp'), join(ROOT, 'test/gen/fixtures/platform_fake.cpp')];
-    plain = join(plainDir, 'driver');
-    const built = spawnSync(compiler as string, [...flags, ...sources, '-o', plain], { encoding: 'utf8' });
-    assert.equal(built.status, 0, built.stderr);
+    plain = buildCxx(plainDir, 'driver', sources, [plainDir, RUNTIME_DIR], ['-fno-exceptions', '-fno-rtti']);
     writeFileSync(join(plainDir, 'pt.lang'), PT_PACK);
   });
   after(() => rmSync(plainDir, { recursive: true, force: true }));

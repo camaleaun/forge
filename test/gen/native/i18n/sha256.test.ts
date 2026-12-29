@@ -1,13 +1,13 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { buildDriver, hasClang } from './helper.ts';
+import { buildDriver, skipNoCxx } from './helper.ts';
 import type { Driver } from './helper.ts';
 
 let d: Driver;
 const sha = (content: string | Buffer, name = 'in.bin') => d.run('sha256', d.file(name, content)).trim();
 
-describe('given the C++ SHA-256', { skip: !hasClang && 'clang++ not installed' }, () => {
+describe('given the C++ SHA-256', { skip: skipNoCxx }, () => {
   before(() => { d = buildDriver(); });
   after(() => d.dispose());
 

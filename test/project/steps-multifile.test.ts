@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 
-const single = new URL('../fixtures/steps-app', import.meta.url).pathname;
-const multi = new URL('../fixtures/steps-multifile', import.meta.url).pathname;
+const single = fileURLToPath(new URL('../fixtures/steps-app', import.meta.url));
+const multi = fileURLToPath(new URL('../fixtures/steps-multifile', import.meta.url));
 
 describe('given an app whose screens live in separate files (screens/Language.tsx, screens/Hello.tsx)', () => {
   it('when building, then every screen is a <step> of <steps> with its own size, state, handlers and CSS, and there are no errors', async () => {

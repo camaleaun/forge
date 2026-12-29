@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { skipOnWindows } from './shell.ts';
 
-const script = new URL('../../scripts/linux-appimage.sh', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../../scripts/linux-appimage.sh', import.meta.url));
 const source = readFileSync(script, 'utf8');
 const hasShellcheck = spawnSync('shellcheck', ['--version']).status === 0;
 const RUNTIME = Buffer.from('fake-runtime-bytes\n');
@@ -54,7 +56,7 @@ describe('given the pinned runtime', () => {
   });
 });
 
-describe('given an installed tree and a runtime whose sha256 matches', () => {
+describe('given an installed tree and a runtime whose sha256 matches', { skip: skipOnWindows }, () => {
   it('when running linux-appimage.sh, then the AppDir has AppRun, the .desktop and the icon, and the output is runtime + squashfs', () => {
     const { dir, root, bin, runtime, out } = setup();
     try {
@@ -77,7 +79,7 @@ describe('given an installed tree and a runtime whose sha256 matches', () => {
   });
 });
 
-describe('given a runtime whose sha256 does not match the pin', () => {
+describe('given a runtime whose sha256 does not match the pin', { skip: skipOnWindows }, () => {
   it('when running linux-appimage.sh, then it aborts with exit 1 and writes no AppImage', () => {
     const { dir, root, bin, runtime, out } = setup();
     try {
@@ -101,7 +103,7 @@ describe('given a runtime whose sha256 does not match the pin', () => {
   });
 });
 
-describe('given bad arguments', () => {
+describe('given bad arguments', { skip: skipOnWindows }, () => {
   it('when the architecture is unknown, then the exit code is 2', () => {
     const { dir, root, bin, out } = setup();
     try {

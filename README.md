@@ -24,17 +24,17 @@ export default function App() {
 }
 ```
 
-An app is `package.json` (name, version) + `App.tsx` + `App.css`. v1 targets macOS (plus a CLI in the same binary); Linux (GTK 4, release candidate) is available with `--target linux`;
-Windows, web and mobile come later. Elements: `window`, `view`, `text`, `button`, `select language`, `progress` (preview only for now), and several screens in one window with `steps` / `step` (`next`, `back`, `goTo`, `quit`; preview, macOS and Linux). Per-target code: `<only macos linux>...</only>` and `<except web>...</except>` in TSX, `@only macos { ... }` and `@except web { ... }` in CSS (resolved at build time; `forge start` is the `web` target).
+An app is `package.json` (name, version) + `App.tsx` + `App.css`. v1 targets macOS (plus a CLI in the same binary); Linux (GTK 4, release candidate) and Windows (Win32, release candidate) are available with `--target linux` and `--target windows`;
+web and mobile come later. Elements: `window`, `view`, `text`, `button`, `select language`, `progress` (preview only for now), and several screens in one window with `steps` / `step` (`next`, `back`, `goTo`, `quit`). Per-target code: `<only macos linux>...</only>` and `<except web>...</except>` in TSX, `@only macos { ... }` and `@except web { ... }` in CSS (resolved at build time; `forge start` is the `web` target).
 
 ## Commands
 ```sh
-forge build [--project <dir>] [--target macos|linux] --out <dir>   # generate C++/Objective-C++ + CMake
+forge build [--project <dir>] [--target macos|linux|windows] --out <dir>   # generate C++/Objective-C++ + CMake
 forge start [--project <dir>] [--port 5170] [--local] [--token] [--qr] # live preview; open from your phone on the same network (q shows a QR), --token requires a secret token, --local keeps it on this machine
 forge info  [--project <dir>] --field name|version
 forge manifest --dir <dir> --tag <tag> --repo <owner/repo>  # latest.json for the auto-updater
 ```
-Link `bin/forge` into a directory on your PATH to use `forge` anywhere.
+Link `bin/forge` into a directory on your PATH to use `forge` anywhere. On Windows add the `bin` folder to your PATH instead: `bin\forge.cmd` runs it from PowerShell and cmd.
 
 `forge start` serves the preview on your local network (a secret token in the URL is required) and prints the URLs and a QR code,
 so you can open it on a phone on the same Wi-Fi. The preview is a normal full-page HTML document (the app root fills the page, the native window size is ignored; the CLI panel is below). In a terminal: `o` opens it in the browser, `q` shows the QR code (it is not printed on its own; `--qr` prints it at startup), `h` shows help, Ctrl+C quits.

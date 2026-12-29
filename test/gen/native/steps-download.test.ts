@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { encodeLang } from '../../../src/i18n/lang.ts';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { buildProjectIr } from '../../../src/project/build.ts';
@@ -34,7 +35,7 @@ let base = '';
 
 before(async () => {
   if (!canRun) return;
-  const { ir, errors } = await buildProjectIr(new URL('../../fixtures/steps-app', import.meta.url).pathname, onLinux ? 'linux' : 'macos');
+  const { ir, errors } = await buildProjectIr(fileURLToPath(new URL('../../fixtures/steps-app', import.meta.url)), onLinux ? 'linux' : 'macos');
   assert.deepEqual(errors, []);
   const options = optionsFor({ packs: [{ tag: 'pt-BR', file: PT_FILE, sha256: sha256(PACK), size: Buffer.byteLength(PACK) }] });
   dir = mkdtempSync(join(tmpdir(), 'forge-steps-download-'));

@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { buildGlassIcon, glassCompileArgs } from '../../src/icon/glass.ts';
 import { svgOf } from './helpers.ts';
 
-const goldenPath = (name: string): string => new URL(`../golden/icon/${name}`, import.meta.url).pathname;
+const goldenPath = (name: string): string => fileURLToPath(new URL(`../golden/icon/${name}`, import.meta.url));
 const serializers = [(value: unknown) => value as string];
 const bg = svgOf('<rect width="100" height="100" fill="#08f"/>');
 const fg1 = svgOf('<circle cx="50" cy="50" r="30" fill="#fff"/>');

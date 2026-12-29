@@ -6,25 +6,22 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { helloIr, ROOT } from '../helpers.ts';
+import { buildCxx, skipNoCxx } from './cxx.ts';
 
-const hasClang = spawnSync('clang++', ['--version']).status === 0;
 let dir = '';
 let binary = '';
 
 const run = (...args: string[]) => spawnSync(binary, args, { encoding: 'utf8' });
 
-describe('given the hello app linked with a stub UI', { skip: !hasClang && 'clang++ not installed' }, () => {
+describe('given the hello app linked with a stub UI', { skip: skipNoCxx }, () => {
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'forge-gen-run-'));
     writeProjectFiles(generateProject(helloIr(), 'macos'), dir);
-    binary = join(dir, 'hello');
-    const build = spawnSync('clang++', [
-      '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', dir, '-I', RUNTIME_DIR,
+    const platform = process.platform === 'win32' ? [join(RUNTIME_DIR, 'win_console.cpp')] : [];
+    binary = buildCxx(dir, 'hello', [
       join(RUNTIME_DIR, 'main.cpp'), join(dir, 'actions.cpp'), join(dir, 'cli_router.cpp'),
-      join(ROOT, 'test/gen/fixtures/ui_stub.cpp'), '-o', binary,
-    ], { encoding: 'utf8' });
-    assert.equal(build.stderr, '');
-    assert.equal(build.status, 0);
+      join(ROOT, 'test/gen/fixtures/ui_stub.cpp'), ...platform,
+    ], [dir, RUNTIME_DIR]);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 

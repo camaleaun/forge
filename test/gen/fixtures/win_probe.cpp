@@ -1,0 +1,169 @@
+// Drives the window of a generated Windows app from outside, without needing the foreground.
+// Usage: win_probe PID COMMAND...  Commands, run in order, each printing its result:
+//   dump            the title, the client size in 96 DPI pixels and every visible control: type x y w h state text
+//   click TEXT      presses the visible button with that text
+//   key NAME        sends enter, escape or tab to the focused control
+//   select INDEX    picks an item of the visible dropdown, as the user would
+//   resize W H      gives the client area that size (96 DPI pixels)
+//   wait MS         waits
+//   until TEXT MS   waits until a visible control or the title has that text
+//   shot FILE       saves the window as a .bmp
+//   close           closes the window
+#include <windows.h>
+
+#include <commctrl.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+DWORD g_pid = 0;
+HWND g_window = nullptr;
+
+std::string text_of(HWND window) {
+  wchar_t buffer[512] = L"";
+  wchar_t type[64] = L"";
+  GetClassNameW(window, type, 64);
+  if (lstrcmpiW(type, L"ComboBox") == 0) SendMessageW(window, CB_GETLBTEXT, static_cast<WPARAM>(SendMessageW(window, CB_GETCURSEL, 0, 0)), reinterpret_cast<LPARAM>(buffer));
+  else SendMessageW(window, WM_GETTEXT, 512, reinterpret_cast<LPARAM>(buffer));
+  char out[1536] = "";
+  WideCharToMultiByte(CP_UTF8, 0, buffer, -1, out, sizeof out, nullptr, nullptr);
+  return out;
+}
+
+BOOL CALLBACK find_window(HWND window, LPARAM) {
+  DWORD pid = 0;
+  wchar_t type[64] = L"";
+  GetWindowThreadProcessId(window, &pid);
+  GetClassNameW(window, type, 64);
+  if (pid != g_pid || !IsWindowVisible(window) || lstrcmpW(type, L"forge-window") != 0) return TRUE;
+  g_window = window;
+  return FALSE;
+}
+
+std::vector<HWND> controls() {
+  std::vector<HWND> out;
+  for (HWND child = GetWindow(g_window, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+    if (IsWindowVisible(child)) out.push_back(child);
+  return out;
+}
+
+int dips(int value) { return MulDiv(value, 96, static_cast<int>(GetDpiForWindow(g_window))); }
+
+HWND focus() {
+  GUITHREADINFO info = {};
+  info.cbSize = sizeof(info);
+  GetGUIThreadInfo(GetWindowThreadProcessId(g_window, nullptr), &info);
+  return info.hwndFocus;
+}
+
+void dump() {
+  RECT area;
+  GetClientRect(g_window, &area);
+  std::printf("window %d %d %s\n", dips(area.right), dips(area.bottom), text_of(g_window).c_str());
+  const HWND focused = focus();
+  for (const HWND child : controls()) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    RECT r;
+    GetWindowRect(child, &r);
+    MapWindowPoints(nullptr, g_window, reinterpret_cast<POINT*>(&r), 2);
+    std::string state = IsWindowEnabled(child) ? "on" : "off";
+    if (child == focused) state += "+focus";
+    std::string text = lstrcmpiA(type, PROGRESS_CLASSA) == 0 ? std::to_string(SendMessageW(child, PBM_GETPOS, 0, 0)) : text_of(child);
+    std::printf("%s %d %d %d %d %s %s\n", type, dips(r.left), dips(r.top), dips(r.right - r.left), dips(r.bottom - r.top), state.c_str(), text.c_str());
+  }
+}
+
+bool shows(const std::string& text) {
+  if (text_of(g_window) == text) return true;
+  for (const HWND child : controls())
+    if (text_of(child) == text) return true;
+  return false;
+}
+
+void shot(const char* file) {
+  RECT r;
+  GetWindowRect(g_window, &r);
+  const int width = r.right - r.left, height = r.bottom - r.top;
+  const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+  BITMAPINFO info = {};
+  info.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+  void* bits = nullptr;
+  const HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  SelectObject(dc, bitmap);
+  PrintWindow(g_window, dc, 2 /* PW_RENDERFULLCONTENT */);
+  GdiFlush();
+  const DWORD size = static_cast<DWORD>(width * height * 4);
+  BITMAPFILEHEADER header = {0x4d42, static_cast<DWORD>(sizeof header + sizeof(BITMAPINFOHEADER)) + size, 0, 0, sizeof header + sizeof(BITMAPINFOHEADER)};
+  if (FILE* out = std::fopen(file, "wb")) {
+    std::fwrite(&header, sizeof header, 1, out);
+    std::fwrite(&info.bmiHeader, sizeof(BITMAPINFOHEADER), 1, out);
+    std::fwrite(bits, 1, size, out);
+    std::fclose(out);
+  }
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  if (argc < 3) return 2;
+  g_pid = static_cast<DWORD>(std::strtoul(argv[1], nullptr, 10));
+  for (int tries = 0; tries < 200 && !g_window; ++tries) {
+    EnumWindows(find_window, 0);
+    if (!g_window) Sleep(50);
+  }
+  if (!g_window) return std::puts("no window"), 1;
+  for (int i = 2; i < argc; ++i) {
+    const std::string command = argv[i];
+    if (command == "dump") dump();
+    else if (command == "wait") Sleep(static_cast<DWORD>(std::atoi(argv[++i])));
+    else if (command == "until") {
+      const std::string text = argv[++i];
+      int left = std::atoi(argv[++i]);
+      while (!shows(text) && left > 0) Sleep(20), left -= 20;
+      if (left <= 0) return dump(), std::printf("never shown: %s\n", text.c_str()), 1;
+    } else if (command == "click") {
+      const std::string text = argv[++i];
+      HWND found = nullptr;
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (lstrcmpiA(type, "Button") == 0 && text_of(child) == text) found = child;
+      }
+      if (!found) return dump(), std::printf("no button: %s\n", text.c_str()), 1;
+      if (IsWindowEnabled(found)) SendMessageW(g_window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(found), BN_CLICKED), reinterpret_cast<LPARAM>(found));
+    } else if (command == "key") {
+      const std::string name = argv[++i];
+      const HWND target = focus() ? focus() : g_window;
+      const WPARAM key = name == "enter" ? VK_RETURN : name == "escape" ? VK_ESCAPE : VK_TAB;
+      PostMessageW(target, WM_KEYDOWN, key, 1);
+      PostMessageW(target, WM_KEYUP, key, static_cast<LPARAM>(0xC0000001));
+      Sleep(150);
+    } else if (command == "select") {
+      const int index = std::atoi(argv[++i]);
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (lstrcmpiA(type, "ComboBox") != 0) continue;
+        SendMessageW(child, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
+        SendMessageW(g_window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(child), CBN_SELCHANGE), reinterpret_cast<LPARAM>(child));
+      }
+    } else if (command == "resize") {
+      const UINT dpi = GetDpiForWindow(g_window);
+      const int width = std::atoi(argv[++i]), height = std::atoi(argv[++i]);
+      RECT r = {0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
+      AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), FALSE, 0, dpi);
+      SetWindowPos(g_window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    } else if (command == "shot") shot(argv[++i]);
+    else if (command == "close") PostMessageW(g_window, WM_CLOSE, 0, 0);
+    else return std::printf("unknown command: %s\n", command.c_str()), 2;
+    std::fflush(stdout);
+  }
+  return 0;
+}
