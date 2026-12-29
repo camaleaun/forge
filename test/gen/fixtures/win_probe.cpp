@@ -172,6 +172,8 @@ int main(int argc, char** argv) {
       if (IsWindowEnabled(found)) SendMessageW(g_window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(found), BN_CLICKED), reinterpret_cast<LPARAM>(found));
     } else if (command == "key") {
       const std::string name = argv[++i];
+      // Another window has the front: this one gets its focus back the way Windows gives it when the user returns.
+      if (!focus()) SendMessageW(g_window, WM_ACTIVATE, WA_ACTIVE, 0);
       const HWND target = focus() ? focus() : g_window;
       const WPARAM key = name == "enter" ? VK_RETURN : name == "escape" ? VK_ESCAPE : VK_TAB;
       PostMessageW(target, WM_KEYDOWN, key, 1);

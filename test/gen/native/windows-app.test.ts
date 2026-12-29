@@ -166,10 +166,13 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal(await app.exit, 0);
   });
 
-  it('when Tab moves the focus to another button, then Enter presses that one', async () => {
+  it('when Tab moves the focus to another button, then Enter presses that one, also after another window took the front', async () => {
     const app = open(steps);
-    await app.drive('key', 'enter', 'key', 'tab', 'dump');
-    const lines = await app.drive('dump');
+    await app.drive('key', 'enter');
+    const other = open(hello);
+    await other.drive('wait', '200');
+    const lines = await app.drive('key', 'tab', 'dump');
+    other.stop();
     const focused = lines.find((line) => line.includes('+focus'))!;
     assert.match(focused, / Quit$/, lines.join('\n'));
     await app.drive('key', 'enter');
