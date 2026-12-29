@@ -9,6 +9,11 @@
 //   until TEXT MS   waits until a visible control or the title has that text
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
+// win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
+//   dump            the title and the text of each button
+//   press ID        presses the button with that id
+//   check           ticks its check box
+//   shot FILE       saves it as a .bmp
 #include <windows.h>
 
 #include <commctrl.h>
@@ -20,6 +25,8 @@
 #include <vector>
 
 namespace {
+
+const wchar_t* g_class = L"forge-window";
 
 DWORD g_pid = 0;
 HWND g_window = nullptr;
@@ -40,7 +47,7 @@ BOOL CALLBACK find_window(HWND window, LPARAM) {
   wchar_t type[64] = L"";
   GetWindowThreadProcessId(window, &pid);
   GetClassNameW(window, type, 64);
-  if (pid != g_pid || !IsWindowVisible(window) || lstrcmpW(type, L"forge-window") != 0) return TRUE;
+  if (pid != g_pid || !IsWindowVisible(window) || lstrcmpW(type, g_class) != 0) return TRUE;
   g_window = window;
   return FALSE;
 }
@@ -108,17 +115,42 @@ void shot(const char* file) {
   }
 }
 
+BOOL CALLBACK print_button(HWND window, LPARAM) {
+  char type[64] = "";
+  GetClassNameA(window, type, 64);
+  if (lstrcmpiA(type, "Button") == 0 && IsWindowVisible(window) && !text_of(window).empty()) std::printf("Button %s\n", text_of(window).c_str());
+  return TRUE;
+}
+
+int drive_dialog(int argc, char** argv) {
+  Sleep(200);  // its controls appear after it
+  for (int i = 3; i < argc; ++i) {
+    const std::string command = argv[i];
+    if (command == "dump") {
+      std::printf("dialog %s\n", text_of(g_window).c_str());
+      EnumChildWindows(g_window, print_button, 0);
+    } else if (command == "press") PostMessageW(g_window, TDM_CLICK_BUTTON, static_cast<WPARAM>(std::atoi(argv[++i])), 0);
+    else if (command == "check") SendMessageW(g_window, TDM_CLICK_VERIFICATION, TRUE, FALSE);
+    else if (command == "shot") shot(argv[++i]);
+    else return std::printf("unknown command: %s\n", command.c_str()), 2;
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   if (argc < 3) return 2;
   g_pid = static_cast<DWORD>(std::strtoul(argv[1], nullptr, 10));
+  const bool dialog = std::strcmp(argv[2], "dialog") == 0;
+  if (dialog) g_class = L"#32770";
   for (int tries = 0; tries < 200 && !g_window; ++tries) {
     EnumWindows(find_window, 0);
     if (!g_window) Sleep(50);
   }
   if (!g_window) return std::puts("no window"), 1;
+  if (dialog) return drive_dialog(argc, argv);
   for (int i = 2; i < argc; ++i) {
     const std::string command = argv[i];
     if (command == "dump") dump();

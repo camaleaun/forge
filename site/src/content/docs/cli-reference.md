@@ -55,7 +55,7 @@ Prints one field of `package.json`: `--field name` or `--field version`. Useful 
 
 ## forge manifest
 
-Writes `latest.json` to stdout for the auto-updater. It reads the `<app>-<version>-<os>-<arch>.zip` files in `--dir` and records the version, and per platform the URL, the SHA-256 and the size. It fails if a zip name does not follow that pattern or its version differs from `--tag`. Files of a language variant carry an extra `-<tag>` before the extension (`<app>-<version>-<os>-<arch>-pt-BR.zip`) and are listed under `variants` (see [Language variants](../packaging-and-releases/#language-variants)).
+Writes `latest.json` to stdout for the auto-updater. It reads the `<app>-<version>-<os>-<arch>.zip` files in `--dir` and records the version, and per platform the URL, the SHA-256 and the size. It fails if a zip name does not follow that pattern or its version differs from `--tag`. Files of a language variant carry an extra `-<tag>` before the extension (`<app>-<version>-<os>-<arch>-pt-BR.zip`) and are listed under `variants`. On Windows there is no zip: the `.exe` also runs without installing, so it is the file of the platform (see [Language variants](../packaging-and-releases/#language-variants)).
 
 ```sh
 forge manifest --dir dist --tag v0.1.0 --repo owner/repo > latest.json

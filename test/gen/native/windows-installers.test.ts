@@ -1,19 +1,23 @@
-// The .exe and .msi of a generated Windows app: installed, run, updated and removed on this machine for real.
-// FORGE_INSTALL_TESTS=1 turns it on (CI does); it needs an administrator, Inno Setup 6 and the wix .NET tool.
+// A generated Windows app installed, run, updated and removed on this machine for real: the program that installs itself
+// for the current user, and the .msi for the whole machine.
+// FORGE_INSTALL_TESTS=1 turns both on (CI does); the .msi needs an administrator and the wix .NET tool.
+// FORGE_INSTALL_TESTS=user leaves the .msi out.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from '../../../src/gen/index.ts';
-import { helloIr } from '../helpers.ts';
+import { ROOT, helloIr } from '../helpers.ts';
 import { svgOf } from '../../icon/helpers.ts';
-import { msvcEnvironment, skipNoMsvc } from './msvc.ts';
+import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 
-const skip = skipNoMsvc || (process.env.FORGE_INSTALL_TESTS !== '1' && 'installs programs: set FORGE_INSTALL_TESTS=1');
+const mode = process.env.FORGE_INSTALL_TESTS;
+const skip = skipNoMsvc || (mode !== '1' && mode !== 'user' && 'installs programs: set FORGE_INSTALL_TESTS=1');
 const NAME = 'forge-install-test';
 const APP_ID = 'local.forge.install-test';
+const UNINSTALL_KEY = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${APP_ID}`;
 const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
 const env = process.env;
 
@@ -23,13 +27,23 @@ function run(command: string, args: string[], options: { cwd?: string; env?: Nod
   return result.stdout;
 }
 
-describe('given the installers of a generated Windows app in two release candidates', { skip }, () => {
+async function eventually(what: string, check: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 150; tries++) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(what);
+}
+
+describe('given a generated Windows app in two release candidates', { skip }, () => {
   let base = '';
+  let probe = '';
   const packages: Record<string, string> = {};
   const file = (version: string, extension: string) => join(packages[version], `${NAME}-${version}-windows-${arch}.${extension}`);
 
   before(() => {
     base = mkdtempSync(join(tmpdir(), 'forge installers '));
+    probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     for (const version of ['1.2.0-rc.1', '1.2.0-rc.2']) {
       const ir = helloIr();
       Object.assign(ir.app, { name: NAME, version, icon: 'AppIcon.icns' });
@@ -39,47 +53,118 @@ describe('given the installers of a generated Windows app in two release candida
       for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
       run('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles'], { env: msvcEnvironment() });
       run('cmake', ['--build', out], { env: msvcEnvironment() });
-      const packed = spawnSync('cpack', ['-G', 'ZIP;INNOSETUP;WIX'], { cwd: out, encoding: 'utf8', env: msvcEnvironment() });
-      const logs = readdirSync(out, { recursive: true, encoding: 'utf8' }).filter((name) => /(ISCCOutput|wix)\.log$/.test(name));
-      assert.equal(packed.status, 0, [packed.stdout, packed.stderr, ...logs.map((name) => readFileSync(join(out, name), 'utf8'))].join('\n'));
+      if (mode === '1') {
+        const packed = spawnSync('cpack', [], { cwd: out, encoding: 'utf8', env: msvcEnvironment() });
+        const logs = readdirSync(out, { recursive: true, encoding: 'utf8' }).filter((name) => /wix\.log$/.test(name));
+        assert.equal(packed.status, 0, [packed.stdout, packed.stderr, ...logs.map((name) => readFileSync(join(out, name), 'utf8'))].join('\n'));
+      }
       packages[version] = out;
     }
   });
   after(() => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-  const installs = (extension: 'exe' | 'msi', root: string, menu: string, install: (path: string) => void, remove: () => void) => {
-    const program = join(root, NAME, `${NAME}.exe`);
-    const shortcut = join(menu, 'Microsoft/Windows/Start Menu/Programs', `${NAME}.lnk`);
-    it(`when the .${extension} is installed, then the program runs from its folder and is in the Start menu`, () => {
-      install(file('1.2.0-rc.1', extension));
+  describe('and the .exe, for the current user', () => {
+    const folder = join(env.LOCALAPPDATA ?? '', 'Programs', NAME);
+    const program = join(folder, `${NAME}.exe`);
+    const shortcut = join(env.APPDATA ?? '', 'Microsoft/Windows/Start Menu/Programs', `${NAME}.lnk`);
+    const settings = join(env.LOCALAPPDATA ?? '', APP_ID);
+    const registered = (name: string) => new RegExp(`${name}\\s+REG_\\w+\\s+(.*)`).exec(spawnSync('reg', ['query', UNINSTALL_KEY, '/v', name], { encoding: 'utf8' }).stdout)?.[1].trim();
+    const temporary = () => readdirSync(tmpdir()).filter((name) => name.startsWith(`${NAME}-uninstall-`));
+    const drive = (pid: number | undefined, ...commands: string[]) => run(probe, [String(pid), ...commands]).trim().split(/\r?\n/);
+    const open = (path: string, args: string[] = []) => {
+      const child = spawn(path, args, { stdio: 'ignore', env: { ...env, FORGE_LOCALE: 'en' } });
+      return { child, exit: new Promise<number | null>((resolve) => child.on('exit', resolve)) };
+    };
+    after(() => {
+      if (existsSync(program)) spawnSync(program, ['--forge-uninstall', '--quiet']);
+      spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+      rmSync(settings, { recursive: true, force: true });
+    });
+
+    it('when it is installed without questions, then the program runs from its folder and is in the Start menu and in the list of apps', () => {
+      run(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
+      assert.equal(run(program, ['--greet']), 'Hello, world!\n');
+      assert.equal(run(program, ['--version']).trim(), '1.2.0-rc.1');
+      assert.ok(existsSync(shortcut), shortcut);
+      assert.deepEqual(readdirSync(folder), [`${NAME}.exe`]);
+      assert.deepEqual([registered('DisplayName'), registered('DisplayVersion')], [NAME, '1.2.0-rc.1']);
+      assert.equal(registered('UninstallString'), `"${program}" --forge-uninstall`);
+    });
+
+    it('when a newer file is opened while the app is open, then it offers the update, closes the app, replaces it and opens the new one', async () => {
+      const old = open(program);
+      assert.equal(drive(old.child.pid, 'dump')[0], 'window 320 120 Hello, forge', 'the installed program does not ask');
+      const update = open(file('1.2.0-rc.2', 'exe'));
+      assert.deepEqual(drive(update.child.pid, 'dialog', 'dump'), [`dialog ${NAME}`, 'Button Update', 'Button Just open']);
+      drive(update.child.pid, 'dialog', 'press', '101');
+      assert.deepEqual([await update.exit, await old.exit], [0, 0]);
+      assert.equal(run(program, ['--version']).trim(), '1.2.0-rc.2');
+      assert.equal(registered('DisplayVersion'), '1.2.0-rc.2');
+      assert.deepEqual(readdirSync(folder), [`${NAME}.exe`]);
+      run('taskkill', ['/f', '/im', `${NAME}.exe`]); // opened by the update
+    });
+
+    it('when an older file is opened, then it warns that a newer version is installed', async () => {
+      const older = open(file('1.2.0-rc.1', 'exe'));
+      assert.deepEqual(drive(older.child.pid, 'dialog', 'dump'), [`dialog ${NAME}`, 'Button Install the older version', 'Button Just open']);
+      drive(older.child.pid, 'dialog', 'press', '2');
+      assert.equal(await older.exit, 0);
+      assert.equal(run(program, ['--version']).trim(), '1.2.0-rc.2');
+    });
+
+    it('when the question to remove it is cancelled, then it stays', async () => {
+      const remove = open(program, ['--forge-uninstall']);
+      assert.deepEqual(drive(remove.child.pid, 'dialog', 'dump').slice(1).sort(), ['Button Cancel', 'Button Remove']);
+      drive(remove.child.pid, 'dialog', 'press', '2');
+      assert.equal(await remove.exit, 2);
+      assert.ok(existsSync(program));
+    });
+
+    it('when it is removed, then nothing stays, not even the moved program, and the settings go if asked', async () => {
+      mkdirSync(join(settings, 'lang'), { recursive: true });
+      writeFileSync(join(settings, 'lang', 'pt-BR-000000000000.lang'), 'x');
+      run('reg', ['add', `HKCU\\Software\\${APP_ID}`, '/v', 'language', '/d', 'en', '/f']);
+      const before = temporary();
+      const remove = open(program, ['--forge-uninstall']);
+      drive(remove.child.pid, 'dialog', 'check', 'press', '101');
+      assert.equal(await remove.exit, 0);
+      await eventually('the folder stayed', () => !existsSync(folder));
+      await eventually('the moved program stayed in the temporary folder', () => temporary().every((name) => before.includes(name)));
+      assert.ok(!existsSync(shortcut), shortcut);
+      assert.equal(registered('DisplayName'), undefined);
+      assert.ok(!existsSync(settings), settings);
+      assert.notEqual(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`]).status, 0);
+    });
+
+    it('when it is removed without questions, then the settings stay', async () => {
+      run(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+      run('reg', ['add', `HKCU\\Software\\${APP_ID}`, '/v', 'language', '/d', 'en', '/f']);
+      run(program, ['--forge-uninstall', '--quiet']);
+      await eventually('the folder stayed', () => !existsSync(folder));
+      assert.equal(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`]).status, 0);
+    });
+  });
+
+  describe('and the .msi, for the whole machine', { skip: mode === 'user' && 'needs an administrator' }, () => {
+    const folder = join(env.ProgramFiles ?? '', NAME);
+    const program = join(folder, `${NAME}.exe`);
+    const shortcut = join(env.ProgramData ?? '', 'Microsoft/Windows/Start Menu/Programs', `${NAME}.lnk`);
+    const msiexec = (action: string, version: string) => run('msiexec.exe', [action, `"${file(version, 'msi')}"`, '/qn', '/norestart'], { verbatim: true });
+
+    it('when it is installed, then the program runs from its folder and is in the Start menu', () => {
+      msiexec('/i', '1.2.0-rc.1');
       assert.equal(run(program, ['--greet']), 'Hello, world!\n');
       assert.equal(run(program, ['--version']).trim(), '1.2.0-rc.1');
       assert.ok(existsSync(shortcut), shortcut);
     });
-    it(`when the .${extension} of the next release candidate is installed, then it replaces the first one`, () => {
-      install(file('1.2.0-rc.2', extension));
+    it('when the next release candidate is installed, then it replaces the first one', () => {
+      msiexec('/i', '1.2.0-rc.2');
       assert.equal(run(program, ['--version']).trim(), '1.2.0-rc.2');
     });
-    it(`when the .${extension} is removed, then nothing of it stays`, () => {
-      remove();
-      assert.ok(!existsSync(join(root, NAME)), join(root, NAME));
+    it('when it is removed, then nothing of it stays', () => {
+      msiexec('/x', '1.2.0-rc.2');
+      assert.ok(!existsSync(folder), folder);
       assert.ok(!existsSync(shortcut), shortcut);
     });
-  };
-
-  describe('and the .exe, for the current user', () => {
-    const root = join(env.LOCALAPPDATA ?? '', 'Programs');
-    installs('exe', root, env.APPDATA ?? '',
-      (path) => run(path, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']),
-      () => {
-        run(join(root, NAME, 'unins000.exe'), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART']);
-        // The uninstaller finishes in a copy of itself.
-        for (let tries = 0; tries < 50 && existsSync(join(root, NAME)); tries++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-      });
-  });
-
-  describe('and the .msi, for the whole machine', () => {
-    const msiexec = (action: string, path: string) => run('msiexec.exe', [action, `"${path}"`, '/qn', '/norestart'], { verbatim: true });
-    installs('msi', env.ProgramFiles ?? '', env.ProgramData ?? '', (path) => msiexec('/i', path), () => msiexec('/x', file('1.2.0-rc.2', 'msi')));
   });
 });

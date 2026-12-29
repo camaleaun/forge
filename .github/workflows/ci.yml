@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [trunk]
+    branches: [trunk, windows-exe-unico]
   pull_request:
 
 permissions:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      # Inno Setup comes with the image. WiX 6 and later ask for a paid license, so it stays at 4.
+      # WiX 6 and later ask for a paid license, so it stays at 4.
       - name: Install the .msi tool
         if: runner.os == 'Windows'
         run: |

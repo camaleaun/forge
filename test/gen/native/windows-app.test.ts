@@ -1,7 +1,7 @@
 // Generated Windows apps, built with the generated CMakeLists.txt and driven through their real windows.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -48,6 +48,8 @@ async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; ico
 }
 
 const cleanEnv = (env: Record<string, string>) => ({ ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: '', FORGE_I18N_CACHE_DIR: join(base, 'no-cache'), FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/', ...env });
+
+const releaseFile = (binary: string) => join(binary, `../hello-0.1.0-windows-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.exe`);
 
 interface App { drive: (...commands: string[]) => Promise<string[]>; exit: Promise<number | null>; stop: () => void }
 function open(binary: string, env: Record<string, string> = {}): App {
@@ -103,20 +105,16 @@ describe('given generated Windows apps', { skip }, () => {
       const result = cli(hello, ['--nope']);
       assert.deepEqual([result.stdout, result.stderr, result.status], ['', 'unknown option: --nope (see --help)\n', 2]);
     });
-    it('when built, then its size is reported and it needs no DLL of the Visual C++ Redistributable', () => {
+    it('when built, then its size is reported and it needs only DLLs that come with Windows', () => {
       console.log(`Windows hello binary: ${statSync(hello).size} bytes; with language packs: ${statSync(translated).size}; bundled language: ${statSync(bundled).size}`);
       const imports = spawnSync('dumpbin', ['/nologo', '/dependents', hello], { encoding: 'utf8', env: msvcEnvironment() }).stdout;
       assert.match(imports, /USER32\.dll/i);
-      assert.doesNotMatch(imports, /vcruntime|msvcp|api-ms-win-crt/i);
+      assert.doesNotMatch(imports, /vcruntime|msvcp/i);
     });
-    it('when packaged with cpack, then the .zip has the platform name and holds only the program', () => {
-      const out = join(hello, '..');
-      const packed = spawnSync('cpack', ['-C', 'Release', '-G', 'ZIP'], { cwd: out, encoding: 'utf8' });
-      assert.equal(packed.status, 0, packed.stdout + packed.stderr);
-      const arch = process.arch === 'arm64' ? 'arm64' : 'x86_64';
-      const zip = `hello-0.1.0-windows-${arch}.zip`;
-      assert.ok(existsSync(join(out, zip)), readdirSync(out).join(' '));
-      assert.equal(spawnSync('cmake', ['-E', 'tar', 'tf', zip], { cwd: out, encoding: 'utf8' }).stdout.trim(), 'hello.exe');
+    it('when built, then the release file is there: the same program under the name of the platform', () => {
+      const release = releaseFile(hello);
+      assert.deepEqual(readFileSync(release), readFileSync(hello));
+      assert.equal(cli(release, ['--greet']).stdout, 'Hello, world!\n', 'a command never asks to install');
     });
   });
 
@@ -128,6 +126,21 @@ describe('given generated Windows apps', { skip }, () => {
     assert.match(before[2], /^Button 20 \d+ 100 \d+ on\S* Greet$/);
     assert.match((await app.drive('click', 'Greet', 'wait', '100', 'dump'))[1], /on Hello, world!$/);
     await app.drive('close');
+    assert.equal(await app.exit, 0);
+  });
+
+  for (const [locale, title, buttons] of [['en', 'hello', ['Install', 'Just open']], ['pt-BR', 'hello', ['Instalar', 'Só abrir']]] as const) {
+    it(`when the release file is opened in ${locale}, then it offers to install, and just opening shows the app`, async () => {
+      const app = open(releaseFile(hello), { FORGE_LOCALE: locale });
+      assert.deepEqual(await app.drive('dialog', 'dump'), [`dialog ${title}`, ...buttons.map((text) => `Button ${text}`)]);
+      await app.drive('dialog', 'press', '102');
+      assert.equal((await app.drive('dump'))[0], 'window 320 120 Hello, forge');
+      app.stop();
+    });
+  }
+  it('when the question is closed, then nothing opens', async () => {
+    const app = open(releaseFile(hello), { FORGE_LOCALE: 'en' });
+    await app.drive('dialog', 'press', '2');
     assert.equal(await app.exit, 0);
   });
 

@@ -27,13 +27,14 @@ import { generateMacosUi } from './macos.ts';
 import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
+import { generateSetupInfo } from './windows-setup.ts';
 import { generateWindowsUi } from './windows.ts';
 
 export const TARGETS = ['macos', 'linux', 'windows'];
 // Hand-written runtime sources that the build copies next to the generated files.
 export const RUNTIME_FILES = ['main.cpp', 'cli_surface.hpp'];
-// Windows has no layout containers and no console in a window program: the runtime brings both.
-export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp'];
+// Windows has no layout containers and no console in a window program: the runtime brings both, and the setup.
+export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp'];
 // forge::remote (the HTTP layer) is copied only for apps that use it: today those with language packs.
 export const HTTP_RUNTIME_FILES_MACOS = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_macos.mm'];
 export const HTTP_RUNTIME_FILES_LINUX = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_linux.cpp'];
@@ -124,7 +125,8 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, languages: i18n?.packs.map((pack) => pack.tag) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon })],
+    ['setup.cpp', generateSetupInfo(ir, appId)],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],

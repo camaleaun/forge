@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { generateProject, runtimeFilesFor } from '../../src/gen/index.ts';
 import { generateCmakeWindows } from '../../src/gen/cmake-windows.ts';
+import { generateSetupInfo } from '../../src/gen/windows-setup.ts';
 import { generateManifest, generateResources, upgradeCode, windowsVersion } from '../../src/gen/windows-resources.ts';
 import { generateWindowsUi } from '../../src/gen/windows.ts';
 import { ICO_SIZES, buildIco } from '../../src/icon/ico.ts';
@@ -14,16 +15,16 @@ const golden = (folder: string, name: string) => fileURLToPath(new URL(`../golde
 
 describe('given the hello IR and the windows target', () => {
   const files = generateProject(helloIr(), 'windows');
-  for (const name of ['ui_windows.cpp', 'CMakeLists.txt', 'app.rc', 'app.manifest']) {
+  for (const name of ['ui_windows.cpp', 'setup.cpp', 'CMakeLists.txt', 'app.rc', 'app.manifest']) {
     it(`when generating, then ${name} matches golden/ir-hello-windows`, (t) => {
       t.assert.fileSnapshot(files.get(name) as string, golden('ir-hello-windows', name), { serializers });
     });
   }
   it('when generating, then there is nothing of the other targets', () => {
-    assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'ui_windows.cpp']);
+    assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'setup.cpp', 'ui_windows.cpp']);
   });
-  it('when the runtime files are listed, then the window, the layout and the console are there, and no HTTP', () => {
-    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp']);
+  it('when the runtime files are listed, then the window, the layout, the console and the setup are there, and no HTTP', () => {
+    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp']);
   });
 });
 
@@ -114,9 +115,11 @@ describe('given the installers of a Windows app', () => {
     // The RFC 9562 example: DNS name space, www.example.com.
     assert.equal(upgradeCode('www.example.com'), '2ED6657D-E927-568B-95E1-2665A8AEA6A2');
   });
-  it('when the .exe is described, then it installs for the current user and the .msi for the machine', () => {
+  it('when the app is built, then the program gets the name of the release file, and only the .msi comes from CPack', () => {
     const cmake = generateCmakeWindows(helloIr(), false, { appId: 'local.forge.hello' });
-    assert.ok(cmake.includes('set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)'));
+    assert.ok(cmake.includes('COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:hello>" "${CMAKE_BINARY_DIR}/hello-0.1.0-windows-${FORGE_ARCH}${FORGE_VARIANT_SUFFIX}.exe"'));
+    assert.ok(cmake.includes('set(CPACK_GENERATOR "WIX")'));
+    assert.doesNotMatch(cmake, /INNO|ZIP/);
     assert.ok(cmake.includes('set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "local.forge.hello")'));
     assert.ok(cmake.includes('set(CPACK_WIX_INSTALL_SCOPE perMachine)'));
     assert.ok(cmake.includes(`set(CPACK_WIX_UPGRADE_GUID "${upgradeCode('local.forge.hello')}")`));
@@ -125,8 +128,20 @@ describe('given the installers of a Windows app', () => {
     assert.ok(generateCmakeWindows(helloIr(), false, { icon: true }).includes('set(CPACK_WIX_PRODUCT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app.ico")'));
     assert.ok(!generateCmakeWindows(helloIr()).includes('app.ico'));
   });
-  it('when the app speaks other languages, then the .exe installer does too, where Inno Setup can', () => {
-    assert.ok(generateCmakeWindows(helloIr(), true, { languages: ['pt-BR', 'de', 'tlh'] }).includes('set(CPACK_INNOSETUP_LANGUAGES english brazilianPortuguese german)'));
-    assert.ok(generateCmakeWindows(helloIr()).includes('set(CPACK_INNOSETUP_LANGUAGES english)'));
+  it('when the C library is linked, then the Universal CRT is the one of Windows and the rest is inside the program', () => {
+    const cmake = generateCmakeWindows(helloIr());
+    assert.ok(cmake.includes('set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)'));
+    assert.ok(cmake.includes('/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib'));
+  });
+  it('when the program knows itself, then a newer version has a bigger number', () => {
+    const number = (version: string) => {
+      const ir = helloIr();
+      ir.app.version = version;
+      const source = generateSetupInfo(ir, 'local.forge.hello');
+      assert.ok(source.includes(`"local.forge.hello", "hello", "${version}"`), source);
+      return BigInt(/0x[0-9a-f]{16}/.exec(source)![0]);
+    };
+    const order = ['0.4.9', '0.5.0-rc.1', '0.5.0-rc.12', '0.5.0', '0.10.0', '1.0.0'].map(number);
+    order.slice(1).forEach((value, index) => assert.ok(value > order[index], String(index)));
   });
 });

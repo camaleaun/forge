@@ -115,6 +115,17 @@ A release has, for the tag `v<version>` (the tag must equal `v` plus the version
 
 Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The hello world repository has a complete example in its `.github/workflows/release.yml`.
 
+## Windows
+
+`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it asks **Install** or **Just open**. Installing needs no administrator: it copies the program to `%LOCALAPPDATA%\Programs\<app>`, adds it to the Start menu and to the list of installed apps, and opens it. A newer file offers to update, and closes the open app first. A file named exactly `<app>.exe` never asks. The questions are in Portuguese on a Portuguese Windows and in English on the others.
+
+| Command | What it does |
+|---|---|
+| `<file>.exe --forge-install --quiet` | installs or updates without questions |
+| `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
+
+Without `--quiet` the first one opens the app at the end, and the second one asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled. The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer.
+
 ## Language variants
 
 The default packages are English: they detect the system language and download the matching language pack on first use. A language variant is the same app for one locale `<tag>` (for example `pt-BR`) that works in that language out of the box:

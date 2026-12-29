@@ -24,29 +24,29 @@ add_executable(hello WIN32
   ui_windows.cpp
   win_ui.cpp
   win_console.cpp
+  win_setup.cpp
+  setup.cpp
   app.rc)
 
-target_compile_definitions(hello PRIVATE UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(hello PRIVATE FORGE_SETUP UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 target_compile_options(hello PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR- /Gy /Gw /utf-8 /W4 /wd4100>)
 # A window program with a main(): the command line and the window live in the same .exe. app.rc carries the manifest.
-target_link_options(hello PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF)
-target_link_libraries(hello PRIVATE user32 gdi32 comctl32 uxtheme)
+target_link_options(hello PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib)
+target_link_libraries(hello PRIVATE user32 gdi32 comctl32 uxtheme advapi32 ole32)
 # The same place with every generator: Visual Studio adds a folder per configuration.
 set_target_properties(hello PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}")
 
 install(TARGETS hello RUNTIME DESTINATION .)
 
-# Packages named <app>-<version>-windows-<arch>: a portable .zip, an .exe installer for the current user (no administrator)
-# and an .msi for the whole machine. A plain `cpack` makes the .zip; the others need Inno Setup 6 and the wix .NET tool
-# (version 4 or 5, with WixToolset.UI.wixext): cpack -C Release -G "ZIP;INNOSETUP;WIX"
+# The release files are named <app>-<version>-windows-<arch>. The .exe is the program itself: under that name it offers to
+# install itself for the current user (win_setup.cpp). The .msi, for the whole machine, comes from `cpack -C Release`
+# and needs the wix .NET tool (version 4 or 5, with WixToolset.UI.wixext).
 if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
   set(FORGE_ARCH arm64)
   set(CPACK_WIX_ARCHITECTURE arm64)
-  set(FORGE_INNO_ARCH arm64)
 else()
   set(FORGE_ARCH x86_64)
   set(CPACK_WIX_ARCHITECTURE x64)
-  set(FORGE_INNO_ARCH x64compatible)
 endif()
 
 set(FORGE_VARIANT "" CACHE STRING "Language variant: a locale tag appended to the package file names (for example pt-BR)")
@@ -54,7 +54,10 @@ if(FORGE_VARIANT)
   set(FORGE_VARIANT_SUFFIX "-${FORGE_VARIANT}")
 endif()
 
-set(CPACK_GENERATOR "ZIP")
+add_custom_command(TARGET hello POST_BUILD VERBATIM
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:hello>" "${CMAKE_BINARY_DIR}/hello-0.1.0-windows-${FORGE_ARCH}${FORGE_VARIANT_SUFFIX}.exe")
+
+set(CPACK_GENERATOR "WIX")
 set(CPACK_PACKAGE_NAME "hello")
 set(CPACK_PACKAGE_VENDOR "hello")
 set(CPACK_PACKAGE_VERSION "0.1.0")
@@ -67,18 +70,6 @@ set(CPACK_PACKAGE_EXECUTABLES hello "hello")
 # What identifies the installed app from one version to the next. Never change it for a published app.
 set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "local.forge.hello")
 set(CPACK_WIX_UPGRADE_GUID "A40423A4-9810-567B-A5E9-62B40358058A")
-
-set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)
-set(CPACK_INNOSETUP_SETUP_ArchitecturesAllowed ${FORGE_INNO_ARCH})
-set(CPACK_INNOSETUP_SETUP_ArchitecturesInstallIn64BitMode ${FORGE_INNO_ARCH})
-set(CPACK_INNOSETUP_SETUP_AppVersion "0.1.0")
-set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\hello.exe")
-set(CPACK_INNOSETUP_SETUP_ShowLanguageDialog auto)
-set(CPACK_INNOSETUP_LANGUAGES english)
-set(CPACK_INNOSETUP_IGNORE_LICENSE_PAGE ON)
-set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
-set(CPACK_INNOSETUP_PROGRAM_MENU_FOLDER ".")
-set(CPACK_INNOSETUP_RUN_EXECUTABLES hello)
 
 set(CPACK_WIX_VERSION 4)
 set(CPACK_WIX_INSTALL_SCOPE perMachine)

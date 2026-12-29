@@ -23,7 +23,7 @@ ln -s "$PWD/forge/bin/forge" ~/.local/bin/forge
 forge info --help   # prints the usage
 ```
 
-On Windows, clone it and add its `bin` folder to your `PATH`: `bin\forge.cmd` runs forge from PowerShell and cmd. To build a Windows app you also need CMake and the Visual Studio Build Tools with "Desktop development with C++": `forge build --target windows --out build\src`, `cmake -S build\src -B build\out`, `cmake --build build\out --config Release`. `cpack -C Release` in `build\out` makes the portable `.zip`; the `.exe` and `.msi` installers need Inno Setup 6 and the WiX 4 .NET tool (`-G "ZIP;INNOSETUP;WIX"`).
+On Windows, clone it and add its `bin` folder to your `PATH`: `bin\forge.cmd` runs forge from PowerShell and cmd. To build a Windows app you also need CMake and the Visual Studio Build Tools with "Desktop development with C++": `forge build --target windows --out build\src`, `cmake -S build\src -B build\out`, `cmake --build build\out --config Release`. That gives the app and `<app>-<version>-windows-<arch>.exe`, the same program under the name of a release file: opened under that name, it offers to install itself. `cpack -C Release` in `build\out` makes the `.msi` and needs the WiX 4 .NET tool.
 
 ## Get an app
 
