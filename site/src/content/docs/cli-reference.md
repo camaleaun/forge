@@ -7,7 +7,7 @@ order: 4
 # CLI reference
 
 ```text
-forge build [--project <dir>] [--target macos|linux] --out <dir> [--strict-i18n] [--bundle-locale <tag>]
+forge build [--project <dir>] [--target macos|linux|windows] --out <dir> [--strict-i18n] [--bundle-locale <tag>]
 forge start [--project <dir>] [--port 5170] [--local] [--token] [--qr]
 forge info  [--project <dir>] --field name|version
 forge manifest --dir <dir> --tag <tag> --repo <owner/repo>

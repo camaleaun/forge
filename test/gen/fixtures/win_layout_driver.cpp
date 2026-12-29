@@ -1,0 +1,100 @@
+// Prints the rectangles that the Windows layout engine gives to small trees. Usage: win_layout_driver CASE [WIDTH HEIGHT]
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "win_layout.hpp"
+
+using namespace forge::win;
+
+namespace {
+
+Item box(bool horizontal, int gap = 0, Sides padding = {}, Align align = Align::Stretch, Justify justify = Justify::Start) {
+  Item item;
+  item.style.horizontal = horizontal;
+  item.style.gap = gap;
+  item.style.padding = padding;
+  item.style.align = align;
+  item.style.justify = justify;
+  return item;
+}
+
+Item leaf(int width, int height, bool grow = false) {
+  Item item;
+  item.content = {width, height};
+  item.style.grow = grow;
+  return item;
+}
+
+Item sized(int width, int height) {
+  Item item = leaf(40, 15);
+  item.style.width = width;
+  item.style.height = height;
+  return item;
+}
+
+void show(const char* name, const Item& item) { std::printf("%s %d %d %d %d\n", name, item.rect.x, item.rect.y, item.rect.w, item.rect.h); }
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  const std::string name = argc > 1 ? argv[1] : "";
+  const int width = argc > 3 ? std::atoi(argv[2]) : 600;
+  const int height = argc > 3 ? std::atoi(argv[3]) : 440;
+  if (name == "greeting") {  // the second screen of hello-forge
+    Item root = box(false), content = box(false, 12, {16, 16, 16, 16}), divider = leaf(0, 0), footer = box(true, 0, {25, 14, 14, 14}, Align::Stretch, Justify::Between);
+    Item message = leaf(90, 20), greet = sized(120, 24), back = sized(85, 24), close = sized(85, 24);
+    content.style.grow = true;
+    divider.style.height = 1;
+    content.children = {&message, &greet};
+    footer.children = {&back, &close};
+    root.children = {&content, &divider, &footer};
+    arrange(root, {0, 0, width, height});
+    show("content", content), show("message", message), show("greet", greet), show("divider", divider), show("footer", footer), show("back", back), show("close", close);
+  } else if (name == "language") {  // the first screen, with the download bar hidden or shown
+    for (const bool hidden : {true, false}) {
+      Item root = box(false), content = box(false, 8, {10, 12, 0, 12}), footer = box(true, 12, {7, 7, 7, 7}, Align::Stretch, Justify::End);
+      Item prompt = leaf(150, 15), select = sized(255, 22), bar = leaf(100, 15), ok = sized(85, 24), cancel = sized(85, 24);
+      content.style.grow = true;
+      bar.style.height = 12;
+      bar.hidden = hidden;
+      content.children = {&prompt, &select, &bar};
+      footer.children = {&ok, &cancel};
+      root.children = {&content, &footer};
+      arrange(root, {0, 0, 420, 180});
+      show("prompt", prompt), show("select", select), show("bar", bar), show("ok", ok), show("cancel", cancel);
+    }
+  } else if (name == "align") {
+    for (const Align align : {Align::Start, Align::Center, Align::End, Align::Stretch}) {
+      Item root = box(false, 0, {}, align), child = leaf(40, 10);
+      root.children = {&child};
+      arrange(root, {0, 0, 100, 50});
+      show("child", child);
+    }
+  } else if (name == "justify") {
+    for (const Justify justify : {Justify::Start, Justify::Center, Justify::End, Justify::Between}) {
+      Item root = box(true, 10, {}, Align::Start, justify), a = leaf(20, 10), b = leaf(20, 10), c = leaf(20, 10);
+      root.children = {&a, &b, &c};
+      arrange(root, {0, 0, 200, 50});
+      show("a", a), show("b", b), show("c", c);
+    }
+  } else if (name == "grow") {  // two children share the free space; the odd pixel is not lost
+    Item root = box(true, 5), a = leaf(20, 10, true), b = leaf(20, 10, true), c = leaf(30, 10);
+    root.children = {&a, &b, &c};
+    arrange(root, {0, 0, 201, 50});
+    show("a", a), show("b", b), show("c", c);
+  } else if (name == "small") {  // more content than room: nothing gets a negative size
+    Item root = box(false, 5, {10, 10, 10, 10}, Align::Stretch, Justify::Center), a = leaf(20, 30), b = leaf(20, 30, true);
+    root.children = {&a, &b};
+    arrange(root, {0, 0, 15, 20});
+    show("a", a), show("b", b);
+  } else if (name == "measure") {  // the natural size of a nested box
+    Item root = box(false, 4, {1, 2, 3, 4}), row = box(true, 6), a = leaf(10, 11), b = leaf(12, 13), hidden = leaf(500, 500);
+    hidden.hidden = true;
+    row.children = {&a, &b, &hidden};
+    root.children = {&row, &a};
+    const Size size = measure(root);
+    std::printf("size %d %d\n", size.w, size.h);
+  }
+  return 0;
+}

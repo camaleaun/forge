@@ -68,7 +68,7 @@ describe('given an app with package.json, App.tsx and App.css', () => {
   it('when the target is not supported, then the exit code is 1 and stderr names the target', () => {
     const result = forge('build', '--project', fixture, '--target', 'beos', '--out', out);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /unsupported target "beos" \(supported: macos, linux\)/);
+    assert.match(result.stderr, /unsupported target "beos" \(supported: macos, linux, windows\)/);
   });
 });
 
