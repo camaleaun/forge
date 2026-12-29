@@ -39,7 +39,7 @@ describe('given the installers of a generated Windows app in two release candida
       for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
       run('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles'], { env: msvcEnvironment() });
       run('cmake', ['--build', out], { env: msvcEnvironment() });
-      const packed = spawnSync('cpack', ['-G', 'ZIP;INNOSETUP;WIX'], { cwd: out, encoding: 'utf8' });
+      const packed = spawnSync('cpack', ['-G', 'ZIP;INNOSETUP;WIX'], { cwd: out, encoding: 'utf8', env: msvcEnvironment() });
       const logs = readdirSync(out, { recursive: true, encoding: 'utf8' }).filter((name) => /(ISCCOutput|wix)\.log$/.test(name));
       assert.equal(packed.status, 0, [packed.stdout, packed.stderr, ...logs.map((name) => readFileSync(join(out, name), 'utf8'))].join('\n'));
       packages[version] = out;
