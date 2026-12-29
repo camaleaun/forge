@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 import { unionMessages } from '../../src/project/messages.ts';
 
-const fixture = new URL('../fixtures/hello-app', import.meta.url).pathname;
+const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
 
 describe('given an app with phrases inside <only macos> and <only linux>', () => {
   it('when asking for the union, then it holds the phrases of every target once, whichever target was built first', async () => {

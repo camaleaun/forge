@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { checkProjectI18n, extractTemplate, loadProjectI18n } from '../../src/i18n/project.ts';
 import { parseLang } from '../../src/i18n/lang.ts';
 import type { Ir } from '../../src/ir/types.ts';
+import { skipFileLinks } from '../symlink.ts';
 
 const dirs: string[] = [];
 function project(files: Record<string, string | Uint8Array> = {}): string {
@@ -140,7 +141,7 @@ describe('given package.json forge.i18n options', () => {
 });
 
 describe('given hostile i18n folders', () => {
-  it('when a lang file is a symlink out of the folder, then it is refused', () => {
+  it('when a lang file is a symlink out of the folder, then it is refused', { skip: skipFileLinks }, () => {
     const outside = project();
     writeFileSync(join(outside, 'secret.lang'), 'Greet\tX\n');
     const dir = project({ 'fr.lang': 'Greet\tSalut\n' });
@@ -153,7 +154,7 @@ describe('given hostile i18n folders', () => {
   it('when the languages folder itself is a symlink, then it is refused', () => {
     const outside = project({ 'pt-BR.lang': PT });
     const dir = project();
-    symlinkSync(join(outside, 'languages'), join(dir, 'languages'));
+    symlinkSync(join(outside, 'languages'), join(dir, 'languages'), 'junction');
     const r = loadProjectI18n(dir, ir, pkg);
     assert.ok(r.errors.some((e) => e.includes('languages') && e.includes('symbolic link')));
     assert.equal(r.packs.length, 0);

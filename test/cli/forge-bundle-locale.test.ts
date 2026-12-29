@@ -1,11 +1,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = join(root, 'test/fixtures/hello-app');
 const PT = 'Greet\tCumprimentar\nHello, forge\tOlá, forge\n';
 const FR = 'Greet\tSaluer\nHello, forge\tBonjour, forge\n';
@@ -90,6 +91,5 @@ describe('given forge build --bundle-locale', () => {
 });
 
 function readdirLang(out: string): string {
-  const names = spawnSync('ls', [join(out, 'lang')], { encoding: 'utf8' }).stdout.trim().split('\n');
-  return names[0];
+  return readdirSync(join(out, 'lang')).sort()[0];
 }

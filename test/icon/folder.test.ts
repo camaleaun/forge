@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadGlassFolder } from '../../src/icon/folder.ts';
 import { svgOf } from './helpers.ts';
+import { skipFileLinks } from '../symlink.ts';
 
 const layer = svgOf('<circle cx="50" cy="50" r="30" fill="#fff"/>');
 
@@ -64,7 +65,7 @@ describe('given an icon folder with mistakes', () => {
       assert.match(loadGlassFolder(dir).errors[0], /^icon\/background\.svg: .*square/);
     }));
 
-  it('when a layer is a symlink (even to a file inside the folder), then it is refused', () =>
+  it('when a layer is a symlink (even to a file inside the folder), then it is refused', { skip: skipFileLinks }, () =>
     withIconDir({ 'background.svg': layer, 'real.svg': layer }, (dir, root) => {
       writeFileSync(join(root, 'outside.svg'), layer);
       symlinkSync(join(root, 'outside.svg'), join(dir, 'foreground-1.svg'));

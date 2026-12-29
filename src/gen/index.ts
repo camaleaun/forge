@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { renderDmgBackground } from '../dmg/background.ts';
 import { buildIcns } from '../icon/icns.ts';
 import { buildGlassIcon } from '../icon/glass.ts';
@@ -52,7 +53,7 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
     ...(needsHttp(ir, i18n) ? (linux ? HTTP_RUNTIME_FILES_LINUX : HTTP_RUNTIME_FILES_MACOS) : []),
   ];
 }
-export const RUNTIME_DIR = new URL('./runtime/', import.meta.url).pathname;
+export const RUNTIME_DIR = fileURLToPath(new URL('./runtime/', import.meta.url));
 
 export type ProjectFiles = Map<string, string | Uint8Array>;
 

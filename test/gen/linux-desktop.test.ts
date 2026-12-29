@@ -1,10 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateDesktopEntry, generateMetainfo } from '../../src/gen/linux-desktop.ts';
 import { generateProject } from '../../src/gen/index.ts';
 import { helloIr, serializers } from './helpers.ts';
 
-const GOLDEN = new URL('../golden/ir-hello-linux/', import.meta.url).pathname;
+const GOLDEN = fileURLToPath(new URL('../golden/ir-hello-linux/', import.meta.url));
 const APP_ID = 'local.forge.hello';
 const META = { description: 'Says hello & greets "you".', license: 'MIT', homepage: 'https://example.org/hello' };
 

@@ -1,10 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateSnapcraft } from '../../src/gen/snap.ts';
 import { generateProject } from '../../src/gen/index.ts';
 import { helloIr, helloI18nIr, helloI18nOptions, serializers } from './helpers.ts';
 
-const GOLDEN = new URL('../golden/ir-hello-linux/', import.meta.url).pathname;
+const GOLDEN = fileURLToPath(new URL('../golden/ir-hello-linux/', import.meta.url));
 const APP_ID = 'local.forge.hello';
 const META = { description: 'Says hello', license: 'MIT' };
 

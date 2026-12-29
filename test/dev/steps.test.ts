@@ -1,10 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
 import { renderPage } from '../../src/dev/render.ts';
 import { buildProjectIr } from '../../src/project/build.ts';
 
-const fixture = new URL('../fixtures/steps-app', import.meta.url).pathname;
+const fixture = fileURLToPath(new URL('../fixtures/steps-app', import.meta.url));
 const ir = (await buildProjectIr(fixture)).ir!;
 const html = renderPage(ir, { languages: ['pt-BR'] });
 const tag = (id: string) => html.match(new RegExp(`<[a-z]+ id="${id}"[^>]*>`))![0];
@@ -29,7 +30,7 @@ describe('given an app with steps in the preview', () => {
   });
 
   it('when the app has no steps, then nothing about steps is rendered', async () => {
-    const plain = await buildProjectIr(new URL('../fixtures/hello-app', import.meta.url).pathname);
+    const plain = await buildProjectIr(fileURLToPath(new URL('../fixtures/hello-app', import.meta.url)));
     assert.doesNotMatch(renderPage(plain.ir!), /data-step="|id="forge-notice"/);
   });
 });

@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { generateLinuxUi } from '../../src/gen/linux.ts';
 import { helloIr, node, serializers } from './helpers.ts';
 
-export const GOLDEN_LINUX_DIR = new URL('../golden/ir-hello-linux/', import.meta.url).pathname;
+export const GOLDEN_LINUX_DIR = fileURLToPath(new URL('../golden/ir-hello-linux/', import.meta.url));
 const APP_ID = 'local.forge.hello';
 const gen = (ir = helloIr()) => generateLinuxUi(ir, APP_ID);
 

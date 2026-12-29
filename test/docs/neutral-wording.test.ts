@@ -1,9 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative as relativePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 // Built from pieces so this file does not contain the word itself.
 const FORBIDDEN = new RegExp(['Word', 'Press'].join(''), 'i');
 // The one place that may name the inspiration of the HTTP layer, in exactly one line.
@@ -11,6 +12,8 @@ const CREDIT_FILE = 'src/gen/runtime/http.hpp';
 const CREDIT = '// API shape inspired by the HTTP helper of ' + ['Word', 'Press'].join('') + ' (WP_Http, wp_remote_*); original implementation, MIT.';
 const SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.astro']);
 const TEXT = /\.(ts|tsx|md|mdx|json|txt|yml|yaml|astro|css|sh|cpp|hpp|mm|mjs|lang|svg|html)$/;
+
+const relative = (from: string, to: string) => relativePath(from, to).replaceAll('\\', '/');
 
 function walk(dir: string, found: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

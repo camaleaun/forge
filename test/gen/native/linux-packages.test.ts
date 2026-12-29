@@ -4,13 +4,14 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, RUNTIME_FILES } from '../../../src/gen/index.ts';
 import { linuxArch } from '../../../src/gen/linux-version.ts';
 import { helloIr } from '../helpers.ts';
 
 const has = (command: string, args: string[]) => spawnSync(command, args).status === 0;
 const canBuild = process.platform === 'linux' && has('cmake', ['--version']) && has('pkg-config', ['--exists', 'gtk4']);
-const arch = linuxArch(spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout.trim());
+const arch = canBuild ? linuxArch(spawnSync('uname', ['-m'], { encoding: 'utf8' }).stdout.trim()) : '';
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="#f60"/></svg>';
 let dir = '';
 let out = '';
@@ -71,7 +72,7 @@ describe('given a hello project packed as an AppImage', { skip: !canAppImage && 
       }
       const root = join(work, 'root');
       assert.equal(spawnSync('cmake', ['--install', join(work, 'build')], { env: { ...process.env, DESTDIR: root } }).status, 0);
-      const script = new URL('../../../scripts/linux-appimage.sh', import.meta.url).pathname;
+      const script = fileURLToPath(new URL('../../../scripts/linux-appimage.sh', import.meta.url));
       const image = join(work, 'hello.AppImage');
       const pack = spawnSync('bash', [script, root, 'hello', 'local.forge.hello', arch, image], { encoding: 'utf8' });
       assert.equal(pack.status, 0, pack.stderr);

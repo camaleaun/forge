@@ -4,9 +4,11 @@ import { spawn } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = join(root, 'test/fixtures/hello-app');
+const onWindows = process.platform === 'win32';
 
 // Starts `forge start` and resolves once stdout matches `ready`; the caller stops it with stop().
 function startForge(args: string[], ready: RegExp) {
@@ -22,7 +24,8 @@ function startForge(args: string[], ready: RegExp) {
     });
     child.on('exit', () => { clearTimeout(timer); reject(new Error(`exited early; output:\n${output}`)); });
   });
-  const stop = async () => { child.kill('SIGTERM'); return exited; };
+  // Windows has no SIGTERM: kill() ends the process at once, so there is no exit code to check there.
+  const stop = async () => { child.kill('SIGTERM'); const code = await exited; return onWindows && child.signalCode === 'SIGTERM' ? 0 : code; };
   return { found, stop, output: () => output };
 }
 
@@ -143,7 +146,7 @@ describe('given a folder that is not an app', () => {
   });
 });
 
-describe('given a signal that arrives right after the first output', () => {
+describe('given a signal that arrives right after the first output', { skip: onWindows && 'Windows has no SIGTERM' }, () => {
   it('when forge start is stopped immediately, then it always exits cleanly with code 0 (the handlers are installed before anything is printed)', async () => {
     for (let attempt = 0; attempt < 12; attempt++) {
       const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', join(root, 'src/cli/forge.ts'), 'start', '--project', fixture, '--port', '0', '--local'], { stdio: ['ignore', 'pipe', 'pipe'] });

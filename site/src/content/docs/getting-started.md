@@ -23,6 +23,8 @@ ln -s "$PWD/forge/bin/forge" ~/.local/bin/forge
 forge info --help   # prints the usage
 ```
 
+On Windows, clone it and add its `bin` folder to your `PATH`: `bin\forge.cmd` runs forge from PowerShell and cmd. Previewing works there; building a Windows app is still planned (see the [Roadmap](../roadmap/)).
+
 ## Get an app
 
 The smallest app is [forge-hello-world](https://github.com/camaleaun/forge-hello-world):

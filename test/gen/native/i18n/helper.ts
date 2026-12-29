@@ -2,12 +2,13 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { ROOT } from '../../helpers.ts';
 
 export const hasClang = spawnSync('clang++', ['--version']).status === 0;
 export const RUNTIME = join(ROOT, 'src/gen/runtime');
 export const DRIVER = join(ROOT, 'test/gen/native/i18n/driver.cpp');
-export const VECTORS = new URL('../../../fixtures/i18n/vectors.json', import.meta.url).pathname;
+export const VECTORS = fileURLToPath(new URL('../../../fixtures/i18n/vectors.json', import.meta.url));
 
 export const CXXFLAGS = ['-std=c++20', '-Wall', '-Wextra', '-Werror'];
 

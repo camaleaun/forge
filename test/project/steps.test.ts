@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 
-const fixture = new URL('../fixtures/steps-app', import.meta.url).pathname;
-const goldenFile = new URL('../golden/ir-steps/steps.ir.json', import.meta.url).pathname;
+const fixture = fileURLToPath(new URL('../fixtures/steps-app', import.meta.url));
+const goldenFile = fileURLToPath(new URL('../golden/ir-steps/steps.ir.json', import.meta.url));
 
 async function buildWith(edit: (app: string) => string, css?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-steps-'));

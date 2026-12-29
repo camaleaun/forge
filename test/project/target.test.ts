@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 
-const fixture = new URL('../fixtures/hello-app', import.meta.url).pathname;
+const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
 
 function withCopy(run: (dir: string) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), 'forge-target-'));
