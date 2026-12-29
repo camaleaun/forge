@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDriver, hasClang } from './helper.ts';
+import { buildDriver, skipNoCxx } from './helper.ts';
 import type { Driver } from './helper.ts';
 
 let d: Driver;
@@ -10,7 +10,7 @@ const fmt = (pattern: string, ...args: string[]) => {
   return out.slice(1, -2);
 };
 
-describe('given the C++ sprintf subset', { skip: !hasClang && 'clang++ not installed' }, () => {
+describe('given the C++ sprintf subset', { skip: skipNoCxx }, () => {
   before(() => { d = buildDriver(); });
   after(() => d.dispose());
 

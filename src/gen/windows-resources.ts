@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Ir } from '../ir/types.ts';
 import type { PackageMeta } from './linux-desktop.ts';
 
@@ -9,6 +10,26 @@ export function windowsVersion(version: string): [number, number, number, number
   const last = prerelease === undefined ? 65535 : Math.min(65534, Number(/(\d+)$/.exec(prerelease)?.[1] ?? 0));
   return [major, minor, patch, last];
 }
+
+// What identifies the app to the MSI from one version to the next: a version 5 UUID of the app id in the DNS name space.
+// It must never change for a published app, or an update would install a second copy.
+export function upgradeCode(appId: string): string {
+  const bytes = createHash('sha1').update(Buffer.from('6ba7b8109dad11d180b400c04fd430c8', 'hex')).update(appId).digest().subarray(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x50;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return bytes.toString('hex').toUpperCase().replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
+
+// Goes into the WiX package: the license page would only show CMake's placeholder text, so the wizard skips it.
+export const MSI_PATCH = `<CPackWiXPatch>
+  <CPackWiXFragment Id="#PRODUCT">
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="1"/>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" Condition="1"/>
+    </UI>
+  </CPackWiXFragment>
+</CPackWiXPatch>
+`;
 
 const xml = (text: string): string => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 

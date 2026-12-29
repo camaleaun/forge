@@ -7,8 +7,8 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { helloIr, node, variantsIr } from '../helpers.ts';
+import { hasClang } from './cxx.ts';
 
-const hasClang = spawnSync('clang++', ['--version']).status === 0;
 const dirs: string[] = [];
 
 // A richer IR: nested row view, flex, styles, two buttons, a handler without effects, state-bound button.

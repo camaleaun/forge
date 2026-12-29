@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { generateProject, runtimeFilesFor } from '../../src/gen/index.ts';
 import { generateCmakeWindows } from '../../src/gen/cmake-windows.ts';
-import { generateManifest, generateResources, windowsVersion } from '../../src/gen/windows-resources.ts';
+import { generateManifest, generateResources, upgradeCode, windowsVersion } from '../../src/gen/windows-resources.ts';
 import { generateWindowsUi } from '../../src/gen/windows.ts';
 import { ICO_SIZES, buildIco } from '../../src/icon/ico.ts';
 import { decodePng, svgOf } from '../icon/helpers.ts';
@@ -20,7 +20,7 @@ describe('given the hello IR and the windows target', () => {
     });
   }
   it('when generating, then there is nothing of the other targets', () => {
-    assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'ui_windows.cpp']);
+    assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'ui_windows.cpp']);
   });
   it('when the runtime files are listed, then the window, the layout and the console are there, and no HTTP', () => {
     assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp']);
@@ -103,5 +103,30 @@ describe('given the resources of a Windows app', () => {
     });
     assert.ok(generateResources(helloIr(), true).includes('1 ICON "app.ico"'));
     assert.ok(!generateResources(helloIr(), false).includes('ICON'));
+  });
+});
+
+describe('given the installers of a Windows app', () => {
+  it('when the upgrade code is made, then it is a version 5 UUID that depends only on the app id, forever the same', () => {
+    assert.equal(upgradeCode('local.forge.hello'), upgradeCode('local.forge.hello'));
+    assert.notEqual(upgradeCode('local.forge.hello'), upgradeCode('local.forge.other'));
+    assert.match(upgradeCode('local.forge.hello'), /^[0-9A-F]{8}-[0-9A-F]{4}-5[0-9A-F]{3}-[89AB][0-9A-F]{3}-[0-9A-F]{12}$/);
+    // The RFC 9562 example: DNS name space, www.example.com.
+    assert.equal(upgradeCode('www.example.com'), '2ED6657D-E927-568B-95E1-2665A8AEA6A2');
+  });
+  it('when the .exe is described, then it installs for the current user and the .msi for the machine', () => {
+    const cmake = generateCmakeWindows(helloIr(), false, { appId: 'local.forge.hello' });
+    assert.ok(cmake.includes('set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)'));
+    assert.ok(cmake.includes('set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "local.forge.hello")'));
+    assert.ok(cmake.includes('set(CPACK_WIX_INSTALL_SCOPE perMachine)'));
+    assert.ok(cmake.includes(`set(CPACK_WIX_UPGRADE_GUID "${upgradeCode('local.forge.hello')}")`));
+  });
+  it('when the app has an icon, then the installers use it', () => {
+    assert.ok(generateCmakeWindows(helloIr(), false, { icon: true }).includes('set(CPACK_WIX_PRODUCT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/app.ico")'));
+    assert.ok(!generateCmakeWindows(helloIr()).includes('app.ico'));
+  });
+  it('when the app speaks other languages, then the .exe installer does too, where Inno Setup can', () => {
+    assert.ok(generateCmakeWindows(helloIr(), true, { languages: ['pt-BR', 'de', 'tlh'] }).includes('set(CPACK_INNOSETUP_LANGUAGES english brazilianPortuguese german)'));
+    assert.ok(generateCmakeWindows(helloIr()).includes('set(CPACK_INNOSETUP_LANGUAGES english)'));
   });
 });

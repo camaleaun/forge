@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <dirent.h>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -105,11 +105,9 @@ namespace {
 
 std::vector<std::string> list_cache() {
   std::vector<std::string> names;
-  if (DIR* dir = opendir(g_cache_base.c_str())) {
-    while (dirent* entry = readdir(dir))
-      if (entry->d_name[0] != '.') names.push_back(entry->d_name);
-    closedir(dir);
-  }
+  std::error_code error;
+  for (std::filesystem::directory_iterator entry(g_cache_base, error), end; !error && entry != end; entry.increment(error))
+    names.push_back(entry->path().filename().string());
   std::sort(names.begin(), names.end());
   return names;
 }

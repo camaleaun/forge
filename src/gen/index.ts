@@ -26,7 +26,7 @@ import { generateLinuxUi } from './linux.ts';
 import { generateMacosUi } from './macos.ts';
 import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
-import { generateManifest, generateResources } from './windows-resources.ts';
+import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
 import { generateWindowsUi } from './windows.ts';
 
 export const TARGETS = ['macos', 'linux', 'windows'];
@@ -124,9 +124,10 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, languages: i18n?.packs.map((pack) => pack.tag) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
+    ['msi-patch.xml', MSI_PATCH],
   ]);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (icon) files.set('app.ico', buildIco(iconSvg));

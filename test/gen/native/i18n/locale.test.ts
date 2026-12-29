@@ -1,13 +1,13 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildDriver, hasClang, VECTORS } from './helper.ts';
+import { buildDriver, skipNoCxx, VECTORS } from './helper.ts';
 import type { Driver } from './helper.ts';
 
 const vectors = JSON.parse(readFileSync(VECTORS, 'utf8'));
 let d: Driver;
 
-describe('given the C++ locale functions and the shared vectors', { skip: !hasClang && 'clang++ not installed' }, () => {
+describe('given the C++ locale functions and the shared vectors', { skip: skipNoCxx }, () => {
   before(() => { d = buildDriver(); });
   after(() => d.dispose());
 

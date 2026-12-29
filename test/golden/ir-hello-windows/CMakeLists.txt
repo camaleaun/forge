@@ -36,11 +36,17 @@ set_target_properties(hello PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE
 
 install(TARGETS hello RUNTIME DESTINATION .)
 
-# The portable package: <app>-<version>-windows-<arch>.zip.
+# Packages named <app>-<version>-windows-<arch>: a portable .zip, an .exe installer for the current user (no administrator)
+# and an .msi for the whole machine. A plain `cpack` makes the .zip; the others need Inno Setup 6 and the wix .NET tool
+# (version 4 or 5, with WixToolset.UI.wixext): cpack -C Release -G "ZIP;INNOSETUP;WIX"
 if(CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
   set(FORGE_ARCH arm64)
+  set(CPACK_WIX_ARCHITECTURE arm64)
+  set(FORGE_INNO_ARCH arm64)
 else()
   set(FORGE_ARCH x86_64)
+  set(CPACK_WIX_ARCHITECTURE x64)
+  set(FORGE_INNO_ARCH x64compatible)
 endif()
 
 set(FORGE_VARIANT "" CACHE STRING "Language variant: a locale tag appended to the package file names (for example pt-BR)")
@@ -56,5 +62,27 @@ set(CPACK_PACKAGE_FILE_NAME "hello-0.1.0-windows-${FORGE_ARCH}${FORGE_VARIANT_SU
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "hello")
 set(CPACK_VERBATIM_VARIABLES ON)
 set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "hello")
+set(CPACK_PACKAGE_EXECUTABLES hello "hello")
+# What identifies the installed app from one version to the next. Never change it for a published app.
+set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY "local.forge.hello")
+set(CPACK_WIX_UPGRADE_GUID "A40423A4-9810-567B-A5E9-62B40358058A")
+
+set(CPACK_INNOSETUP_SETUP_PrivilegesRequired lowest)
+set(CPACK_INNOSETUP_SETUP_ArchitecturesAllowed ${FORGE_INNO_ARCH})
+set(CPACK_INNOSETUP_SETUP_ArchitecturesInstallIn64BitMode ${FORGE_INNO_ARCH})
+set(CPACK_INNOSETUP_SETUP_AppVersion "0.1.0")
+set(CPACK_INNOSETUP_SETUP_UninstallDisplayIcon "{app}\\hello.exe")
+set(CPACK_INNOSETUP_SETUP_ShowLanguageDialog auto)
+set(CPACK_INNOSETUP_LANGUAGES english)
+set(CPACK_INNOSETUP_IGNORE_LICENSE_PAGE ON)
+set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
+set(CPACK_INNOSETUP_PROGRAM_MENU_FOLDER ".")
+set(CPACK_INNOSETUP_RUN_EXECUTABLES hello)
+
+set(CPACK_WIX_VERSION 4)
+set(CPACK_WIX_INSTALL_SCOPE perMachine)
+set(CPACK_WIX_PROGRAM_MENU_FOLDER ".")
+set(CPACK_WIX_PATCH_FILE "${CMAKE_CURRENT_SOURCE_DIR}/msi-patch.xml")
 
 include(CPack)
