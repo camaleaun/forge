@@ -56,10 +56,9 @@ The sources of an app that sets neither do not change. [fTorrent](https://github
 
 ## App.tsx
 
-`App.tsx` imports `state` from `forge`, imports its stylesheet, and default-exports a component that returns a single `<window>`:
+`App.tsx` imports its stylesheet and default-exports a component that returns a single `<window>`. Forge's functions, such as `state`, `quit` and `__`, are always available: there is nothing to import (`import { state } from 'forge'` still works):
 
 ```tsx
-import { state } from 'forge';
 import './App.css';
 
 const message = state('Press the button');
@@ -110,8 +109,6 @@ Text that is the same in every language (a name, a unit) is written `raw('kB/s')
 An element with `when="language-failed"` (`<view>`, `<text>` or `<button>`) is shown only while the chosen language could not be downloaded. `retryLanguage` tries again and `useEnglish` gives up:
 
 ```tsx
-import { retryLanguage, useEnglish } from 'forge';
-
 <view when="language-failed">
   <text>Could not get the translation.</text>
   <button onClick={retryLanguage}>Try again</button>
@@ -168,11 +165,9 @@ Handlers (`onClick` functions and command `run` functions) are **executed once a
 
 ## Screens (steps)
 
-A window can hold several screens, like an installer or a dialog flow. Put one `<steps>` directly inside the root `<window>` (it is the only content of the window) and one `<step>` per screen. Buttons move between the screens with `next`, `back`, `goTo('id')` and `quit`, imported from `forge`:
+A window can hold several screens, like an installer or a dialog flow. Put one `<steps>` directly inside the root `<window>` (it is the only content of the window) and one `<step>` per screen. Buttons move between the screens with `next`, `back`, `goTo('id')` and `quit`:
 
 ```tsx
-import { next, back, quit, goTo } from 'forge';
-
 <window title="Hello, forge">
   <steps>
     <step id="language" width={420} height={180}>

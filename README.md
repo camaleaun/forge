@@ -6,7 +6,6 @@ Tiny native apps from a web-like source: TSX for the markup, CSS for the look, T
 
 ```tsx
 // App.tsx
-import { state } from 'forge';
 import './App.css';
 
 const message = state('Press the button');

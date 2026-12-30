@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as api from '../app/api.ts';
 import { transformJsx } from '../tsx/transform.ts';
 
 const API_URL = new URL('../app/api.ts', import.meta.url).href;
@@ -28,6 +29,8 @@ const filePath = (url: string) => fileURLToPath(url.split('?')[0]);
 export function registerForgeHooks(): void {
   if (registered) return;
   registered = true;
+  // An app is written inside forge, so state(), quit(), __() and the rest are simply there. Its own names and imports win.
+  Object.assign(globalThis, api);
   registerHooks({
     resolve(specifier, context, nextResolve) {
       if (specifier === 'forge') return { url: API_URL, shortCircuit: true };
