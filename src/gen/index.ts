@@ -32,6 +32,7 @@ import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
 import { generateSetupInfo } from './windows-setup.ts';
+import { LIGHT_THEME_HPP } from './windows-light.ts';
 import { generateWindowsUi } from './windows.ts';
 
 export const TARGETS = ['macos', 'linux', 'windows'];
@@ -71,8 +72,13 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
     : target === 'linux' ? [[], I18N_RUNTIME_FILES_LINUX, HTTP_RUNTIME_FILES_LINUX] : [[], I18N_RUNTIME_FILES, HTTP_RUNTIME_FILES_MACOS];
   const icons = hasIcons(ir) ? ICON_RUNTIME_FILES[target as keyof typeof ICON_RUNTIME_FILES] ?? [] : [];
   const mirroring = hasRtlPack(i18n) ? RTL_RUNTIME_FILES[target as keyof typeof RTL_RUNTIME_FILES] ?? [] : [];
-  return [...mirroring, ...RUNTIME_FILES, ...ui, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
+  const omitted = leftOut(ir);
+  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
 }
+// What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
+const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
+const THEME_FILES = ['win_theme.hpp', 'win_theme.cpp']; // a generated win_theme.hpp takes their place
+const leftOut = (ir: Ir | undefined): string[] => [...(ir?.app.install === false ? SETUP_FILES : []), ...(ir?.app.darkMode === false ? THEME_FILES : [])];
 export const RUNTIME_DIR = fileURLToPath(new URL('./runtime/', import.meta.url));
 
 export type ProjectFiles = Map<string, string | Uint8Array>;
@@ -144,11 +150,12 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
     ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages) })],
-    ['setup.cpp', generateSetupInfo(ir, appId, i18n)],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],
   ]);
+  if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
+  if (ir.app.darkMode === false) files.set('win_theme.hpp', LIGHT_THEME_HPP);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (icon) files.set('app.ico', buildIco(iconSvg));

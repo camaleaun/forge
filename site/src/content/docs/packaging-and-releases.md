@@ -76,7 +76,7 @@ Settings (the chosen language and the download choice) live in `$XDG_CONFIG_HOME
 
 ### Not on Linux yet
 
-- The app follows the light or dark choice of the desktop (settings portal), and the optional Language menu and the in-window language dropdown (`<select language>`) work.
+- The app follows the light or dark choice of the desktop (settings portal; see [`darkMode`](writing-an-app.md) to leave it out), and the optional Language menu and the in-window language dropdown (`<select language>`) work.
 - The Liquid Glass `icon/` folder is ignored on Linux; the classic `icon.svg` is used (installed as PNG sizes and as the scalable icon).
 - Signing and notarization are macOS only.
 
@@ -113,7 +113,7 @@ A release has, for the tag `v<version>` (the tag must equal `v` plus the version
 - `<app>-<version>-darwin-arm64.zip`, the portable app that the auto-updater swaps;
 - `latest.json`, written by `forge manifest`, with the version and the URL, SHA-256 and size per platform (`darwin-arm64`, and `linux-x86_64` and `linux-arm64` for the `.tar.gz` archives). When the release has installers it also has an optional `packages` map per platform with the `deb`, `rpm`, `snap`, `appimage` and `dmg` files.
 
-Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The hello world repository has a complete example in its `.github/workflows/release.yml`.
+Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The hello world repository at tag `v0.5.0-rc.3` has a complete example with every package, in its [`release.yml`](https://github.com/camaleaun/forge-hello-world/blob/v0.5.0-rc.3/.github/workflows/release.yml).
 
 ## Windows
 
@@ -124,7 +124,7 @@ Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The he
 | `<file>.exe --forge-install --quiet` | installs or updates without questions |
 | `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
 
-Without `--quiet` the first one opens the app at the end, and the second one asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled. The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer.
+Without `--quiet` the first one opens the app at the end, and the second one asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled. The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](writing-an-app.md) has none of this: its `.exe` is portable and only the program.
 
 ## Language variants
 
@@ -192,4 +192,4 @@ jobs:
 - `target: linux` builds the `.deb`, `.rpm`, `.tar.gz`, `.AppImage` and (unless `snap: 'false'`) the `.snap`, on the Ubuntu runner of each architecture; `target: macos` builds the `.dmg` and `.zip`.
 - The publish job needs no checkout of the app repository: it merges the artifacts that match `pattern` and creates the release in the current repository.
 - Pass the signing secrets as the optional inputs (`macos-certificate-p12`, `macos-certificate-password`, `macos-signing-identity`, `notary-key-p8`, `notary-key-id`, `notary-issuer-id`) to sign and notarize on macOS. Without them the app is signed ad-hoc.
-- Pin a version tag such as `@v1.2.1` for repeatable builds (`@v1` moves to the latest 1.x). The hello world repository has a complete example in its `.github/workflows/release.yml`, with a job that runs the tests and checks the tag first. Check the forge-action README for the current tags and inputs.
+- Pin a version tag such as `@v1.2.1` for repeatable builds (`@v1` moves to the latest 1.x). The hello world repository at tag `v0.5.0-rc.3` has a complete example in its [`release.yml`](https://github.com/camaleaun/forge-hello-world/blob/v0.5.0-rc.3/.github/workflows/release.yml), with a job that runs the tests and checks the tag first. Check the forge-action README for the current tags and inputs.

@@ -36,7 +36,13 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   const errors = [...built.errors, ...css.errors];
   if (!built.ir) return { errors };
   errors.push(...applyStyles(built.ir, css.rules, 'App.css', target));
-  const { displayName } = forgeSettings(dir);
+  const settings = forgeSettings(dir);
+  // Features an app may leave out. Only `false` is kept: the IR of the other apps stays as it was.
+  for (const name of ['install', 'darkMode'] as const) {
+    if (settings[name] === false) built.ir.app[name] = false;
+    else if (settings[name] !== undefined && settings[name] !== true) errors.push(`package.json: forge.${name} must be true or false, got ${JSON.stringify(settings[name])}`);
+  }
+  const { displayName } = settings;
   if (displayName !== undefined) {
     if (typeof displayName === 'string' && DISPLAY_NAME_PATTERN.test(displayName)) built.ir.app.displayName = displayName;
     else errors.push(`package.json: forge.displayName must be 1 to 64 letters, digits, spaces or . _ + ( ) ' & -, starting with a letter or digit, got ${JSON.stringify(displayName)}`);

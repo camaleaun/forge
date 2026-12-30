@@ -651,6 +651,9 @@ void follow_theme(GtkApplication* app) {
 }
 `;
 
+// Without dark mode ("forge": { "darkMode": false }): the light theme, whatever the settings of GTK ask.
+const LIGHT = 'g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", FALSE, nullptr);';
+
 // Escape presses the cancel button of the visible screen.
 const KEYS = `
   GtkEventController* keys = gtk_event_controller_key_new();
@@ -684,6 +687,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   const width = firstStep?.width ?? rootWidth;
   const height = firstStep?.height ?? rootHeight;
   const hasCancel = JSON.stringify(ir.root).includes('"cancel":true');
+  const dark = ir.app.darkMode !== false;
   const emitter = new Emitter(ir, translated, hasRtlPack(i18n));
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.steps = steps;
@@ -733,11 +737,11 @@ void on_click(GtkButton*, gpointer data) {
   switch (GPOINTER_TO_INT(data)) {
 ${cases}  }
 }
-${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasSelect(root) ? LANGUAGE_SELECTED : ''}${THEME}
+${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasSelect(root) ? LANGUAGE_SELECTED : ''}${dark ? THEME : ''}
 void on_quit(GSimpleAction*, GVariant*, gpointer app) { g_application_quit(G_APPLICATION(app)); }
 
 void activate(GtkApplication* app, gpointer) {
-  follow_theme(app);
+  ${dark ? 'follow_theme(app);' : LIGHT}
   GSimpleAction* quit = g_simple_action_new("quit", nullptr);
   g_signal_connect(quit, "activate", G_CALLBACK(on_quit), app);
   g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(quit));

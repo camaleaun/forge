@@ -87,6 +87,11 @@ this code. The Windows setup window is mirrored too, but its own texts exist in 
 - `icon.svg` next to `App.tsx`: a classic `AppIcon.icns`, rendered by forge's own SVG rasterizer.
 - `icon/` folder (`background.svg` and `foreground-1.svg`, `foreground-2.svg`, ... as flat square layers): a macOS 26 Liquid Glass icon (ignored on Linux, which uses `icon.svg`). `forge build` writes `AppIcon.icon/`; the generated CMake compiles it with Xcode 26's `actool` when it finds one at configure time and otherwise falls back to the classic icon (or none). Details in the Packaging docs. A proposal for the hello world app is in `assets/hello-world-icon/`.
 
+## App options
+`"forge": { "install": false }` in `package.json` builds a Windows `.exe` that is only the program, without the setup.
+`"forge": { "darkMode": false }` leaves out the dark mode code: Windows and Linux are always light, and macOS follows the
+system, which costs no code. Both features are on by default. Details in the Writing an app docs.
+
 ## How it works
 `App.tsx` is transformed by a small dependency-free JSX transformer (loaded with Node module hooks), `App.css` by a CSS-subset parser.
 Both become one IR (`forge start` renders it as HTML, `forge build` turns it into native code). Handlers run once at build time and
