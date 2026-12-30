@@ -4,6 +4,9 @@
 
 #include "forge_app.hpp"
 #include "win_ui.hpp"
+#if FORGE_HAS_LINK
+#include <shellapi.h>  // ShellExecuteA: <windows.h> leaves it out with WIN32_LEAN_AND_MEAN
+#endif
 #ifdef FORGE_I18N
 #include <string>
 #include <vector>
