@@ -29,6 +29,11 @@ class WinSurface : public Surface {
     window_.set_visible(bar, false);
   }
   void add_waiting_button(forge::win::Widget* button) { waiting_.push_back(button); }
+  // when="language-failed": hidden until the download of the chosen language fails.
+  void add_failed_view(forge::win::Widget* view) {
+    failed_.push_back(view);
+    window_.set_visible(view, false);
+  }
 
   void set_state(StateId id, const Text& text) override {
     const std::size_t index = static_cast<std::size_t>(id);
@@ -78,6 +83,7 @@ class WinSurface : public Surface {
       if (downloading) window_.set_fraction(bar, download_progress(""));
     }
     for (forge::win::Widget* button : waiting_) window_.set_enabled(button, !downloading);
+    for (forge::win::Widget* view : failed_) window_.set_visible(view, download_failed());
   }
 
   void menu_selected(int index) { choose_language(menu_[static_cast<std::size_t>(index)].value); }
@@ -130,7 +136,7 @@ class WinSurface : public Surface {
   }
   std::vector<Dropdown> dropdowns_;
   std::vector<Choice> menu_;
-  std::vector<forge::win::Widget*> bars_, waiting_;
+  std::vector<forge::win::Widget*> bars_, waiting_, failed_;
   std::vector<Text> states_;
 #else
   struct Bound {

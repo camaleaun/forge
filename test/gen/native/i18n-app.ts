@@ -85,6 +85,16 @@ export function markedIr(): Ir {
   return JSON.parse(JSON.stringify(helloI18nIr()).replaceAll('"Greet"', '"&Greet"')) as Ir;
 }
 
+// The hello app with a row shown only when the language download fails, with its two ways out.
+export function failedIr(): Ir {
+  const ir = helloI18nIr();
+  const loc: [number, number] = [1, 1];
+  const button = (id: string, handler: string) => ({ kind: 'button' as const, id, classes: [], style: {}, loc, on: { click: handler }, content: { kind: 'message' as const, text: 'Greet' }, children: [] });
+  ir.root.children.push({ kind: 'view', id: 'failed', classes: [], style: {}, loc, when: 'language-failed', children: [button('retry', 'retry'), button('english', 'english')] });
+  ir.handlers.push({ id: 'retry', effects: [{ op: 'language', action: 'retry' }] }, { id: 'english', effects: [{ op: 'language', action: 'english' }] });
+  return ir;
+}
+
 export interface App {
   dir: string;
   binary: string;

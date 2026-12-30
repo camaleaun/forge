@@ -11,7 +11,7 @@ import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
-import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr } from './i18n-app.ts';
+import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr, failedIr } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, stepsIr } from './steps-irs.ts';
 import { iconIr } from '../icon-ir.ts';
@@ -95,13 +95,14 @@ describe('given generated Windows apps', { skip }, () => {
   let bundled = '';
   let icons = '';
   let marked = '';
+  let failed = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
@@ -109,6 +110,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('bundled', helloI18nIr(), { i18n: optionsFor({ appId: APP_ID, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
       build('icons', tallIconIr()),
       build('marked', markedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
+      build('failed', failedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
     ]);
   });
   after(() => {
@@ -305,6 +307,18 @@ describe('given generated Windows apps', { skip }, () => {
       await app.exit;
       assert.equal(cli(translated, ['--greet'], { FORGE_I18N_CACHE_DIR: cache }).stdout, 'Olá, mundo!\n', 'the choice is remembered');
       assert.equal(cli(translated, ['--locale', 'en', '--greet'], { FORGE_I18N_CACHE_DIR: cache }).stdout, 'Hello, world!\n');
+    });
+
+    it('when the download fails, then the row for it appears, and English puts it away', async () => {
+      const cache = join(base, 'cache failed');
+      answer = (res) => res.writeHead(500).end();
+      const app = open(failed, { FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: cache, FORGE_LOCALE_PREFERENCE: 'en' });
+      const buttons = (dump: string[]) => dump.filter((line) => /^Button .* Greet$/.test(line)).length;
+      assert.equal(buttons(await app.drive('dump')), 1, 'the row is hidden');
+      const after = await app.drive('select', '1', 'wait', '1000', 'dump');
+      assert.equal(buttons(after), 3, after.join('\n'));
+      app.stop();
+      await app.exit;
     });
 
     it('when the Language menu is on, then it marks the choice, changes the language in place and leaves the size of the content alone', async () => {

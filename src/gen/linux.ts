@@ -388,6 +388,7 @@ class Emitter {
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_failed_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
   }
 }
 

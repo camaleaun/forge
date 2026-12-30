@@ -50,6 +50,14 @@ export function quit(): void {
   record({ op: 'quit' });
 }
 
+// Ready-made handlers for the ways out of a failed language download (see when="language-failed").
+export function retryLanguage(): void {
+  record({ op: 'language', action: 'retry' });
+}
+export function useEnglish(): void {
+  record({ op: 'language', action: 'english' });
+}
+
 // A handler that goes to the <step> with this id (checked at build time).
 export function goTo(id: string): () => void {
   if (typeof id !== 'string' || id === '') throw new Error('goTo() expects a step id, e.g. goTo("hello")');

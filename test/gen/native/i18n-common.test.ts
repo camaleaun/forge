@@ -71,6 +71,13 @@ describe('given the portable language loader and a fake platform adapter', { ski
     const out = drive([...setup(), 'hook', 'http fail', 'choose pt-BR', 'pump', 'offline pt-BR', 'active', 'stored']);
     assert.deepEqual(out, ['hook', 'hook', 'yes', 'en', '<auto>']);
   });
+  it('when the download fails and is tried again, then it works, and the failure is over', () => {
+    const out = drive([...setup(), 'failed', 'http fail', 'choose pt-BR', 'pump', 'failed', 'http ok', 'retry', 'failed', 'pump', 'failed', 'active', 'stored']);
+    assert.deepEqual(out, ['no', 'yes', 'no', 'no', 'pt-BR', 'pt-BR']);
+  });
+  it('when English is taken after a failure, then nothing is pending', () => {
+    assert.deepEqual(drive([...setup(), 'http fail', 'choose pt-BR', 'pump', 'choose en', 'failed', 'stored']), ['no', 'en']);
+  });
   it('when an offline language is chosen again, then no new download is attempted', () => {
     const out = drive([...setup(), 'http fail', 'choose pt-BR', 'pump', 'choose pt-BR', 'jobs']);
     assert.deepEqual(out, ['0']);

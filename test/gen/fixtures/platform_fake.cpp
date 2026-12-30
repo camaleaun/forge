@@ -203,6 +203,10 @@ int main() {
     } else if (command == "stored") {
       const std::string value = stored_language();
       std::puts(value.empty() ? "<auto>" : value.c_str());
+    } else if (command == "failed") {
+      std::puts(download_failed() ? "yes" : "no");
+    } else if (command == "retry") {
+      retry_download();
     } else if (command == "offline") {
       std::puts(language_offline(rest) ? "yes" : "no");
 #ifdef FORGE_RTL

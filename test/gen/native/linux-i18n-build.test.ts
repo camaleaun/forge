@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, runtimeFilesFor } from '../../../src/gen/index.ts';
 import { helloI18nIr } from '../helpers.ts';
-import { markedIr, optionsFor, PT_PACK, ptName } from './i18n-app.ts';
+import { failedIr, markedIr, optionsFor, PT_PACK, ptName } from './i18n-app.ts';
 
 const has = (command: string, args: string[]) => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', 'gtk4'], { encoding: 'utf8' });
@@ -35,7 +35,10 @@ describe('given a generated app with a shortcut letter', { skip: !(has('c++', ['
   it('when the window and the loader are compiled with -fsyntax-only, then the compiler accepts them without warnings', () => {
     const syntaxDir = mkdtempSync(join(tmpdir(), 'forge-gen-linux-marked-'));
     try {
-      writeProjectFiles(generateProject(markedIr(), 'linux', { i18n: optionsFor() }), syntaxDir);
+      const ir = failedIr();  // and a row for a failed download, with the marked buttons
+      ir.root.children.push(...markedIr().root.children.filter((child) => child.kind === 'button').map((child) => ({ ...child, id: 'marked' })));
+      ir.messages.push(...markedIr().messages.filter((message) => message.text === '&Greet'));
+      writeProjectFiles(generateProject(ir, 'linux', { i18n: optionsFor() }), syntaxDir);
       for (const source of [join(syntaxDir, 'ui_linux.cpp'), join(RUNTIME_DIR, 'i18n_common.cpp')]) {
         const result = spawnSync('c++', ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-DFORGE_MNEMONICS', '-fsyntax-only', '-I', syntaxDir, '-I', RUNTIME_DIR, ...gtk.stdout.trim().split(/\s+/), source], { encoding: 'utf8' });
         assert.equal(result.stderr, '');

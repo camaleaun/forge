@@ -81,6 +81,8 @@ bool active_rtl();                                // the pack in use is written 
 #endif
 bool language_offline(const std::string& tag);    // its pack is not cached and could not be downloaded
 bool download_active();                           // a language pack download is in flight
+bool download_failed();                           // the chosen language could not be downloaded
+void retry_download();                            // tries it again
 // The fraction 0..1 of the download of `tag` ("" = any download in flight), or -1 when there is none.
 // Calls the refresh hook (main thread) whenever it changes, and when a download starts or ends.
 double download_progress(const std::string& tag);

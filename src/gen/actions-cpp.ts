@@ -5,6 +5,8 @@ import { textExpr } from './text-cpp.ts';
 
 function emitEffect(effect: Effect, ir: Ir, i18n: boolean): string {
   if (effect.op === 'quit') return '  out.quit();';
+  // Without language packs nothing is downloaded, so there is nothing to retry or to leave.
+  if (effect.op === 'language') return !i18n ? '  (void)out;' : effect.action === 'retry' ? '  (void)out;\n  retry_download();' : '  (void)out;\n  choose_language("en");';
   if (effect.op === 'go') return typeof effect.to === 'string' ? `  out.go_${effect.to}();` : `  out.go_step(StepId::${effect.to.step});`;
   const value = i18n ? textExpr(ir, effect.value) : cppString(textOf(effect.value));
   return `  out.set_state(StateId::${effect.state}, ${value});`;

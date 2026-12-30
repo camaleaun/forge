@@ -399,6 +399,7 @@ class Emitter {
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
     else this.container(node, parent);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_failed_view(w_${node.id});` : `[w_${node.id} setHidden:YES];`);
   }
 }
 

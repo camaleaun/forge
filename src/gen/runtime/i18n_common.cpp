@@ -486,6 +486,14 @@ bool language_offline(const std::string& tag) { return has(g_offline, tag); }
 
 bool download_active() { return !g_inflight.empty(); }
 
+bool download_failed() { return g_wanted != "en" && has(g_offline, g_wanted) && !has(g_inflight, g_wanted); }
+
+void retry_download() {
+  if (!download_failed() || !download_allowed()) return;
+  g_offline.erase(std::find(g_offline.begin(), g_offline.end(), g_wanted));
+  download_and_apply(g_wanted);
+}
+
 double download_progress(const std::string& tag) {
   for (std::size_t i = 0; i < g_inflight.size(); ++i)
     if (tag.empty() || g_inflight[i] == tag) return g_permille[i] / 1000.0;

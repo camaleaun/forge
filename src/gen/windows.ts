@@ -130,6 +130,7 @@ class Emitter {
     if (node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '') this.emit(`${v}->icon_only = true;`);
     if (node.role === 'step') this.emit(`g_window.add_step(${v}, ${node.step?.width ?? this.size[0]}, ${node.step?.height ?? this.size[1]});`);
     node.children.forEach((child) => this.node(child, node));
+    if (node.when) this.emit(this.i18n ? `g_surface.add_failed_view(${v});` : `g_window.set_visible(${v}, false);`);
   }
 
   button(node: LayoutNode, v: string): void {

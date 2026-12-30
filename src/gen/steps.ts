@@ -124,9 +124,31 @@ function withWaitingButtons(source: string, flavor: 'macos' | 'linux'): string {
     .replace(`  ${bars}`, `  ${bars}  std::vector<${button}> waiting_;\n`);
 }
 
+export function hasFailedView(ir: Ir): boolean {
+  const visit = (node: Node): boolean => node.when === 'language-failed' || node.children.some(visit);
+  return visit(ir.root);
+}
+
+// when="language-failed": shown or hidden with the texts.
+function withFailedViews(source: string, flavor: 'macos' | 'linux'): string {
+  const mac = flavor === 'macos';
+  const view = mac ? 'NSView*' : 'GtkWidget*';
+  const show = mac ? '[view setHidden:!failed]' : 'gtk_widget_set_visible(view, failed)';
+  const anchor = mac ? '  void bind_download(NSProgressIndicator* bar) { bars_.push_back(bar); }\n' : '  void add_download_bar(GtkWidget* bar) { bars_.push_back(bar); }\n';
+  const loop = mac
+    ? '      if (downloading) [bar setDoubleValue:download_progress("")];\n    }\n'
+    : '      if (downloading) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), download_progress(""));\n    }\n';
+  const bars = mac ? '  std::vector<NSProgressIndicator*> bars_;\n' : '  std::vector<GtkWidget*> bars_;\n';
+  return source
+    .replace(anchor, `${anchor}  void add_failed_view(${view} view) { failed_.push_back(view); }\n`)
+    .replace(loop, `${loop}    const bool failed = download_failed();\n    for (${view} view : failed_) ${show};\n`)
+    .replace(bars, `${bars}  std::vector<${view}> failed_;\n`);
+}
+
 // Puts the members in the Surface class: before its first private section.
 export function withStepMembers(source: string, ir: Ir, flavor: 'macos' | 'linux'): string {
   const members = stepMembers(ir, flavor);
   const withMembers = members === '' ? source : source.replace('\n private:', `${members}\n private:`);
-  return hasWaitingButton(ir) ? withWaitingButtons(withMembers, flavor) : withMembers;
+  const withButtons = hasWaitingButton(ir) ? withWaitingButtons(withMembers, flavor) : withMembers;
+  return hasFailedView(ir) ? withFailedViews(withButtons, flavor) : withButtons;
 }

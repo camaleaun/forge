@@ -11,7 +11,7 @@ export type MessageText = {
 export type TextValue = { kind: 'literal'; value: string } | MessageText;
 // Navigation between the <step>s of a window: next, back or a named step; quit closes the app.
 export type GoTarget = 'next' | 'back' | { step: string };
-export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' };
+export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'language'; action: 'retry' | 'english' };
 
 export type Loc = [line: number, column: number];
 export type Style = Record<string, string | number | number[]>;
@@ -39,6 +39,8 @@ export type Node = {
   step?: { width?: number; height?: number };
   // A <button waitsForDownload>: disabled while a language pack download is in flight.
   disabledDuringDownload?: true;
+  // when="language-failed": shown only while the chosen language could not be downloaded.
+  when?: 'language-failed';
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;
