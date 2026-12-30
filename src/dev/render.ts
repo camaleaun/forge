@@ -265,6 +265,25 @@ function renderTitle(){
 }
 // <steps>: only the current step shows; next, back, goTo and quit move between them (the preview ignores step sizes).
 var current=0;
+// ?all shows every screen at once, each in the size of its window, to look them over.
+function showAll(){
+  if(!/[?&]all([=&]|$)/.test(typeof location!=='undefined'&&location.search?location.search:''))return;
+  var group=data.root.children.filter(function(c){return c.kind==='steps';})[0];
+  var steps=all('[data-step]');
+  if(!group)return;
+  for(var i=0;i<steps.length;i++){
+    var node=group.children[i];
+    var size=node.step||{};
+    steps[i].hidden=false;
+    steps[i].style.flex='none';
+    steps[i].style.width=(size.width||data.root.style.width)+'px';
+    steps[i].style.height=(size.height||data.root.style.height)+'px';
+    steps[i].style.overflow='hidden';
+    steps[i].style.outline='1px solid #8888';
+    steps[i].style.margin='0 0 12px';
+    steps[i].title=node.id;
+  }
+}
 function showStep(to){
   var steps=all('[data-step]');
   if(!steps.length)return;
@@ -319,6 +338,7 @@ function on(selector,attr,show){
 }
 on('[data-click]','data-click',false);
 on('[data-command]','data-handler',true);
+showAll();
 function stored(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
   var m=/[?&]lang=([^&]*)/.exec(typeof location!=='undefined'&&location.search?location.search:'');

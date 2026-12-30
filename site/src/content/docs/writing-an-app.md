@@ -230,7 +230,7 @@ On Windows the screens take the place of the install wizard when the downloaded 
 
 On macOS and Linux, which have no installer, the screens show on the first run: `finish` notes that they are done and starts the app; closing the window or quitting leaves them, and they come back the next time. Leaving saves no language choice. Command line options skip them.
 
-The preview shows them at `/?setup`; add `&theme=light` or `&theme=dark` to see one theme, and `&lang=pt-BR` a language.
+The preview shows them at `/?setup`; add `&theme=light` or `&theme=dark` to see one theme, `&lang=pt-BR` a language and `&all` every screen at once.
 
 ## Header, content and footer with plain views
 

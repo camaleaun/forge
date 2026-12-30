@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { renderPage } from '../../src/dev/render.ts';
 import { forgeMarkText } from '../../src/dev/i18n-client.ts';
 import { helloIr, node } from '../gen/helpers.ts';
+import { stepsIr } from '../gen/native/steps-irs.ts';
 
 describe('given texts that mark a shortcut letter', () => {
   it('when the marks are read, then the letter is set apart and "&&" stays one "&"', () => {
@@ -34,5 +35,12 @@ describe('given a preview that follows the system theme', () => {
     const page = renderPage(helloIr());
     assert.match(page, /theme=\(light\|dark\)/);
     assert.match(page, /body\{[^}]*background:light-dark\(#f0f0f0,#202020\)/);
+  });
+});
+
+describe('given an app with screens', () => {
+  it('when ?all is in the address, then every screen shows, each with its size', () => {
+    const page = renderPage(stepsIr());
+    assert.match(page, /\[\?&\]all\(\[=&\]\|\$\)/);
   });
 });
