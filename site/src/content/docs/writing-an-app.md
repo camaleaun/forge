@@ -165,6 +165,17 @@ Handlers (`onClick` functions and command `run` functions) are **executed once a
 - Reading a state's value is an error, and so are async handlers, exceptions and non-string values.
 - A handler cannot depend on runtime data, such as the current time or user input.
 
+## Checkboxes
+
+`state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. Handlers cannot read or set them yet, and Windows builds refuse them for now.
+
+```tsx
+const autostart = state(false);
+
+<checkbox checked={autostart}>{__('&Start with the system')}</checkbox>
+<checkbox checked={state(true)} enabled={autostart}>{__('Start &minimized')}</checkbox>
+```
+
 ## Screens (steps)
 
 A window can hold several screens, like an installer or a dialog flow. Put one `<steps>` directly inside the root `<window>` (it is the only content of the window) and one `<step>` per screen. Buttons move between the screens with `next`, `back`, `goTo('id')` and `quit`:

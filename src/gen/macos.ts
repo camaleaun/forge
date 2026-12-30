@@ -95,6 +95,9 @@ function hasSelect(node: Node): boolean {
   return node.kind === 'select' || node.children.some(hasSelect);
 }
 
+// Where a flag is in g_flags.
+const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);
+
 class Emitter {
   readonly ir: Ir;
   stepsSeen = 0;
@@ -380,7 +383,21 @@ class Emitter {
       if (node.cancel) this.emit(`[${v} setKeyEquivalent:@"\\033"];`);
     }
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.bind_download_button(${v});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`[${v} setTag:${tag}];`, `[${v} setTarget:target];`, `[${v} setAction:@selector(invoke:)];`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+  }
+
+  checkbox(node: LayoutNode, parent: LayoutNode): void {
+    const v = `w_${node.id}`;
+    const flag = flagIndex(this.ir, node.checked!);
+    this.emit(`NSButton* ${v} = [NSButton checkboxWithTitle:@"" target:target action:@selector(toggle:)];`);
+    this.emit(`[${v} setTag:${flag}];`);
+    this.font(node, v);
+    this.content(node, v, true);
+    this.mirror(`forge_rtl::control(${v}, rtl);`);
+    this.emit(`g_checks.push_back({${v}, ${flag}});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
@@ -433,9 +450,37 @@ class Emitter {
     else if (node.kind === 'select' && parent) this.select(node, parent);
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
+    else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent);
     else this.container(node, parent);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `[w_${node.id} setHidden:YES];`);
   }
+}
+
+// The states that are on or off: the boxes that show them and the controls they enable.
+function withFlags(source: string, ir: Ir): string {
+  const globals = `namespace {
+
+bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
+std::vector<std::pair<NSButton*, int>> g_checks, g_enabled;
+
+void sync_flags() {
+  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
+  for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
+}
+
+}  // namespace
+
+`;
+  return source
+    .replace('@interface ForgeTarget', `${globals}@interface ForgeTarget`)
+    .replace('@implementation ForgeTarget\n', `@implementation ForgeTarget
+- (void)toggle:(NSButton*)sender {
+  g_flags[sender.tag] = sender.state == NSControlStateValueOn;
+  sync_flags();
+}
+`)
+    .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
+    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
 }
 
 export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: string): string {
@@ -459,7 +504,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const applied = emitter.variantLines.length === 0 && !emitter.rtl ? ui : withVariants(ui, emitter);
   const mirrored = emitter.rtl ? withMirroring(applied) : applied;
   const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
-  const window = screensAppId === undefined ? source : asSetupScreens(source, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
+  const flagged = ir.flags ? withFlags(source, ir) : source;
+  const window = screensAppId === undefined ? flagged : asSetupScreens(flagged, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
   return ir.icons ? window.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : window;
 }
 

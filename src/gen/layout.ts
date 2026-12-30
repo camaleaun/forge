@@ -36,7 +36,7 @@ export type LayoutNode = {
   link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
-  kind: 'box' | 'text' | 'button' | 'select' | 'progress' | 'icon';
+  kind: 'box' | 'text' | 'button' | 'checkbox' | 'select' | 'progress' | 'icon';
   icon?: number;          // <icon>, or a button with an icon: which of Ir.icons
   title?: TextValue;      // the window title (root only)
   horizontal: boolean;    // main axis of the box
@@ -52,6 +52,8 @@ export type LayoutNode = {
   // the child fills the parent's cross axis minus this padding inset.
   stretchInset?: number;
   paint: Paint;
+  checked?: string;
+  enabledBy?: string;
   content?: Binding;      // text and button content
   handler?: string;       // button click handler
   languages?: [string, string][]; // select: [tag, endonym] choices
@@ -195,6 +197,8 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (width !== undefined) result.width = width;
   if (height !== undefined) result.height = height;
   if (node.content !== undefined) result.content = node.content;
+  if (node.checked !== undefined) result.checked = node.checked;
+  if (node.enabledBy !== undefined) result.enabledBy = node.enabledBy;
   if (node.icon !== undefined) result.icon = node.icon;
   // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
   if (kind === 'icon') {

@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { State, registeredStates, traceHandler, opening } from './state.ts';
+import { Flag, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
 
@@ -25,7 +25,7 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'select', 'progress', 'icon'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -225,6 +225,16 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (props[flag] !== true) at(loc, `${flag} is a bare attribute`);
       else node[flag] = true;
     }
+    for (const name of ['checked', 'enabled'] as const) {
+      const value = props[name];
+      if (value === undefined) continue;
+      if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox') at(loc, 'enabled is only supported on <button> and <checkbox>');
+      else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
+      else if (name === 'checked') node.checked = value.id;
+      else node.enabledBy = value.id;
+    }
+    if (kind === 'checkbox' && props.checked === undefined) at(loc, '<checkbox> needs checked={…}, a state(true) or state(false)');
     if (kind === 'icon') {
       if (props.src instanceof SvgAsset) node.icon = iconNumber(props.src);
       else at(loc, "<icon> needs src={…}, an imported .svg file (import play from './play.svg')");
@@ -250,11 +260,13 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else node.select = { language: true };
     } else if (kind === 'progress') {
       node.progress = progressOf(props, vnode.children.length > 0, loc);
-    } else if (kind === 'text' || kind === 'button') {
+    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
       const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
-      if (vnode.children.some(isVNode)) {
+      if (vnode.children.some((child) => child instanceof Flag)) {
+        at(loc, 'a state that is on or off: it cannot be shown as text');
+      } else if (vnode.children.some(isVNode)) {
         at(loc, `<${kind}> cannot contain elements${kind === 'button' ? ' (for an icon use <button icon={…}>)' : ''}`);
       } else if (states.length > 0 && states.length < vnode.children.length) {
         at(loc, `<${kind}> cannot mix text and state in v1`);
@@ -347,6 +359,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
   }
 
+  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.enabledBy !== undefined || node.children.some(usesFlags);
+  if (input.target === 'windows' && (usesFlags(root) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
+
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];
   for (const [flag, command] of Object.entries(input.commands ?? {})) {
@@ -389,6 +404,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     root,
     ...(setup ? { setup } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial })) } : {}),
     messages: [],
     handlers,
     commands,

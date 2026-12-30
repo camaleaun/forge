@@ -1,4 +1,4 @@
-export const ELEMENT_KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'select', 'progress', 'icon'] as const;
+export const ELEMENT_KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 export type StyleValue = number | string | number[];
 
@@ -71,9 +71,9 @@ const color = {
 };
 
 const BOX: ElementKind[] = ['window', 'view', 'step'];
-const SIZE: ElementKind[] = ['window', 'view', 'text', 'button', 'select', 'progress', 'icon'];
+const SIZE: ElementKind[] = ['window', 'view', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'];
 const TEXT: ElementKind[] = ['text'];
-const TEXT_AND_BUTTON: ElementKind[] = ['text', 'button', 'select'];
+const TEXT_AND_BUTTON: ElementKind[] = ['text', 'button', 'checkbox', 'select'];
 
 export const PROPERTIES: Record<string, PropertySpec> = {
   'flex-direction': { kinds: BOX, ...keywords('row', 'column') },

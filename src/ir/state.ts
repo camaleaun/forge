@@ -3,6 +3,7 @@ import { toTextValue } from './text.ts';
 import type { Effect, TextValue } from './types.ts';
 
 let states: State[] = [];
+let flags: Flag[] = [];
 let recorder: Effect[] | null = null;
 let tracingHandler = '';
 
@@ -78,7 +79,33 @@ export function goTo(id: string): () => void {
   return () => record({ op: 'go', to: { step: id } });
 }
 
-export function state(initial: string | Message | Raw): State {
+// A state that is on or off: what a checkbox shows and changes, and what enables controls.
+export class Flag {
+  id: string;
+  initial: boolean;
+
+  constructor(id: string, initial: boolean) {
+    this.id = id;
+    this.initial = initial;
+  }
+
+  toString(): string {
+    throw new Error('a state that is on or off cannot be read or shown as text: bind it with checked={…} or enabled={…}');
+  }
+}
+
+export function registeredFlags(): Flag[] {
+  return [...flags];
+}
+
+export function state(initial: boolean): Flag;
+export function state(initial: string | Message | Raw): State;
+export function state(initial: boolean | string | Message | Raw): State | Flag {
+  if (typeof initial === 'boolean') {
+    const flag = new Flag(`f${flags.length}`, initial);
+    flags.push(flag);
+    return flag;
+  }
   const created = new State(`s${states.length}`, toTextValue(initial));
   states.push(created);
   return created;
@@ -86,6 +113,7 @@ export function state(initial: string | Message | Raw): State {
 
 export function resetStates(): void {
   states = [];
+  flags = [];
 }
 
 export function registeredStates(): State[] {

@@ -23,7 +23,7 @@ export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'select' | 'progress' | 'icon';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'select' | 'progress' | 'icon';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -47,6 +47,10 @@ export type Node = {
   when?: 'language-failed' | 'language-downloading';
   // <confirmClose> of the setup window: what it asks before it is left.
   confirmClose?: { text: TextValue; yes: TextValue; no: TextValue };
+  // A <checkbox checked={…}>: which of Ir.flags it shows and changes.
+  checked?: string;
+  // enabled={…} on a button or checkbox: usable only while that flag is on.
+  enabledBy?: string;
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;
@@ -65,6 +69,8 @@ export type Ir = {
   // export const setup: the app's own first-run screens, a second <window> with <steps>. Absent when it has none.
   setup?: Node;
   states: { id: string; initial: TextValue }[];
+  // The states that are on or off. Absent when the app has none.
+  flags?: { id: string; initial: boolean }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

@@ -1,4 +1,4 @@
-import type { Ir, Node } from '../ir/types.ts';
+import type { Ir, Node, TextValue } from '../ir/types.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
@@ -59,6 +59,9 @@ function hasVariants(node: LayoutNode): boolean {
 function hasSelect(node: Node): boolean {
   return node.kind === 'select' || node.children.some(hasSelect);
 }
+
+// Where a flag is in g_flags.
+const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);
 
 class Emitter {
   readonly ir: Ir;
@@ -325,7 +328,21 @@ class Emitter {
     if (node.primary && !this.steps) this.late.push(`gtk_window_set_default_widget(GTK_WINDOW(window), ${v});`);
     if (node.cancel && !this.steps) this.late.push(`g_surface.set_cancel(${v});`);
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.bind_download_button(${v});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(${v}, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(${tag}));`);
+    this.attach(node, v, parent, holder, first);
+  }
+
+  checkbox(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const flag = flagIndex(this.ir, node.checked!);
+    const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
+    this.emit(`GtkWidget* ${v} = gtk_check_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
+    this.style(node, v);
+    if (bound && node.content!.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Check, ${v}, ${textExpr(this.ir, node.content as TextValue)});`);
+    this.emit(`g_checks.push_back({${v}, ${flag}});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.emit(`g_signal_connect(${v}, "toggled", G_CALLBACK(on_toggle), GINT_TO_POINTER(${flag}));`);
     this.attach(node, v, parent, holder, first);
   }
 
@@ -400,6 +417,7 @@ class Emitter {
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
+    else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
   }
@@ -682,6 +700,34 @@ gboolean pulse_bar(gpointer bar) {
 }
 `;
 
+// The states that are on or off: the boxes that show them and the controls they enable.
+function withFlags(source: string, ir: Ir): string {
+  const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
+std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled;
+
+void sync_flags() {
+  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
+  for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
+}
+
+void on_toggle(GtkCheckButton* box, gpointer data) {
+  const bool active = gtk_check_button_get_active(box);
+  if (g_flags[GPOINTER_TO_INT(data)] == active) return;  // sync_flags() set it
+  g_flags[GPOINTER_TO_INT(data)] = active;
+  sync_flags();
+}
+
+`;
+  // Apps with language packs: a box's label is rendered again like any other text.
+  const labelled = source
+    .replace(/(enum class Kind \{[^}]*Window) \};/, '$1, Check };')
+    .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Check: gtk_check_button_set_label(GTK_CHECK_BUTTON(bound.object), value.c_str()); break;\n${line}`);
+  const at = labelled.indexOf('void activate(');
+  return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', '  sync_flags();\n  gtk_window_present(GTK_WINDOW(window));')}`
+    .replace('void activate(', `${globals}void activate(`)
+    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
+}
+
 export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false): string {
   const { root } = ir;
   if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
@@ -784,7 +830,8 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const source = screens ? asSetupScreens(framed, ir, 'linux', appId, translated) : framed;
+  const flagged = ir.flags ? withFlags(framed, ir) : framed;
+  const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
 }
 

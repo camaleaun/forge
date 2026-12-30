@@ -131,6 +131,13 @@ function msgKey(value: TextValue, texts: Texts): string {
 
 type Page = { ir: Ir; texts: Texts; languages: string[]; gradients: { next: number } };
 
+// enabled={…}: the flag a control depends on, disabled from the start when it is off.
+function enabledBy(ir: Ir, node: Node): string {
+  if (node.enabledBy === undefined) return '';
+  const on = ir.flags!.find((flag) => flag.id === node.enabledBy)!.initial;
+  return ` data-enabled="${esc(node.enabledBy)}"${on ? '' : ' disabled'}`;
+}
+
 function renderNode(node: Node, page: Page, hiddenStep = false): string {
   const { ir, texts, languages } = page;
   // The preview downloads nothing, so what shows only after a failure stays hidden.
@@ -174,11 +181,15 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const bound = source === 'language-download' ? ' data-source="language-download" hidden' : '';
       return `<progress${attrs}${bound}${extra}${style}></progress>`;
     }
+    case 'checkbox': {
+      const initial = ir.flags!.find((flag) => flag.id === node.checked)!.initial;
+      return `<label${attrs}${style}><input type="checkbox" data-flag="${esc(node.checked!)}"${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
+    }
     case 'button': {
       if (node.link !== undefined) return `<a${attrs} href="${esc(node.link)}" target="_blank" rel="noopener noreferrer"${bound}${style}>${text}</a>`;
       const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : '';
       const waits = node.disabledDuringDownload ? ' data-waits-download' : '';
-      const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '');
+      const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '') + enabledBy(ir, node);
       if (node.icon === undefined) return `<button type="button"${attrs}${bound}${click}${waits}${marks}${style}>${text}</button>`;
       // The text has an element of its own: the script replaces the content of what is bound.
       const icon = iconSvg(ir.icons![node.icon], '', [BUTTON_ICON_SIZE, BUTTON_ICON_SIZE], page.gradients);
@@ -339,6 +350,20 @@ function on(selector,attr,show){
 }
 on('[data-click]','data-click',false);
 on('[data-command]','data-handler',true);
+// A box changes its state: the other boxes of that state and what it enables follow.
+function flags(){
+  var boxes=all('[data-flag]');
+  for(var i=0;i<boxes.length;i++)(function(box){
+    box.addEventListener('change',function(){
+      var id=box.getAttribute('data-flag');
+      var same=all('[data-flag="'+id+'"]');
+      for(var j=0;j<same.length;j++)same[j].checked=box.checked;
+      var enabled=all('[data-enabled="'+id+'"]');
+      for(var k=0;k<enabled.length;k++)enabled[k].disabled=!box.checked;
+    });
+  })(boxes[i]);
+}
+flags();
 showAll();
 function stored(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
