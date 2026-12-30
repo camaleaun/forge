@@ -170,6 +170,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions): string {
     ? `g_surface.bind_text(nullptr, ${textExpr(ir, title)});`
     : `g_window.set_title(${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
   const cases = emitter.handlers.map((handler, tag) => `    case ${tag}: action_${handler}(g_surface); break;\n`).join('');
+  const onClick = cases ? `void on_click(int handler) {\n  switch (handler) {\n${cases}    default: break;\n  }\n}` : 'void on_click(int) {}';
   const goStep = navigationUsed(ir).step
     ? `class AppSurface : public WinSurface {
  public:
@@ -200,11 +201,7 @@ namespace {
 Window g_window;
 ${goStep}
 
-void on_click(int handler) {
-  switch (handler) {
-${cases}    default: break;
-  }
-}
+${onClick}
 
 void build() {
   ${windowTitle}

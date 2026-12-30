@@ -78,7 +78,7 @@ describe('given GTK @media variants that set one logical side of the padding', {
 
 describe('given every kind of GTK widget with @media variants and an Arabic pack', { skip }, () => {
   it('when compiled with warnings as errors, then it builds and runs', () => {
-    assert.ok(lines(build(variantsI18nIr()))[0]);
+    lines(build(variantsI18nIr())); // lines() checks the exit status; the driver knows none of these widgets
   });
 });
 

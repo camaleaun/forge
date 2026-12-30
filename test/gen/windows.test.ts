@@ -70,6 +70,17 @@ describe('given @media variants, steps and buttons with colors', () => {
   });
 });
 
+describe('given an app without a button that runs an action', () => {
+  // /W4 warns about a switch with only a default (C4065).
+  it('when the windows target is generated, then the click handler has no empty switch', () => {
+    const ir = helloIr();
+    ir.root.children = [node('text', 't1', { content: { kind: 'literal', value: 'T' } })];
+    ir.handlers = [];
+    const source = generateWindowsUi(ir);
+    assert.ok(source.includes('void on_click(int) {}') && !source.includes('switch (handler)'), source);
+  });
+});
+
 describe('given the version of the app', () => {
   it('when it becomes a Windows version, then release candidates come in order and before the final one', () => {
     assert.deepEqual(windowsVersion('0.5.0-rc.1'), [0, 5, 0, 1]);
