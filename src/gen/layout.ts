@@ -1,4 +1,5 @@
 import type { Binding, MediaQuery, Node, Style, TextValue } from '../ir/types.ts';
+import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { languageName } from '../i18n/names.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 
@@ -105,6 +106,16 @@ function changesOf(style: Style): Changes {
   if (fontWeight !== undefined) set.fontWeight = fontWeight;
   if (textAlign !== undefined) set.textAlign = textAlign;
   return set;
+}
+
+// The value of side `i` of the box's padding at the current window size; a variant may leave a side alone (-1).
+export function paddingSide(node: LayoutNode, i: number): string {
+  let expr = String(node.padding[i]);
+  for (const variant of node.variants ?? []) {
+    const value = variant.set.padding?.[i];
+    if (value !== undefined && value !== PHYSICAL_UNSET) expr = `(${queryCondition(variant.query, 'w', 'h')} ? ${value} : ${expr})`;
+  }
+  return expr;
 }
 
 // Does some @media variant of the node set `key`?

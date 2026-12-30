@@ -1,5 +1,6 @@
 import type { Ir, MediaQuery } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
+import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { checkProgressSources, languageChoices, layoutOf } from './layout.ts';
@@ -11,6 +12,7 @@ const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
 const KIND: Record<LayoutNode['kind'], string> = { box: 'Box', text: 'Text', button: 'Button', select: 'Select', progress: 'Progress', icon: 'Icon' };
 const ALIGN: Record<string, string> = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', left: 'Start', right: 'End' };
+const SIDES = ['top', 'right', 'bottom', 'left'];
 const JUSTIFY: Record<LayoutNode['justify'], string> = { start: 'Start', center: 'Center', end: 'End', 'space-between': 'Between' };
 
 const rgba = (hex: string): string => `rgba(0x${hex.slice(1)})`;
@@ -21,7 +23,10 @@ function assignments(set: Changes, p: string): string[] {
   const out: string[] = [];
   if (set.horizontal !== undefined) out.push(`${p}.layout.horizontal = ${set.horizontal};`);
   if (set.gap !== undefined) out.push(`${p}.layout.gap = ${set.gap};`);
-  if (set.padding !== undefined) out.push(`${p}.layout.padding = ${sides(set.padding)};`);
+  if (set.padding !== undefined && !set.padding.includes(PHYSICAL_UNSET)) out.push(`${p}.layout.padding = ${sides(set.padding)};`);
+  else set.padding?.forEach((value, i) => {
+    if (value !== PHYSICAL_UNSET) out.push(`${p}.layout.padding.${SIDES[i]} = ${value};`);
+  });
   if (set.width !== undefined) out.push(`${p}.layout.width = ${set.width < 0 ? 'kAuto' : Math.round(set.width)};`);
   if (set.height !== undefined) out.push(`${p}.layout.height = ${set.height < 0 ? 'kAuto' : Math.round(set.height)};`);
   if (set.grow !== undefined) out.push(`${p}.layout.grow = ${set.grow};`);

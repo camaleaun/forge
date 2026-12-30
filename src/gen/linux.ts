@@ -1,5 +1,6 @@
 import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
+import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, queryCondition, varies } from './layout.ts';
@@ -20,12 +21,19 @@ function rgba(hex: string): string {
 }
 
 const bool = (value: boolean): string => (value ? 'true' : 'false');
-const XALIGN: Record<string, string> = { left: '0.0f', center: '0.5f', right: '1.0f' };
+const XALIGN: Record<string, string> = { start: '0.0f', left: '0.0f', center: '0.5f', right: '1.0f', end: '1.0f' };
+const SIDES = ['top', 'right', 'bottom', 'left'];
+
+// The padding declarations: the shorthand, or the sides a variant sets.
+function paddingProps(padding: number[]): string[] {
+  if (!padding.includes(PHYSICAL_UNSET)) return [`padding: ${padding.map((side) => `${side}px`).join(' ')}`];
+  return padding.flatMap((value, i) => (value === PHYSICAL_UNSET ? [] : [`padding-${SIDES[i]}: ${value}px`]));
+}
 
 // The CSS declarations for the properties of a style that GTK draws through CSS.
 function cssProps(set: Pick<Changes, 'padding' | 'background' | 'radius' | 'color' | 'fontSize' | 'fontWeight'>, padding = true): string[] {
   const props: string[] = [];
-  if (set.padding && padding) props.push(`padding: ${set.padding.map((side) => `${side}px`).join(' ')}`);
+  if (set.padding && padding) props.push(...paddingProps(set.padding));
   if (set.background !== undefined) props.push(`background-color: ${rgba(set.background)}`);
   if (set.radius !== undefined) props.push(`border-radius: ${set.radius}px`);
   if (set.color !== undefined) props.push(`color: ${rgba(set.color)}`);
@@ -257,9 +265,9 @@ class Emitter {
     const v = `w_${node.id}`;
     const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
     this.emit(`GtkWidget* ${v} = gtk_label_new(${cppString(bound ? '' : this.textOf(node))});`);
-    this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), ${XALIGN[node.paint.textAlign ?? 'left']});`);
+    this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), ${XALIGN[node.paint.textAlign ?? 'start']});`);
     if (varies(node, 'textAlign')) {
-      this.vary(`gtk_label_set_xalign(GTK_LABEL(${v}), ${effective(node, 'textAlign', XALIGN[node.paint.textAlign ?? 'left'], (align) => XALIGN[align])});`);
+      this.vary(`gtk_label_set_xalign(GTK_LABEL(${v}), ${effective(node, 'textAlign', XALIGN[node.paint.textAlign ?? 'start'], (align) => XALIGN[align])});`);
     }
     this.style(node, v);
     if (!this.bindContent(node, v, false) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, false);`);

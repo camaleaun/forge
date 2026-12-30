@@ -23,6 +23,14 @@ export function parsePadding(raw: string): number[] | undefined {
   return [t, r, b, l];
 }
 
+// padding-inline and padding-block: one value for both sides, or start then end.
+export function parsePair(raw: string): number[] | undefined {
+  const parts = raw.split(/\s+/).map(parsePx);
+  if (parts.length > 2 || parts.some((p) => p === undefined)) return undefined;
+  const [start, end = start] = parts as number[];
+  return [start, end];
+}
+
 export function parseColor(raw: string): string | undefined {
   const text = raw.toLowerCase();
   if (text === 'transparent') return '#00000000';
@@ -66,6 +74,12 @@ export const PROPERTIES: Record<string, PropertySpec> = {
   'flex-direction': { kinds: BOX, ...keywords('row', 'column') },
   gap: { kinds: BOX, ...px },
   padding: { kinds: BOX, expected: 'px', parse: parsePadding },
+  'padding-inline': { kinds: BOX, expected: 'px [px]', parse: parsePair },
+  'padding-block': { kinds: BOX, expected: 'px [px]', parse: parsePair },
+  'padding-inline-start': { kinds: BOX, ...px },
+  'padding-inline-end': { kinds: BOX, ...px },
+  'padding-block-start': { kinds: BOX, ...px },
+  'padding-block-end': { kinds: BOX, ...px },
   'align-items': { kinds: BOX, ...keywords('start', 'center', 'end', 'stretch') },
   'justify-content': { kinds: BOX, ...keywords('start', 'center', 'end', 'space-between') },
   width: { kinds: SIZE, ...pxOrAuto },
@@ -76,5 +90,5 @@ export const PROPERTIES: Record<string, PropertySpec> = {
   color: { kinds: ['text', 'progress', 'icon'], ...color },
   'font-size': { kinds: TEXT_AND_BUTTON, ...px },
   'font-weight': { kinds: TEXT_AND_BUTTON, ...fontWeight },
-  'text-align': { kinds: TEXT, ...keywords('left', 'center', 'right') },
+  'text-align': { kinds: TEXT, ...keywords('start', 'center', 'end', 'left', 'right') },
 };

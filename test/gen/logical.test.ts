@@ -1,0 +1,41 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { generateLinuxUi } from '../../src/gen/linux.ts';
+import { generateMacosUi } from '../../src/gen/macos.ts';
+import { generateWindowsUi } from '../../src/gen/windows.ts';
+import { helloIr } from './helpers.ts';
+
+// Without an RTL language pack the window is left to right: logical values are their left-to-right meaning.
+function ir() {
+  const out = helloIr();
+  out.root.children[0].style = { textAlign: 'end' };
+  out.root.variants = [{ query: { maxWidth: 500 }, style: { padding: [-1, -1, -1, 2], paddingRtl: [-1, 2, -1, -1] } }];
+  return out;
+}
+
+describe('given logical values in an app without a right-to-left language', () => {
+  it('when generating macOS, then end is the right alignment and only the set side of a variant changes', () => {
+    const source = generateMacosUi(ir());
+    assert.match(source, /setAlignment:NSTextAlignmentRight\]/);
+    assert.match(source, /setEdgeInsets:NSEdgeInsetsMake\(20, \(w <= 500 \? 2 : 20\), 20, 20\)\]/);
+    assert.ok(!/paddingRtl|NSTextAlignmentEnd|Rtl|-1\b.*EdgeInsets/.test(source));
+  });
+  it('when generating Linux, then end is xalign 1 and the variant rule sets one side', () => {
+    const source = generateLinuxUi(ir(), 'dev.forge.hello');
+    assert.match(source, /gtk_label_set_xalign\(GTK_LABEL\(w_text_1\), 1\.0f\)/);
+    assert.match(source, /#w_window_0\.m0 \{ padding-left: 2px; \}/);
+    assert.ok(!source.includes('-1px'));
+  });
+  it('when generating Windows, then end is End and only one side is assigned', () => {
+    const source = generateWindowsUi(ir());
+    assert.match(source, /text_align = Align::End;/);
+    assert.match(source, /\[\]\(Props& p\) \{ p\.layout\.padding\.left = 2; \}/);
+  });
+  it('when text-align is start, then it is the default of each toolkit', () => {
+    const start = helloIr();
+    start.root.children[0].style = { textAlign: 'start' };
+    assert.match(generateMacosUi(start), /setAlignment:NSTextAlignmentNatural\]/);
+    assert.match(generateLinuxUi(start, 'dev.forge.hello'), /xalign\(GTK_LABEL\(w_text_1\), 0\.0f\)/);
+    assert.match(generateWindowsUi(start), /text_align = Align::Start;/);
+  });
+});

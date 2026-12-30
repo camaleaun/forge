@@ -4,6 +4,7 @@ import type { Ir, Node, Style, TextValue } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
 import { BUTTON_ICON_SIZE, ICON_SIZE, followSides } from '../gen/layout.ts';
 import { CLIENT_SOURCE } from './i18n-client.ts';
+import { PHYSICAL_UNSET } from '../css/logical.ts';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const esc = (text: string): string => text.replace(/[&<>"']/g, (c) => ESCAPES[c]);
@@ -20,11 +21,14 @@ const SAFE_VALUE = /^[#\w .%,()-]+$/;
 
 const cssName = (key: string): string => key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
 
+// `start` and `end` of align-items and justify-content are flex-start and flex-end; text-align has them as they are.
+const FLEX_ALIGNMENT = new Set(['alignItems', 'justifyContent']);
+
 function cssValue(key: string, value: string | number | number[]): string | undefined {
   let out: string;
   if (Array.isArray(value)) out = value.map((n) => `${n}px`).join(' ');
   else if (typeof value === 'number') out = UNITLESS.has(key) ? String(value) : `${value}px`;
-  else out = KEYWORDS[value] ?? value;
+  else out = (FLEX_ALIGNMENT.has(key) ? KEYWORDS[value] : undefined) ?? value;
   return SAFE_VALUE.test(out) ? out : undefined;
 }
 
@@ -44,11 +48,22 @@ function styleAttr(kind: Node['kind'], style: Style): string {
   return decls.length ? ` style="${esc(decls.join(';'))}"` : '';
 }
 
+const SIDES = ['top', 'right', 'bottom', 'left'];
+// The specificity of an id alone, so that source order decides against the @media rules.
+const RTL = ':where([dir="rtl"])';
+
 // Declarations for the entries of a style that are valid CSS; the app window's own size is dropped.
 function declarations(kind: Node['kind'], style: Style, suffix = ''): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(style)) {
-    if (!/^[a-zA-Z]+$/.test(key) || (kind === 'window' && WINDOW_IGNORED.has(key))) continue;
+    if (!/^[a-zA-Z]+$/.test(key) || key === 'paddingRtl' || (kind === 'window' && WINDOW_IGNORED.has(key))) continue;
+    // A variant may set some sides of the padding only.
+    if (key === 'padding' && Array.isArray(value) && value.includes(PHYSICAL_UNSET)) {
+      SIDES.forEach((side, i) => {
+        if (value[i] !== PHYSICAL_UNSET) out.push(`padding-${side}:${value[i]}px${suffix}`);
+      });
+      continue;
+    }
     const css = cssValue(key, value);
     if (css !== undefined) out.push(`${cssName(key)}:${css}${suffix}`);
   }
@@ -58,16 +73,21 @@ function declarations(kind: Node['kind'], style: Style, suffix = ''): string[] {
 const QUERY_FEATURES = [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['minHeight', 'min-height'], ['maxHeight', 'max-height']] as const;
 
 // @media variants as real CSS: the browser's viewport drives them. The base style is inline, so they use !important;
-// they keep their order, so a later variant still wins over an earlier one.
+// they keep their order, so a later variant still wins over an earlier one. A padding that differs in a right-to-left
+// window is a rule for dir=rtl, repeated after each variant that sets padding.
 function mediaCss(node: Node): string {
   const selector = node.kind === 'select' ? '#forge-lang' : `#${node.id}`;
+  const mirrored = [node.style, ...(node.variants ?? []).map((variant) => variant.style)].some((style) => style.paddingRtl !== undefined);
+  const rtlRule = (style: Style): string =>
+    mirrored && style.padding !== undefined ? `${RTL} ${selector}{${declarations(node.kind, { padding: style.paddingRtl ?? style.padding }, '!important').join(';')}}` : '';
   const own = (node.variants ?? []).flatMap((variant) => {
     const decls = declarations(node.kind, node.kind === 'icon' ? followSides(variant.style, node.style) : variant.style, '!important');
-    if (decls.length === 0) return [];
     const query = QUERY_FEATURES.filter(([key]) => variant.query[key] !== undefined).map(([key, name]) => `(${name}:${variant.query[key]}px)`);
-    return [`@media ${query.join(' and ')}{${selector}{${decls.join(';')}}}`];
+    const rtl = rtlRule(variant.style);
+    const block = (rule: string) => `@media ${query.join(' and ')}{${rule}}`;
+    return [decls.length === 0 ? '' : block(`${selector}{${decls.join(';')}}`), rtl === '' ? '' : block(rtl)];
   });
-  return own.join('') + node.children.map(mediaCss).join('');
+  return rtlRule(node.style) + own.join('') + node.children.map(mediaCss).join('');
 }
 
 function languageOptions(languages: string[], auto: boolean): string {

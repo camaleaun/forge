@@ -174,7 +174,7 @@ describe('given value grammars', () => {
     ['width', '50%', 'px | auto'],
     ['flex', '1px', 'number'],
     ['font-weight', '500', 'normal | bold | 400 | 700'],
-    ['text-align', 'justify', 'left | center | right'],
+    ['text-align', 'justify', 'start | center | end | left | right'],
     ['background', '#ff', 'color (#rgb, #rrggbb, #rrggbbaa or transparent)'],
     ['background', 'red', 'color (#rgb, #rrggbb, #rrggbbaa or transparent)'],
   ];

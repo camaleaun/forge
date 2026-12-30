@@ -2,7 +2,7 @@ import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingSide, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
 import { stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
@@ -35,8 +35,11 @@ function alignment(node: LayoutNode): string {
   return alignmentFor(node.align, node.horizontal);
 }
 
+// text-align of a left-to-right window; `start` is where the script starts.
+const TEXT_ALIGNMENT: Record<string, string> = { start: 'Natural', center: 'Center', end: 'Right', left: 'Left', right: 'Right' };
+const alignmentName = (align: string | undefined): string => `NSTextAlignment${TEXT_ALIGNMENT[align ?? 'start']}`;
+
 const bool = (value: boolean): string => (value ? 'YES' : 'NO');
-const cap = (word: string): string => word[0].toUpperCase() + word.slice(1);
 
 function gravity(node: LayoutNode): string {
   const names = node.horizontal
@@ -147,8 +150,7 @@ class Emitter {
       for (const key of ['width', 'height'] as const) this.emit(`NSLayoutConstraint* s${key[0]}_${id} = [[${v} ${key}Anchor] constraintEqualToAnchor:[${p} ${key}Anchor]];`, `[s${key[0]}_${id} setActive:NO];`);
     }
     const hz = this.horizontalOf(parent);
-    const sum = (a: number, b: number) =>
-      `(${[a, b].map((i) => effective(parent, 'padding', String(parent.padding[i]), (value) => String(value[i]))).join(' + ')})`;
+    const sum = (a: number, b: number) => `(${[a, b].map((i) => paddingSide(parent, i)).join(' + ')})`;
     this.vary('{');
     for (const key of ['width', 'height'] as const) {
       if (stretch || varies(node, key)) this.vary(`  const CGFloat ${key} = ${this.size(node, key)};`);
@@ -180,7 +182,7 @@ class Emitter {
     }
     if (varies(node, 'gap')) this.vary(`[${v} setSpacing:${effective(node, 'gap', String(node.gap), String)}];`);
     if (varies(node, 'padding')) {
-      const side = (i: number) => effective(node, 'padding', String(node.padding[i]), (value) => String(value[i]));
+      const side = (i: number) => paddingSide(node, i);
       this.vary(`[${v} setEdgeInsets:NSEdgeInsetsMake(${side(0)}, ${side(3)}, ${side(2)}, ${side(1)})];`);
     }
     if (varies(node, 'background')) {
@@ -208,8 +210,7 @@ class Emitter {
       this.vary(`[${v} setTextColor:${effective(node, 'color', base, colorExpr)}];`);
     }
     if (varies(node, 'textAlign')) {
-      const name = (align: string) => `NSTextAlignment${cap(align)}`;
-      this.vary(`[${v} setAlignment:${effective(node, 'textAlign', node.paint.textAlign === undefined ? 'NSTextAlignmentNatural' : name(node.paint.textAlign), name)}];`);
+      this.vary(`[${v} setAlignment:${effective(node, 'textAlign', alignmentName(node.paint.textAlign), alignmentName)}];`);
     }
   }
 
@@ -291,7 +292,7 @@ class Emitter {
     const { color } = node.paint;
     if (color !== undefined) this.emit(`[${v} setTextColor:${colorExpr(color)}];`);
     const align = node.paint.textAlign;
-    if (align !== undefined) this.emit(`[${v} setAlignment:NSTextAlignment${align[0].toUpperCase()}${align.slice(1)}];`);
+    if (align !== undefined) this.emit(`[${v} setAlignment:${alignmentName(align)}];`);
     this.content(node, v, false);
     this.attach(node, v, parent, `w_${parent.id}`);
   }

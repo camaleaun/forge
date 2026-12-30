@@ -66,6 +66,13 @@ carry the drawing code (Core Graphics on macOS, Cairo on Linux, Direct2D on Wind
   of each other instead.
 - Right to left layouts do not mirror icons.
 
+## Start and end
+
+Layout follows the CSS logical properties, so that one style sheet serves languages written in either direction:
+`text-align: start | end` (the default is `start`; `left` and `right` are physical), `padding-inline` and
+`padding-block` (one or two values) and `padding-inline-start/end`, `padding-block-start/end`. The `padding`
+shorthand with four values stays physical, as in CSS, and logical and physical declarations compete in one cascade.
+
 ## App icon
 
 - `icon.svg` next to `App.tsx`: a classic `AppIcon.icns`, rendered by forge's own SVG rasterizer.
