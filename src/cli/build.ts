@@ -30,12 +30,13 @@ export async function build(options: BuildOptions): Promise<number> {
     return 1;
   }
   const i18n = loadProjectI18n(resolve(options.project), ir, pkg, await unionMessages(resolve(options.project), { target: options.target, ir }));
-  // --strict-i18n makes every warning an error (releases use it).
+  // --strict-i18n makes every warning an error (releases use it), except what forge.i18n.allowUnused tolerates.
   const errors18n = [...i18n.errors];
   if (i18n.packs.length === 0 && hasLanguageSelect(ir.root)) {
     errors18n.push(`<select language> needs at least one language file in ${projectPaths(options.project).languages.label}/`);
   }
-  const problems = options.strictI18n ? [...errors18n, ...i18n.warnings] : errors18n;
+  const tolerated = new Set(i18n.tolerated);
+  const problems = options.strictI18n ? [...errors18n, ...i18n.warnings.filter((w) => !tolerated.has(w))] : errors18n;
   if (problems.length > 0) {
     for (const error of problems) console.error(`error: ${error}`);
     return 1;

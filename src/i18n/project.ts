@@ -24,10 +24,13 @@ export type ProjectI18n = {
   options: { download: boolean; menu: boolean };
   warnings: string[];
   errors: string[];
+  /** The warnings that --strict-i18n accepts: unused translations, with forge.i18n.allowUnused. */
+  tolerated?: string[];
 };
 export type PackageInfo = { name: string; version: string; repository?: unknown; forge?: unknown };
 
 const MAX_LANG_FILES = 200;
+const UNUSED_WARNING = /:\d+: orphan "/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -123,7 +126,9 @@ export function loadProjectI18n(projectDir: string, ir: Ir, pkg: PackageInfo, ph
       warnings.push('package.json: no "repository": language packs cannot be downloaded (they will only be used from the cache)');
     }
   }
-  return { packs, baseUrl, options, warnings, errors };
+  // An app whose catalog is written ahead of its screens can keep --strict-i18n for missing translations.
+  const tolerated = forge.allowUnused === true ? warnings.filter((w) => UNUSED_WARNING.test(w)) : [];
+  return { packs, baseUrl, options, warnings, errors, ...(tolerated.length > 0 ? { tolerated } : {}) };
 }
 
 const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
