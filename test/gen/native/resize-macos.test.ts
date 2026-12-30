@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT } from '../helpers.ts';
-import { resizeIr, stretchIr } from './resize-irs.ts';
+import { alignedColumnIr, resizeIr, stretchIr } from './resize-irs.ts';
 
 const canRun = process.platform === 'darwin' && spawnSync('clang++', ['--version']).status === 0;
 
@@ -71,4 +71,14 @@ describe('given a stretched column whose variants turn it into a row with a grow
   it('when the window is made narrow again, then the children are stretched across the column again', () => {
     assert.equal(frames(binary, '500x300', '320x200')[2], '320x200 10,10,300,20 10,38,300,20');
   });
+});
+
+describe('given a macOS column with uneven padding, running in a real window', { skip: !canRun && 'needs macOS with clang++' }, () => {
+  for (const [align, x] of [['end', 230], ['center', 120]] as const) {
+    it(`when its children are aligned at the ${align}, then the right padding counts, as in the preview`, () => {
+      const built = build(alignedColumnIr(align));
+      dirs.push(built.dir);
+      assert.equal(frames(built.binary)[0], `320x200 ${x},10,60,20`);
+    });
+  }
 });

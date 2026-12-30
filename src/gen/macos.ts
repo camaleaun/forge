@@ -233,6 +233,14 @@ class Emitter {
     else this.emit(`[${p} addArrangedSubview:${v}];`);
     const side = (i: number) => paddingSide(parent, i, this.rtl);
     this.mirror(`forge_rtl::pin(${p}, ${v}, ${{ start: 0, center: 1, end: 2, stretch: 0 }[parent.align]}, ${side(1)}, ${side(3)}, rtl);`);
+    // NSStackView leaves the right inset of a column out when it aligns at the center or the end: pin the child.
+    // (A right-to-left app pins every child, above.)
+    if (!this.rtl && !parent.horizontal && !varies(parent, 'horizontal') && (parent.align === 'center' || parent.align === 'end') && parent.padding[1] !== parent.padding[3]) {
+      const [right, left] = [parent.padding[1], parent.padding[3]];
+      this.emit(parent.align === 'end'
+        ? `[[[${v} trailingAnchor] constraintEqualToAnchor:[${p} trailingAnchor] constant:${-right}] setActive:YES];`
+        : `[[[${v} centerXAnchor] constraintEqualToAnchor:[${p} centerXAnchor] constant:${(left - right) / 2}] setActive:YES];`);
+    }
 
     if (this.followsWindow(node, parent)) {
       this.attachVariants(node, v, parent, p);

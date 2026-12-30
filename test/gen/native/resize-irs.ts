@@ -26,3 +26,11 @@ export function stretchIr(): Ir {
   ];
   return ir;
 }
+
+// A column whose children sit at the end (or the center) of a box with more padding on the right than on the left.
+export function alignedColumnIr(alignItems: 'end' | 'center'): Ir {
+  const ir = helloIr();
+  ir.root.style = { width: 320, height: 200, gap: 8, padding: [10, 30, 10, 10], alignItems };
+  ir.root.children = [node('text', 't0', { content: { kind: 'literal', value: 'AAAA' }, style: { width: 60, height: 20 } })];
+  return ir;
+}
