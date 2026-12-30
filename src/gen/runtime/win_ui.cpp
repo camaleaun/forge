@@ -8,6 +8,9 @@
 #include <memory>
 
 #include "win_theme.hpp"
+#ifdef FORGE_ICONS
+#include "win_icon.hpp"
+#endif
 
 namespace forge::win {
 namespace {
@@ -46,6 +49,15 @@ void fill(HDC dc, const RECT& area, COLORREF color, int radius) {
 
 RECT to_rect(const Rect& rect) { return {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h}; }
 
+#ifdef FORGE_ICONS
+constexpr int kButtonIcon = 16, kButtonIconGap = 6;
+
+std::uint32_t opaque(COLORREF color) {
+  return static_cast<std::uint32_t>(GetRValue(color)) << 24 | static_cast<std::uint32_t>(GetGValue(color)) << 16 |
+         static_cast<std::uint32_t>(GetBValue(color)) << 8 | 0xff;
+}
+#endif
+
 bool matches(const Variant& variant, int width, int height) {
   return (variant.min_width == kAuto || width >= variant.min_width) && (variant.max_width == kAuto || width <= variant.max_width) &&
          (variant.min_height == kAuto || height >= variant.min_height) && (variant.max_height == kAuto || height <= variant.max_height);
@@ -56,8 +68,12 @@ bool matches(const Variant& variant, int width, int height) {
 Window::Window() { widgets_.push_back(std::make_unique<Widget>()); }
 
 Window::~Window() {
-  for (const auto& widget : widgets_)
+  for (const auto& widget : widgets_) {
     if (widget->font) DeleteObject(widget->font);
+#ifdef FORGE_ICONS
+    if (widget->image) DestroyIcon(widget->image);
+#endif
+  }
   if (menu_brush_) DeleteObject(menu_brush_);
 }
 
@@ -204,6 +220,10 @@ void Window::prepare(Widget& widget, int width, int height) {
     update_font(widget);
     widget.item.content = natural_size(widget);
   }
+#ifdef FORGE_ICONS
+  if (widget.kind == Kind::Icon) widget.item.content = {scaled(24), scaled(24)};  // without CSS both sides are set
+  if (widget.icon && widget.kind == Kind::Button && widget.handle) update_image(widget);
+#endif
   for (Widget* child : widget.children) {
     prepare(*child, width, height);
     widget.item.children.push_back(&child->item);
@@ -244,6 +264,13 @@ Size Window::natural_size(const Widget& widget) const {
   } else {
     grow_to(widget.text);
     if (widget.kind == Kind::Button) size = {std::max(size.w + scaled(24), scaled(75)), std::max(size.h + scaled(8), scaled(23))};
+#ifdef FORGE_ICONS
+    if (widget.kind == Kind::Button && widget.icon) {
+      const int image = scaled(kButtonIcon);
+      if (widget.text.empty()) size = {image + scaled(14), std::max(image + scaled(8), scaled(23))};
+      else size = {std::max(size.w + image + scaled(kButtonIconGap), scaled(75)), std::max(size.h, image + scaled(8))};
+    }
+#endif
   }
   SelectObject(dc, previous);
   ReleaseDC(widget.handle, dc);
@@ -313,6 +340,12 @@ void Window::paint(HDC dc, Widget& widget) {
   if (widget.item.hidden) return;
   const bool painted = widget.kind == Kind::Box || widget.kind == Kind::Text;
   if (painted && widget.now.background.set) fill(dc, to_rect(widget.item.rect), widget.behind, scaled(widget.now.radius));
+#ifdef FORGE_ICONS
+  if (widget.kind == Kind::Icon && widget.icon) {
+    const std::uint32_t current = opaque(widget.now.color.set ? over(widget.now.color, widget.behind) : theme::color(COLOR_BTNTEXT));
+    draw_icon(dc, to_rect(widget.item.rect), *widget.icon, current);
+  }
+#endif
   for (Widget* child : widget.children) paint(dc, *child);
 }
 void Window::draw_button(const DRAWITEMSTRUCT& draw) {
@@ -327,7 +360,23 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   const COLORREF text = widget->now.color.set ? over(widget->now.color, face) : theme::color(COLOR_BTNTEXT);
   SetTextColor(draw.hDC, draw.itemState & ODS_DISABLED ? theme::color(COLOR_GRAYTEXT) : text);
   const HGDIOBJ previous = SelectObject(draw.hDC, widget->font);
-  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  RECT label = area;
+#ifdef FORGE_ICONS
+  if (widget->icon) {  // the icon and the text, centered together
+    RECT measured = {};
+    DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    const int image = scaled(kButtonIcon), text = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
+    const int left = area.left + (area.right - area.left - image - text) / 2, top = area.top + (area.bottom - area.top - image) / 2;
+    const COLORREF tint = GetTextColor(draw.hDC);
+    draw_icon(draw.hDC, {left, top, left + image, top + image}, *widget->icon, opaque(tint));
+    label.left = left + image + (text > 0 ? scaled(kButtonIconGap) : 0);
+    label.right = left + image + text;
+  }
+  const UINT align = widget->icon ? DT_LEFT | DT_NOCLIP : DT_CENTER;
+#else
+  const UINT align = DT_CENTER;
+#endif
+  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));
@@ -389,6 +438,23 @@ void Window::apply_theme() {
   }
 }
 
+#ifdef FORGE_ICONS
+// A system button shows its icon beside the text by itself (common controls 6): forge hands it over, drawn at the
+// scale of the monitor and in the color of the button's text. A button with CSS colors is drawn in draw_button().
+void Window::update_image(Widget& widget) {
+  if (widget.custom) return;
+  const int size = scaled(kButtonIcon);
+  const std::uint32_t current = opaque(theme::color(COLOR_BTNTEXT));
+  if (widget.image && widget.image_size == size && widget.image_color == current) return;
+  const HICON previous = widget.image;
+  widget.image = make_icon(*widget.icon, size, size, current);
+  widget.image_size = size;
+  widget.image_color = current;
+  SendMessageW(widget.handle, BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(widget.image));
+  if (previous) DestroyIcon(previous);
+}
+#endif
+
 // --- Keys and clicks ------------------------------------------------------------------------------
 
 Widget* Window::find(Widget& from, bool Widget::*flag) {
@@ -438,6 +504,9 @@ void Window::create_controls(Widget& widget) {
   DWORD style = WS_CHILD | WS_CLIPSIBLINGS;
   switch (widget.kind) {
     case Kind::Box: break;
+#ifdef FORGE_ICONS
+    case Kind::Icon: break;
+#endif
     case Kind::Text: type = L"STATIC", style |= SS_LEFT | SS_NOPREFIX; break;
     case Kind::Button: type = L"BUTTON", style |= WS_TABSTOP | (widget.custom ? BS_OWNERDRAW : widget.primary ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON); break;
     case Kind::Select: type = L"COMBOBOX", style |= WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS; break;
@@ -448,6 +517,9 @@ void Window::create_controls(Widget& widget) {
     while (widgets_[index].get() != &widget) ++index;
     std::wstring text = widget.kind == Kind::Text || widget.kind == Kind::Button ? wide(widget.text) : L"";
     if (!widget.enabled) style |= WS_DISABLED;
+#ifdef FORGE_ICONS
+    if (widget.icon_only && !widget.custom) style |= BS_ICON;
+#endif
     widget.handle = CreateWindowExW(0, type, text.c_str(), style, 0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kFirstId + index)),
                                     GetModuleHandleW(nullptr), nullptr);
     SetWindowLongPtrW(widget.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&widget));

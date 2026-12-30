@@ -39,6 +39,33 @@ Link `bin/forge` into a directory on your PATH to use `forge` anywhere. On Windo
 `forge start` serves the preview on your local network (a secret token in the URL is required) and prints the URLs and a QR code,
 so you can open it on a phone on the same Wi-Fi. The preview is a normal full-page HTML document (the app root fills the page, the native window size is ignored; the CLI panel is below). In a terminal: `o` opens it in the browser, `q` shows the QR code (it is not printed on its own; `--qr` prints it at startup), `h` shows help, Ctrl+C quits.
 
+## Icons
+
+Import a `.svg` file and show it:
+
+```tsx
+import play from './play.svg';
+
+<icon src={play} />
+<button icon={play} onClick={start}>Start</button>
+<button icon={play} />
+```
+
+The build reads the file and writes its paths into the app; the app has no SVG reader, and only apps that show an icon
+carry the drawing code (Core Graphics on macOS, Cairo on Linux, Direct2D on Windows; the preview shows inline SVG).
+
+- `<icon>` takes `width`, `height` (24px when neither is set) and `color` from CSS. A button's icon is 16px.
+- `fill="currentColor"` and `stroke="currentColor"` follow the color of the text there; a button icon that only uses
+  `currentColor` also follows the disabled state.
+- Read: `g`, `path` (every command), `rect`, `circle`, `ellipse`, `polygon`, transforms, `fill-rule`, strokes (caps,
+  joins, miter limit), opacities and linear gradients (including `gradientTransform`).
+- Not read, and reported with `file:line:column`: text, images, filters, masks, clipping, radial gradients, dashes,
+  CSS style sheets, DOCTYPE and entities, references to other files, a stroke under an uneven scale or skew, and
+  `opacity` on a group with more than one paint.
+- Shapes that share an edge (a ring around a disc) can show a light seam when drawn as vectors. Draw full shapes on top
+  of each other instead.
+- Right to left layouts do not mirror icons.
+
 ## App icon
 
 - `icon.svg` next to `App.tsx`: a classic `AppIcon.icns`, rendered by forge's own SVG rasterizer.

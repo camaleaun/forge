@@ -19,6 +19,7 @@ import { generateCmake } from './cmake.ts';
 import { generateCmakeLinux } from './cmake-linux.ts';
 import { generateCmakeWindows } from './cmake-windows.ts';
 import { generateDmgSetupScript } from './dmg.ts';
+import { generateIconsHeader } from './icons-cpp.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { LINUX_ICON_SIZES, generateDesktopEntry, generateMetainfo } from './linux-desktop.ts';
 import type { PackageMeta } from './linux-desktop.ts';
@@ -44,6 +45,11 @@ export const I18N_RUNTIME_FILES = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.cpp', 'i
 // Linux shares the loader core and swaps the platform adapter (i18n_platform.hpp is its interface).
 export const I18N_RUNTIME_FILES_LINUX = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.cpp', 'i18n_common.cpp', 'i18n_platform.hpp', 'i18n_linux.cpp'];
 export const I18N_RUNTIME_FILES_WINDOWS = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.cpp', 'i18n_common.cpp', 'i18n_platform.hpp', 'i18n_windows.cpp'];
+// The drawing code is copied, and compiled, only for apps that show icons.
+export const ICON_RUNTIME_FILES = { macos: ['icon_data.hpp', 'icon_macos.hpp'], linux: ['icon_data.hpp', 'icon_linux.hpp'], windows: ['icon_data.hpp', 'win_icon.hpp', 'win_icon.cpp'] };
+export function hasIcons(ir: Ir | undefined): boolean {
+  return (ir?.icons?.length ?? 0) > 0;
+}
 export function hasPacks(i18n: I18nGenOptions | undefined): i18n is I18nGenOptions {
   return i18n !== undefined && i18n.packs.length > 0;
 }
@@ -58,7 +64,8 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   const [ui, loader, http] = target === 'windows'
     ? [UI_RUNTIME_FILES_WINDOWS, I18N_RUNTIME_FILES_WINDOWS, HTTP_RUNTIME_FILES_WINDOWS]
     : target === 'linux' ? [[], I18N_RUNTIME_FILES_LINUX, HTTP_RUNTIME_FILES_LINUX] : [[], I18N_RUNTIME_FILES, HTTP_RUNTIME_FILES_MACOS];
-  return [...RUNTIME_FILES, ...ui, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : [])];
+  const icons = hasIcons(ir) ? ICON_RUNTIME_FILES[target as keyof typeof ICON_RUNTIME_FILES] ?? [] : [];
+  return [...RUNTIME_FILES, ...ui, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
 }
 export const RUNTIME_DIR = fileURLToPath(new URL('./runtime/', import.meta.url));
 
@@ -91,6 +98,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['dmg/background@2x.png', dmgBackground(2)],
   ]);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
+  if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (options.glassLayers) for (const [name, content] of buildGlassIcon(options.glassLayers)) files.set(name, content);
   if (ir.app.icon && options.iconSvg !== undefined) files.set(ir.app.icon, buildIcns(options.iconSvg));
   return files;
@@ -108,6 +116,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
   ]);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
+  if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (ir.app.icon && iconSvg !== undefined) {
     const doc = parseSvg(iconSvg);
     for (const size of LINUX_ICON_SIZES) {
@@ -125,13 +134,14 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir) })],
     ['setup.cpp', generateSetupInfo(ir, appId, i18n)],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],
   ]);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
+  if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (icon) files.set('app.ico', buildIco(iconSvg));
   return files;
 }

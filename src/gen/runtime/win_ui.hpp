@@ -10,10 +10,22 @@
 #include <vector>
 
 #include "win_layout.hpp"
+#ifdef FORGE_ICONS
+#include "icon_data.hpp"
+#endif
 
 namespace forge::win {
 
-enum class Kind { Box, Text, Button, Select, Progress };
+enum class Kind {
+  Box,
+  Text,
+  Button,
+  Select,
+  Progress,
+#ifdef FORGE_ICONS
+  Icon,  // drawn by the window, like a box
+#endif
+};
 
 // A color of the CSS, 0xRRGGBBAA; `set` tells an absent color from a transparent one.
 struct Color {
@@ -48,6 +60,13 @@ struct Widget {
   bool cancel = false;        // answers Escape
   bool custom = false;        // button: drawn with the CSS colors instead of the system's look
   bool indeterminate = false; // progress
+#ifdef FORGE_ICONS
+  const forge_icons::Icon* icon = nullptr;  // Kind::Icon, or a button that shows one
+  HICON image = nullptr;                    // button: the icon as the control holds it
+  int image_size = 0;
+  bool icon_only = false;                   // the button has no text
+  std::uint32_t image_color = 0;
+#endif
 
   // Kept by the window.
   Props now;
@@ -120,6 +139,9 @@ class Window {
   void find_colors(Widget& widget, COLORREF behind);
   void paint(HDC dc, Widget& widget);
   void draw_button(const DRAWITEMSTRUCT& draw);
+#ifdef FORGE_ICONS
+  void update_image(Widget& widget);
+#endif
   void draw_menu_title(const DRAWITEMSTRUCT& draw);
   void draw_menu_border();
   HFONT menu_font() const;

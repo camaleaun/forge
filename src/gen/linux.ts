@@ -2,7 +2,7 @@ import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString } from './escape.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, checkProgressSources, effective, languageChoices, layoutOf, queryCondition, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
 import { stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
@@ -271,14 +271,48 @@ class Emitter {
     const tag = this.handlers.length;
     this.handlers.push(node.handler);
     const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
-    this.emit(`GtkWidget* ${v} = gtk_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
-    this.style(node, v);
-    if (!this.bindContent(node, v, true) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, true);`);
+    if (node.icon === undefined) {
+      this.emit(`GtkWidget* ${v} = gtk_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
+      this.style(node, v);
+      if (!this.bindContent(node, v, true) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, true);`);
+    } else {
+      this.iconButton(node, v, bound);
+    }
     if (node.primary) this.emit(`gtk_widget_add_css_class(${v}, "suggested-action");`);
     if (node.primary && !this.steps) this.late.push(`gtk_window_set_default_widget(GTK_WINDOW(window), ${v});`);
     if (node.cancel && !this.steps) this.late.push(`g_surface.set_cancel(${v});`);
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.bind_download_button(${v});`);
     this.emit(`g_signal_connect(${v}, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(${tag}));`);
+    this.attach(node, v, parent, holder, first);
+  }
+
+  // A button with an icon holds the drawing and, when it has text, a label of its own: setting the button's label
+  // would replace both.
+  iconButton(node: LayoutNode, v: string, bound: boolean): void {
+    const alone = node.content?.kind === 'literal' && node.content.value === '';
+    this.emit(`GtkWidget* ${v} = gtk_button_new();`);
+    this.style(node, v);
+    this.emit(`gtk_widget_add_css_class(${v}, "${alone ? 'image-button' : 'text-button'}");`);
+    this.emit(`GtkWidget* content_${node.id} = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);`);
+    this.emit(`gtk_widget_set_halign(content_${node.id}, GTK_ALIGN_CENTER);`);
+    this.emit(`GtkWidget* image_${node.id} = forge_icons::widget(forge_icons::icon_${node.icon});`);
+    this.emit(`gtk_widget_set_size_request(image_${node.id}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE});`);
+    this.emit(`gtk_widget_set_valign(image_${node.id}, GTK_ALIGN_CENTER);`);
+    this.emit(`gtk_box_append(GTK_BOX(content_${node.id}), image_${node.id});`);
+    if (!alone) {
+      const label = `text_${node.id}`;
+      this.emit(`GtkWidget* ${label} = gtk_label_new(${cppString(bound ? '' : this.textOf(node))});`);
+      this.emit(`gtk_box_append(GTK_BOX(content_${node.id}), ${label});`);
+      if (!this.bindContent(node, label, false) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${label}, false);`);
+    }
+    this.emit(`gtk_button_set_child(GTK_BUTTON(${v}), content_${node.id});`);
+  }
+
+  // <icon>: a drawing area of its size; the CSS color of the widget is its currentColor.
+  icon(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    this.emit(`GtkWidget* ${v} = forge_icons::widget(forge_icons::icon_${node.icon});`);
+    this.style(node, v);
     this.attach(node, v, parent, holder, first);
   }
 
@@ -318,7 +352,8 @@ class Emitter {
   }
 
   node(node: LayoutNode, parent: LayoutNode | undefined, holder: string | undefined, first: boolean): void {
-    if (node.kind === 'progress' && parent) this.progress(node, parent, holder!, first);
+    if (node.kind === 'icon' && parent) this.icon(node, parent, holder!, first);
+    else if (node.kind === 'progress' && parent) this.progress(node, parent, holder!, first);
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
@@ -674,7 +709,8 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
   return status;
 }
 `, ir, 'linux');
-  return emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
+  const source = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
+  return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
 }
 
 // What @media measures is the size of the window's content (not the screen): the root widget's allocation.

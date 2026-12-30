@@ -2,7 +2,7 @@ import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, checkProgressSources, effective, languageChoices, layoutOf, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
 import { stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
@@ -305,6 +305,12 @@ class Emitter {
     this.font(node, v);
     this.textVariants(node, v);
     this.content(node, v, true);
+    if (node.icon !== undefined) {
+      const alone = node.content?.kind === 'literal' && node.content.value === '';
+      this.emit(`[${v} setImage:forge_icons::image(forge_icons::icon_${node.icon}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE}, nil)];`);
+      this.emit(`[${v} setImagePosition:${alone ? 'NSImageOnly' : 'NSImageLeading'}];`);
+      if (!alone) this.emit(`[${v} setImageHugsTitle:YES];`);
+    }
     // Without screens the keys are fixed; with screens the surface moves them to the visible one.
     if (stepIds(this.ir).length === 0) {
       if (node.primary) this.emit(`[${v} setKeyEquivalent:@"\\r"];`);
@@ -345,8 +351,20 @@ class Emitter {
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
+  // <icon>: an image drawn from the icon's paths; `color` is its currentColor.
+  icon(node: LayoutNode, parent: LayoutNode): void {
+    const v = `w_${node.id}`;
+    const image = (color: string) => `forge_icons::image(forge_icons::icon_${node.icon}, ${node.width}, ${node.height}, ${color})`;
+    const color = node.paint.color === undefined ? 'nil' : colorExpr(node.paint.color);
+    this.emit(`NSImageView* ${v} = [NSImageView imageViewWithImage:${image(color)}];`);
+    this.emit(`[${v} setImageScaling:NSImageScaleProportionallyUpOrDown];`);
+    if (varies(node, 'color')) this.vary(`[${v} setImage:${image(effective(node, 'color', color, colorExpr))}];`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+  }
+
   node(node: LayoutNode, parent: LayoutNode | undefined): void {
-    if (node.kind === 'progress' && parent) this.progress(node, parent);
+    if (node.kind === 'icon' && parent) this.icon(node, parent);
+    else if (node.kind === 'progress' && parent) this.progress(node, parent);
     else if (node.kind === 'select' && parent) this.select(node, parent);
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
@@ -371,7 +389,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions): string {
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
   const ui = withStepMembers(i18n ? i18nUi(ir, i18n, emitter, width, height, cases) : plainUi(ir, emitter, width, height, cases), ir, 'macos');
-  return emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter);
+  const source = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter);
+  return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : source;
 }
 
 // @media variants: a block with the code that applies them runs at start and whenever the window is resized.

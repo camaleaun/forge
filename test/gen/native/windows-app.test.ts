@@ -14,6 +14,8 @@ import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
 import { PT_FILE, PT_PACK, optionsFor, ptName } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, stepsIr } from './steps-irs.ts';
+import { iconIr } from '../icon-ir.ts';
+import { encodePng } from '../../../src/dmg/png.ts';
 
 const hasCmake = spawnSync('cmake', ['--version']).status === 0;
 const skip = skipNoMsvc || (!hasCmake && 'needs cmake');
@@ -49,6 +51,22 @@ async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions } = 
 
 const cleanEnv = (env: Record<string, string>) => ({ ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: '', FORGE_I18N_CACHE_DIR: join(base, 'no-cache'), FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/', ...env });
 
+// <icon> and two buttons with icons, in a window that holds them.
+function tallIconIr(): Ir {
+  const ir = iconIr();
+  ir.root.style = { ...ir.root.style, height: 200 };
+  return ir;
+}
+
+// The window of a BMP written by the probe, as a PNG in the log of the test: what CI drew, to be looked at.
+function printWindow(file: string): void {
+  const bmp = readFileSync(file);
+  const at = bmp.readUInt32LE(10), width = bmp.readInt32LE(18), height = -bmp.readInt32LE(22);
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0; i < rgba.length; i += 4) rgba.set([bmp[at + i + 2], bmp[at + i + 1], bmp[at + i], 255], i);
+  console.log(`# icons window png ${Buffer.from(encodePng(width, height, rgba)).toString('base64')}`);
+}
+
 const releaseFile = (binary: string) => join(binary, `../hello-0.1.0-windows-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.exe`);
 
 interface App { drive: (...commands: string[]) => Promise<string[]>; exit: Promise<number | null>; stop: () => void }
@@ -74,18 +92,20 @@ describe('given generated Windows apps', { skip }, () => {
   let footer = '';
   let translated = '';
   let bundled = '';
+  let icons = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
       build('translated', waiting, { i18n: optionsFor({ appId: APP_ID }) }),
       build('bundled', helloI18nIr(), { i18n: optionsFor({ appId: APP_ID, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
+      build('icons', tallIconIr()),
     ]);
   });
   after(() => {
@@ -114,6 +134,28 @@ describe('given generated Windows apps', { skip }, () => {
       assert.deepEqual(readFileSync(release), readFileSync(hello));
       assert.equal(cli(release, ['--greet']).stdout, 'Hello, world!\n', 'a command never asks to install');
     });
+  });
+
+  it('when an app shows icons, then Direct2D draws <icon> in the window and each button holds its icon', async () => {
+    console.log(`Windows hello with two icons: ${statSync(icons).size} bytes; without icons: ${statSync(hello).size}; delta ${statSync(icons).size - statSync(hello).size}`);
+    const imports = spawnSync('dumpbin', ['/nologo', '/dependents', icons], { encoding: 'utf8', env: msvcEnvironment() }).stdout;
+    assert.match(imports, /d2d1\.dll/i);
+    assert.doesNotMatch(spawnSync('dumpbin', ['/nologo', '/dependents', hello], { encoding: 'utf8', env: msvcEnvironment() }).stdout, /d2d1/i);
+    const app = open(icons, { FORGE_APPEARANCE: 'light' });
+    const lines = await app.drive('wait', '200', 'dump');
+    const file = join(base, 'icons.bmp');
+    await app.drive('shot', file);
+    printWindow(file);
+    // The <icon> is 32 by 32 at the padding: its blue triangle, and the triangle under half of the CSS color.
+    const [blue, mixed] = await app.drive('pixel', '49', '28', 'pixel', '36', '27');
+    assert.equal(blue, '0000ff');
+    assert.match(mixed, /^(7f|80)00(7f|80)$/);
+    // The button with only an icon: the middle of its triangle has the color of a button's text.
+    const only = lines.filter((line) => line.startsWith('Button')).at(-1)!.split(' ').slice(1, 5).map(Number);
+    assert.ok(only[2] < 75, `a button with only an icon is narrow, not ${only[2]}`);
+    const [center] = await app.drive('pixel', String(only[0] + Math.floor(only[2] / 2)), String(only[1] + Math.floor(only[3] / 2)));
+    assert.ok([0, 2, 4].every((i) => parseInt(center.slice(i, i + 2), 16) < 0x60), `the icon of the button: ${center}`);
+    app.stop();
   });
 
   it('when the hello window opens and Greet is clicked, then the label changes; closing it exits 0', async () => {
