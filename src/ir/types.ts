@@ -72,7 +72,7 @@ export type Ir = {
   setup?: Node;
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean }[];
+  flags?: { id: string; initial: boolean; save?: string }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

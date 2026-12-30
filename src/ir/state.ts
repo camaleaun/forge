@@ -84,9 +84,13 @@ export class Flag {
   id: string;
   initial: boolean;
 
-  constructor(id: string, initial: boolean) {
+  // The name the value is stored under, so that it comes back the next time.
+  save?: string;
+
+  constructor(id: string, initial: boolean, save?: string) {
     this.id = id;
     this.initial = initial;
+    if (save !== undefined) this.save = save;
   }
 
   toString(): string {
@@ -98,14 +102,18 @@ export function registeredFlags(): Flag[] {
   return [...flags];
 }
 
-export function state(initial: boolean): Flag;
+export function state(initial: boolean, options?: { save?: string }): Flag;
 export function state(initial: string | Message | Raw): State;
-export function state(initial: boolean | string | Message | Raw): State | Flag {
+export function state(initial: boolean | string | Message | Raw, options?: { save?: string }): State | Flag {
+  const save = options?.save;
+  if (save !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
   if (typeof initial === 'boolean') {
-    const flag = new Flag(`f${flags.length}`, initial);
+    if (save !== undefined && flags.some((other) => other.save === save)) throw new Error(`state(): "${save}" is used by two states`);
+    const flag = new Flag(`f${flags.length}`, initial, save);
     flags.push(flag);
     return flag;
   }
+  if (save !== undefined) throw new Error('state(): only a state that is on or off can be saved for now');
   const created = new State(`s${states.length}`, toTextValue(initial));
   states.push(created);
   return created;

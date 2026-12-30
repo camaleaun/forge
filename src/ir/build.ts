@@ -424,7 +424,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     root,
     ...(setup ? { setup } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial })) } : {}),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }) })) } : {}),
     messages: [],
     handlers,
     commands,

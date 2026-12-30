@@ -179,7 +179,7 @@ const folder = state('');
 
 ## Checkboxes
 
-`state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. Handlers cannot read or set them yet, and Windows builds refuse them for now.
+`state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. `state(false, { save: 'startWithSystem' })` is remembered under that name: the app writes it on each change, the setup screens only when they are finished. Handlers cannot read or set them yet, and Windows builds refuse them for now.
 
 ```tsx
 const autostart = state(false);

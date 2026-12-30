@@ -188,8 +188,8 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       return `<input type="text"${attrs} data-field="${esc(node.value!)}"${enabledBy(ir, node)} value="${esc(shown(initial))}"${style}>`;
     }
     case 'checkbox': {
-      const initial = ir.flags!.find((flag) => flag.id === node.checked)!.initial;
-      return `<label${attrs}${style}><input type="checkbox" data-flag="${esc(node.checked!)}"${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
+      const { initial, save } = ir.flags!.find((flag) => flag.id === node.checked)!;
+      return `<label${attrs}${style}><input type="checkbox" data-flag="${esc(node.checked!)}"${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
     }
     case 'button': {
       if (node.link !== undefined) return `<a${attrs} href="${esc(node.link)}" target="_blank" rel="noopener noreferrer"${bound}${style}>${text}</a>`;
@@ -358,16 +358,23 @@ function on(selector,attr,show){
 }
 on('[data-click]','data-click',false);
 on('[data-command]','data-handler',true);
+function follow(id,on){
+  var enabled=all('[data-enabled="'+id+'"]');
+  for(var k=0;k<enabled.length;k++)enabled[k].disabled=!on;
+}
 // A box changes its state: the other boxes of that state and what it enables follow.
 function flags(){
   var boxes=all('[data-flag]');
   for(var i=0;i<boxes.length;i++)(function(box){
+    var save=box.getAttribute('data-save');
+    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept)box.checked=kept==='true';}catch(e){}
+    if(save)follow(box.getAttribute('data-flag'),box.checked);
     box.addEventListener('change',function(){
       var id=box.getAttribute('data-flag');
+      try{if(save)localStorage.setItem('forge-save-'+save,String(box.checked));}catch(e){}
       var same=all('[data-flag="'+id+'"]');
       for(var j=0;j<same.length;j++)same[j].checked=box.checked;
-      var enabled=all('[data-enabled="'+id+'"]');
-      for(var k=0;k<enabled.length;k++)enabled[k].disabled=!box.checked;
+      follow(id,box.checked);
     });
   })(boxes[i]);
 }

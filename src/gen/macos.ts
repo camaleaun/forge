@@ -500,12 +500,24 @@ void sync_flags() {
 }  // namespace
 
 `;
-  return source
-    .replace('@interface ForgeTarget', `${globals}@interface ForgeTarget`)
+  const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // Kept in the preferences of the program; a value of another kind is ignored.
+  const stored = saved.length === 0 ? '' : `void load_flags() {
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+${saved.map(([name, i]) => `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`).join('')}}
+
+void save_flags() {
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}}
+
+`;
+  const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
+  return written
+    .replace('@interface ForgeTarget', `${globals.replace('}  // namespace\n', `${stored}}  // namespace\n`)}@interface ForgeTarget`)
     .replace('@implementation ForgeTarget\n', `@implementation ForgeTarget
 - (void)toggle:(NSButton*)sender {
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
-  sync_flags();
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 `)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')

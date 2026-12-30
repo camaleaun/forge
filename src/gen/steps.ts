@@ -319,7 +319,11 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
   const words = (value: TextValue): string =>
     translated && value.kind !== 'literal' ? `render(${textExpr(ir, value)}).c_str()` : cppString(plainText(textOf(value)));
   if (asked) ui = mac ? askingMac(ui, asked, words) : askingLinux(ui, asked, words);
-  const done = `${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;\n}\n`;
+  if (ir.flags?.some((flag) => flag.save !== undefined)) {
+    ui = ui.replace(mac ? 'sync_flags();\n  save_flags();' : 'sync_flags();\n  save_flags();', 'sync_flags();');
+  }
+  const kept = ir.flags?.some((flag) => flag.save !== undefined) ? '  if (g_answer != SetupAnswer::Cancel) save_flags();\n' : '';
+  const done = `${kept}${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;\n}\n`;
   if (!mac) return ui.replace('g_application_run(G_APPLICATION(app), 1, argv);', 'g_application_run(G_APPLICATION(app), 0, nullptr);').replace('  g_object_unref(app);\n  return status;\n}\n', `  g_object_unref(app);\n  (void)status;\n${done}`);
   // The Objective-C classes of the two windows share one program: these get names of their own. Terminating (the close
   // button, Cmd+Q, quit) only ends the run of this window.

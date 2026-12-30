@@ -727,7 +727,33 @@ gboolean pulse_bar(gpointer bar) {
 `;
 
 // The states that are on or off: the boxes that show them and the controls they enable.
-function withFlags(source: string, ir: Ir): string {
+function withFlags(source: string, ir: Ir, appId: string): string {
+  const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // Kept in the configuration folder of the person; a value that does not read as on or off is ignored.
+  const stored = saved.length === 0 ? '' : `gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
+
+void load_flags() {
+  g_autofree gchar* path = flags_path();
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr)) return;
+  const std::pair<const char*, int> kept[] = {${saved.map(([name, i]) => `{"${name}", ${i}}`).join(', ')}};
+  for (const auto& entry : kept) {
+    g_autoptr(GError) error = nullptr;
+    const gboolean on = g_key_file_get_boolean(file, "values", entry.first, &error);
+    if (!error) g_flags[entry.second] = on;
+  }
+}
+
+void save_flags() {
+  g_autofree gchar* path = flags_path();
+  g_autofree gchar* folder = g_path_get_dirname(path);
+  g_mkdir_with_parents(folder, 0700);
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
+${saved.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
+}
+
+`;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled;
 
@@ -736,11 +762,11 @@ void sync_flags() {
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 }
 
-void on_toggle(GtkCheckButton* box, gpointer data) {
+${stored}void on_toggle(GtkCheckButton* box, gpointer data) {
   const bool active = gtk_check_button_get_active(box);
   if (g_flags[GPOINTER_TO_INT(data)] == active) return;  // sync_flags() set it
   g_flags[GPOINTER_TO_INT(data)] = active;
-  sync_flags();
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 
 `;
@@ -749,7 +775,7 @@ void on_toggle(GtkCheckButton* box, gpointer data) {
     .replace(/(enum class Kind \{[^}]*Window) \};/, '$1, Check };')
     .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Check: gtk_check_button_set_label(GTK_CHECK_BUTTON(bound.object), value.c_str()); break;\n${line}`);
   const at = labelled.indexOf('void activate(');
-  return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', '  sync_flags();\n  gtk_window_present(GTK_WINDOW(window));')}`
+  return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${saved.length === 0 ? '' : 'load_flags();\n  '}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
     .replace('void activate(', `${globals}void activate(`)
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
 }
@@ -892,7 +918,7 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const flagged = withFields(ir.flags ? withFlags(framed, ir) : framed, ir, translated);
+  const flagged = withFields(ir.flags ? withFlags(framed, ir, appId) : framed, ir, translated);
   const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
 }
