@@ -87,6 +87,9 @@ export class Flag {
   // The name the value is stored under, so that it comes back the next time.
   save?: string;
 
+  // Whether the app starts when the person logs in, while this is on.
+  autostart?: true;
+
   constructor(id: string, initial: boolean, save?: string) {
     this.id = id;
     this.initial = initial;
@@ -102,14 +105,18 @@ export function registeredFlags(): Flag[] {
   return [...flags];
 }
 
-export function state(initial: boolean, options?: { save?: string }): Flag;
+export function state(initial: boolean, options?: { save?: string; autostart?: boolean }): Flag;
 export function state(initial: string | Message | Raw): State;
-export function state(initial: boolean | string | Message | Raw, options?: { save?: string }): State | Flag {
+export function state(initial: boolean | string | Message | Raw, options?: { save?: string; autostart?: boolean }): State | Flag {
   const save = options?.save;
   if (save !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
   if (typeof initial === 'boolean') {
     if (save !== undefined && flags.some((other) => other.save === save)) throw new Error(`state(): "${save}" is used by two states`);
     const flag = new Flag(`f${flags.length}`, initial, save);
+    if (options?.autostart) {
+      if (save === undefined) throw new Error("state(): autostart needs save, e.g. { save: 'startWithSystem', autostart: true }");
+      flag.autostart = true;
+    }
     flags.push(flag);
     return flag;
   }

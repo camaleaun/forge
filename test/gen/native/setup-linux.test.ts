@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
+import { node } from '../helpers.ts';
 import { setupIr } from './setup-irs.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
@@ -19,6 +20,8 @@ before(() => {
   if (!canRun) return;
   const source = join(dir, 'source');
   const ir = setupIr();
+  ir.flags = [{ id: 'f0', initial: true, save: 'startWithSystem', autostart: true }];
+  ir.setup!.children[0].children[1].children.push(node('checkbox', 'start', { checked: 'f0', content: { kind: 'literal', value: 'Start' } }));
   ir.setup!.confirmClose = { text: { kind: 'literal', value: 'Leave?' }, yes: { kind: 'literal', value: 'Yes' }, no: { kind: 'literal', value: 'No' } };
   writeProjectFiles(generateProject(ir, 'linux'), source);
   for (const file of runtimeFilesFor(undefined, 'linux', ir)) writeFileSync(join(source, file), readFileSync(join(RUNTIME_DIR, file)));
@@ -44,10 +47,13 @@ describe('given a generated GTK app with setup screens', { skip: !canRun && 'nee
     assert.deepEqual(launch(home, 'Cancel', 'No', 'Cancel', 'Yes'), ['title=Setup', 'title=Setup', 'title=Setup', 'title=Setup', 'left']);
     assert.deepEqual(launch(home, 'Cancel', 'Yes'), ['title=Setup', 'title=Setup', 'left']);
     assert.equal(existsSync(join(home, '.config', 'local.forge.hello', 'first-run-done')), false);
+    assert.equal(existsSync(join(home, '.config', 'local.forge.hello', 'values.ini')), false, 'leaving saves nothing');
   });
   it('when they are finished, then the program starts again as the app, and later runs go straight to it', () => {
     const home = mkdtempSync(join(dir, 'home-'));
     assert.deepEqual(launch(home, 'Next', 'Finish'), ['title=Setup', 'title=Ready', 'app']);
     assert.deepEqual(launch(home), ['app']);
+    assert.match(readFileSync(join(home, '.config', 'local.forge.hello', 'values.ini'), 'utf8'), /startWithSystem=true/);
+    assert.match(readFileSync(join(home, '.config', 'autostart', 'local.forge.hello.desktop'), 'utf8'), /Exec='.*hello'/);
   });
 });

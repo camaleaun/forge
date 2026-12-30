@@ -729,8 +729,27 @@ gboolean pulse_bar(gpointer bar) {
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // At login: a desktop entry in the autostart folder of the person.
+  const starting = (ir.flags ?? []).findIndex((flag) => flag.autostart);
+  const autostart = starting < 0 ? '' : `void set_autostart(bool on) {
+  g_autofree gchar* folder = g_build_filename(g_get_user_config_dir(), "autostart", nullptr);
+  g_autofree gchar* path = g_build_filename(folder, "${appId}.desktop", nullptr);
+  if (!on) {
+    g_unlink(path);
+    return;
+  }
+  const gchar* image = g_getenv("APPIMAGE");  // the file the person has, not where it is mounted
+  g_autofree gchar* program = image ? g_strdup(image) : g_file_read_link("/proc/self/exe", nullptr);
+  if (!program) return;
+  g_autofree gchar* quoted = g_shell_quote(program);
+  g_autofree gchar* entry = g_strdup_printf("[Desktop Entry]\\nType=Application\\nName=%s\\nExec=%s\\n", ${cppString(ir.app.displayName ?? ir.app.name)}, quoted);
+  g_mkdir_with_parents(folder, 0700);
+  g_file_set_contents(path, entry, -1, nullptr);
+}
+
+`;
   // Kept in the configuration folder of the person; a value that does not read as on or off is ignored.
-  const stored = saved.length === 0 ? '' : `gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
+  const stored = saved.length === 0 ? '' : `${autostart}gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
 
 void load_flags() {
   g_autofree gchar* path = flags_path();
@@ -751,7 +770,7 @@ void save_flags() {
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
 ${saved.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
-}
+${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}}
 
 `;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
@@ -762,7 +781,7 @@ void sync_flags() {
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 }
 
-${stored}void on_toggle(GtkCheckButton* box, gpointer data) {
+${stored}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags
   const bool active = gtk_check_button_get_active(box);
   if (g_flags[GPOINTER_TO_INT(data)] == active) return;  // sync_flags() set it
   g_flags[GPOINTER_TO_INT(data)] = active;
@@ -777,7 +796,7 @@ ${stored}void on_toggle(GtkCheckButton* box, gpointer data) {
   const at = labelled.indexOf('void activate(');
   return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${saved.length === 0 ? '' : 'load_flags();\n  '}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
     .replace('void activate(', `${globals}void activate(`)
-    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}#include <utility>\n#include <vector>\n`);
 }
 
 // <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.

@@ -501,14 +501,30 @@ void sync_flags() {
 
 `;
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // At login: a launch agent of the person that opens the program.
+  const starting = (ir.flags ?? []).findIndex((flag) => flag.autostart);
+  const autostart = starting < 0 ? '' : `void set_autostart(bool on) {
+  NSString* label = [[NSBundle mainBundle] bundleIdentifier] ?: ${objcString(ir.app.name)};
+  NSString* folder = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents"];
+  NSString* path = [folder stringByAppendingPathComponent:[label stringByAppendingString:@".plist"]];
+  if (!on) {
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+    return;
+  }
+  [[NSFileManager defaultManager] createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+  NSDictionary* agent = @{@"Label": label, @"ProgramArguments": @[[[NSBundle mainBundle] executablePath]], @"RunAtLoad": @YES};
+  [agent writeToFile:path atomically:YES];
+}
+
+`;
   // Kept in the preferences of the program; a value of another kind is ignored.
-  const stored = saved.length === 0 ? '' : `void load_flags() {
+  const stored = saved.length === 0 ? '' : `${autostart}void load_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`).join('')}}
 
 void save_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}}
+${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}}
 
 `;
   const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');

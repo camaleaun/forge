@@ -55,3 +55,20 @@ describe('given a box that is remembered', () => {
     }
   });
 });
+
+describe('given a box that starts the app with the system', () => {
+  const AUTOSTART = "const on = state(true, { save: 'startWithSystem', autostart: true });";
+  it('when the app is built, then its flag says so, and it must be remembered', async () => {
+    const { ir, errors } = await build(AUTOSTART);
+    assert.deepEqual(errors, []);
+    assert.equal(ir!.flags![0].autostart, true);
+    assert.match((await build('const on = state(true, { autostart: true });')).errors.join('\n'), /autostart needs save/);
+  });
+  it('when the app is generated, then saving the value adds or removes what starts it at login', async () => {
+    for (const [target, name, place] of [['macos', 'ui_macos.mm', /Library\/LaunchAgents/], ['linux', 'ui_linux.cpp', /"autostart"/]] as const) {
+      const source = generateProject((await build(AUTOSTART, target)).ir!, target).get(name)!;
+      assert.match(source, place, target);
+      assert.match(source, /set_autostart\(g_flags\[0\]\);/, target);
+    }
+  });
+});
