@@ -8,6 +8,7 @@ import { qrToTerminal } from '../qr/render.ts';
 import { loadProjectI18n } from '../i18n/project.ts';
 import { buildProjectIr } from '../project/build.ts';
 import { unionMessages } from '../project/messages.ts';
+import { projectPaths } from '../project/paths.ts';
 import { handleKey } from './keys.ts';
 import { openCommand } from './open.ts';
 
@@ -30,8 +31,10 @@ export async function start(options: StartOptions): Promise<void> {
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
 
+  const { languages } = projectPaths(projectDir);
   const server = await createDevServer({
     projectDir,
+    watchDirs: languages.configured && existsSync(languages.dir) ? [languages.dir] : [],
     port: options.port,
     lan: !options.local,
     useToken: options.token,

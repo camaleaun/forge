@@ -7,6 +7,7 @@ import { loadProjectI18n } from '../i18n/project.ts';
 import type { Ir } from '../ir/types.ts';
 import { appIdFor } from '../project/app-id.ts';
 import { buildProjectIr } from '../project/build.ts';
+import { projectPaths } from '../project/paths.ts';
 import { unionMessages } from '../project/messages.ts';
 import { readPackageMeta } from '../project/package-meta.ts';
 
@@ -32,7 +33,7 @@ export async function build(options: BuildOptions): Promise<number> {
   // --strict-i18n makes every warning an error (releases use it).
   const errors18n = [...i18n.errors];
   if (i18n.packs.length === 0 && hasLanguageSelect(ir.root)) {
-    errors18n.push('<select language> needs at least one language file in languages/');
+    errors18n.push(`<select language> needs at least one language file in ${projectPaths(options.project).languages.label}/`);
   }
   const problems = options.strictI18n ? [...errors18n, ...i18n.warnings] : errors18n;
   if (problems.length > 0) {
@@ -46,7 +47,7 @@ export async function build(options: BuildOptions): Promise<number> {
   const bundled = options.bundleLocale === undefined ? undefined : packs.find((pack) => pack.tag === options.bundleLocale);
   if (options.bundleLocale !== undefined && !bundled) {
     const available = packs.map((pack) => pack.tag).sort();
-    console.error(`error: --bundle-locale ${options.bundleLocale}: ${available.length === 0 ? 'the project has no language packs (languages/)' : `the project has no language pack with that tag (available: ${available.join(', ')})`}`);
+    console.error(`error: --bundle-locale ${options.bundleLocale}: ${available.length === 0 ? `the project has no language packs (${projectPaths(options.project).languages.label}/)` : `the project has no language pack with that tag (available: ${available.join(', ')})`}`);
     return 1;
   }
   let appId: string;

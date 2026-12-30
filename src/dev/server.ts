@@ -14,6 +14,8 @@ export type Loaded = { ir?: Ir; errors: string[]; packs?: LangPack[] };
 
 export type DevServerOptions = {
   projectDir: string;
+  /** Folders outside the project whose changes also reload the preview. */
+  watchDirs?: string[];
   load: () => Promise<Loaded>;
   port?: number;
   host?: string;
@@ -164,11 +166,13 @@ export async function createDevServer(options: DevServerOptions): Promise<DevSer
   allowedHosts = new Set(names.map((name) => `${name}:${port}`.toLowerCase()));
 
   let timer: NodeJS.Timeout | undefined;
-  const watcher: FSWatcher = watch(options.projectDir, { recursive: true }, (_event, filename) => {
-    if (isIgnoredChange(filename === null ? null : String(filename))) return;
-    clearTimeout(timer);
-    timer = setTimeout(reload, DEBOUNCE_MS);
-  });
+  const watchers: FSWatcher[] = [options.projectDir, ...(options.watchDirs ?? [])].map((dir) =>
+    watch(dir, { recursive: true }, (_event, filename) => {
+      if (isIgnoredChange(filename === null ? null : String(filename))) return;
+      clearTimeout(timer);
+      timer = setTimeout(reload, DEBOUNCE_MS);
+    }),
+  );
 
   const lanUrls = lan ? lanAddresses().map((ip) => `http://${ip}:${port}/${token === undefined ? '' : `?t=${token}`}`) : [];
   return {
@@ -179,7 +183,7 @@ export async function createDevServer(options: DevServerOptions): Promise<DevSer
     close: () =>
       new Promise<void>((resolve) => {
         clearTimeout(timer);
-        watcher.close();
+        for (const watcher of watchers) watcher.close();
         for (const res of clients) res.end();
         clients.clear();
         server.close(() => resolve());

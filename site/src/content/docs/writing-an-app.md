@@ -23,6 +23,14 @@ An app is a folder with four files:
 - `name` must match `^[a-z][a-z0-9-]*$` (it becomes the app and CMake target name).
 - `version` must be semver (`x.y.z`, optionally with a pre-release such as `0.1.0-rc.1`).
 
+`languages/` and `icon.svg` can live outside the app folder, for example when a repository keeps them beside `app/`. Say where in `package.json`:
+
+```json
+"forge": { "languages": "../languages", "icon": "../assets/logo.svg" }
+```
+
+The paths are relative to the folder of `package.json`, must exist and cannot be symbolic links. `forge i18n extract` writes `template.lang` into the configured folder and never creates it, and `forge start` also reloads when a file in it changes.
+
 ## App.tsx
 
 `App.tsx` imports `state` from `forge`, imports its stylesheet, and default-exports a component that returns a single `<window>`:

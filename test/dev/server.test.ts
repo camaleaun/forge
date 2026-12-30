@@ -122,6 +122,20 @@ describe('given a dev server for the hello project', () => {
     assert.equal(await stream.waitFor('data: reload\n\n', 2000), true);
     stream.close();
   });
+  it('when a file changes in an extra watched folder outside the project, then /events receives data: reload', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'forge-dev-lang-'));
+    const extra = await createDevServer({ projectDir: dir, watchDirs: [outside], load: async () => ({ errors: [] }) });
+    try {
+      const stream = await sse(extra.url);
+      await stream.waitFor(':', 2000);
+      writeFileSync(join(outside, 'pt-BR.lang'), 'Greet\tOi\n');
+      assert.equal(await stream.waitFor('data: reload\n\n', 2000), true);
+      stream.close();
+    } finally {
+      await extra.close();
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
   // The rule is tested directly: waiting for "no event" through the file system is flaky on macOS because FSEvents
   // can deliver late events from earlier writes.
   it('when a change is inside a dependency or build folder then it is ignored, and any other change is not', () => {

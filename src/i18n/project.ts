@@ -9,8 +9,9 @@
 // the same pack bytes.
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { Ir } from '../ir/types.ts';
+import { projectPaths } from '../project/paths.ts';
 import { builtinEntries } from './builtin.ts';
 import { RUNTIME_TEXTS, loadCatalog } from './catalog.ts';
 import type { Catalog } from './catalog.ts';
@@ -50,26 +51,28 @@ function githubRepo(repository: unknown): string | undefined {
 }
 
 function readLangFiles(projectDir: string): { files: { name: string; text: string }[]; errors: string[] } {
-  const dir = join(resolve(projectDir), 'languages');
+  const paths = projectPaths(projectDir);
+  const { dir, label } = paths.languages;
   const files: { name: string; text: string }[] = [];
   const errors: string[] = [];
+  if (paths.errors.length > 0) return { files, errors: paths.errors };
   let stat;
   try {
     stat = lstatSync(dir);
   } catch {
     return { files, errors };
   }
-  if (stat.isSymbolicLink()) return { files, errors: ['languages: a symbolic link is not allowed, use a real folder'] };
-  if (!stat.isDirectory()) return { files, errors: ['languages: must be a folder'] };
+  if (stat.isSymbolicLink()) return { files, errors: [`${label}: a symbolic link is not allowed, use a real folder`] };
+  if (!stat.isDirectory()) return { files, errors: [`${label}: must be a folder`] };
   const names = readdirSync(dir).filter((n) => n.endsWith('.lang')).sort();
   if (names.length > MAX_LANG_FILES) {
-    return { files, errors: [`languages: too many .lang files (${names.length}, the limit is ${MAX_LANG_FILES})`] };
+    return { files, errors: [`${label}: too many .lang files (${names.length}, the limit is ${MAX_LANG_FILES})`] };
   }
   for (const base of names) {
-    const name = `languages/${base}`;
+    const name = `${label}/${base}`;
     const info = lstatSync(join(dir, base));
     if (info.isSymbolicLink()) {
-      errors.push(`${name}: a symbolic link is not allowed, copy the file into languages/`);
+      errors.push(`${name}: a symbolic link is not allowed, copy the file into ${label}/`);
       continue;
     }
     if (!info.isFile()) continue;
