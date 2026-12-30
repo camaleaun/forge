@@ -74,7 +74,7 @@ kill $app`;
     try {
       const env = { PATH: process.env.PATH ?? '', HOME: home, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', FORGE_LOCALE_PREFERENCE: 'en', FORGE_I18N_CACHE_DIR: cache };
       const result = spawnSync('xvfb-run', ['-a', 'dbus-run-session', '--', 'bash', '-c', script, 'bash', binary], { encoding: 'utf8', env, timeout: 60000 });
-      const lines = result.stdout.trim().split('\n');
+      const lines = result.stdout.split('\n').filter((line) => /^\((?!hello:)/.test(line)); // xvfb-run mixes in the warnings of GTK
       assert.equal(lines.length, 5, result.stdout + result.stderr);
       assert.match(lines[1], /'Language'.*'Auto \(system language\)'.*'English'.*'Português \(Brasil\)'/);
       assert.match(lines[3], /'pt-BR'/, 'the marked item');
