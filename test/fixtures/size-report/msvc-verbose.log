@@ -1,0 +1,21 @@
+         Searching libraries
+             Searching C:\lib\x64\LIBCMT.lib:
+               Found mainCRTStartup
+                 Loaded LIBCMT.lib(exe_main.obj)
+               Found "const type_info::`vftable'" (??_7type_info@@6B@)
+                 Referenced in LIBCMT.lib(throw_bad_alloc.obj)
+                 Loaded LIBCMT.lib(std_type_info_static.obj)
+               Found __scrt_uninitialize_type_info
+                 Referenced in LIBCMT.lib(exe_main.obj)
+                 Loaded LIBCMT.lib(tncleanup.obj)
+             Searching C:\lib\x64\libvcruntime.lib:
+               Found __std_type_info_destroy_list
+                 Referenced in LIBCMT.lib(tncleanup.obj)
+                 Loaded libvcruntime.lib(std_type_info.obj)
+               Found __unDName
+                 Referenced in libvcruntime.lib(std_type_info.obj)
+                 Loaded libvcruntime.lib(undname.obj)
+               Found memcmp
+                 Referenced in cli_router.obj
+                 Referenced in win_ui.obj
+                 Loaded libvcruntime.lib(memcmp.obj)

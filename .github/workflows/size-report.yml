@@ -1,0 +1,161 @@
+name: Size report
+
+# Measures the smallest forge app against the same app written by hand (camaleaun/forge-hello-world, native/):
+# linker maps and section reports of both, on every desktop target, compared by scripts/size-report.mjs.
+# The measuring flags are added from outside the builds; no product code changes. Run it by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, name: windows-x64 }
+          - { os: windows-11-arm, name: windows-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: camaleaun/forge-hello-world
+          path: hw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the app made by forge
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\size"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          "forge $(git rev-parse HEAD)`nhello-world $(git -C hw rev-parse HEAD)" | Set-Content "$out\shas.txt"
+          bin/forge.cmd build --target windows --project hw --out "$env:RUNNER_TEMP\src"
+          cmake -S "$env:RUNNER_TEMP\src" -B "$env:RUNNER_TEMP\build"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Only the program's own link: CMake's compiler checks ran at configure time.
+          $env:_LINK_ = "/MAP:$out\forge.map /VERBOSE"
+          cmake --build "$env:RUNNER_TEMP\build" --config Release -- /v:normal *>&1 | Out-File -Encoding utf8 "$out\forge.log"
+          if ($LASTEXITCODE) { Get-Content "$out\forge.log" -Tail 50; exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\build\hello-forge.exe" "$out\forge.bin"
+      - name: Build the hand-written app
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\size"
+          $env:_LINK_ = "/MAP:$out\native.map /VERBOSE"
+          hw/native/windows/build.ps1 -Out "$env:RUNNER_TEMP\native" *>&1 | Out-File -Encoding utf8 "$out\native.log"
+          if ($LASTEXITCODE) { Get-Content "$out\native.log" -Tail 50; exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\native\hello-forge.exe" "$out\native.bin"
+      # What brings the C++ exception block in (undname.obj): the smallest programs that could, built the same way.
+      - name: Probe what brings undname.obj in
+        shell: pwsh
+        run: |
+          $out = "$env:RUNNER_TEMP\size\probes"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Set-Content "$out\none.cpp" 'int main(int argc, char**) { return argc; }'
+          Set-Content "$out\new.cpp" 'int main(int argc, char**) { int* p = new int(argc); int r = *p; delete p; return r; }'
+          Set-Content "$out\vector.cpp" "#include <vector>`nint main(int argc, char**) { std::vector<int> v; for (int i = 0; i < argc; i++) v.push_back(i); return (int)v.size(); }"
+          Set-Content "$out\string.cpp" "#include <string>`nint main(int argc, char** argv) { std::string s; for (int i = 0; i < argc; i++) s += argv[i]; return (int)s.size(); }"
+          Set-Content "$out\throw.cpp" 'int main(int argc, char**) { if (argc > 5) throw argc; return 0; }'
+          $arm = 'ARM64' -in $env:PROCESSOR_ARCHITECTURE, $env:PROCESSOR_ARCHITEW6432
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $vcvars = Join-Path $vs ('VC\Auxiliary\Build\' + $(if ($arm) { 'vcvarsarm64.bat' } else { 'vcvars64.bat' }))
+          foreach ($name in 'none', 'new', 'vector', 'string', 'throw') {
+            cmd /d /s /c "call `"$vcvars`" >nul && cd /d $out && cl /nologo /std:c++20 /O1 /DNDEBUG /D_HAS_EXCEPTIONS=0 /GR- /Gy /Gw /MT $name.cpp /link /OPT:REF /OPT:ICF /INCREMENTAL:NO /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib /MAP:$name.map /VERBOSE > $name.log 2>&1"
+            if ($LASTEXITCODE) { Get-Content "$out\$name.log" -Tail 30; exit $LASTEXITCODE }
+          }
+          Remove-Item "$out\*.obj"
+      - name: Report
+        shell: bash
+        run: node scripts/size-report.mjs "$RUNNER_TEMP/size" | tee "$RUNNER_TEMP/size/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: size-${{ matrix.name }}
+          path: ${{ runner.temp }}/size
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: camaleaun/forge-hello-world
+          path: hw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install the build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake g++ pkg-config libgtk-4-dev
+      - name: Build both apps
+        run: |
+          out="$RUNNER_TEMP/size"
+          mkdir -p "$out" "$RUNNER_TEMP/wrap"
+          printf 'forge %s\nhello-world %s\n' "$(git rev-parse HEAD)" "$(git -C hw rev-parse HEAD)" > "$out/shas.txt"
+          bin/forge build --target linux --project hw --out "$RUNNER_TEMP/src"
+          cmake -S "$RUNNER_TEMP/src" -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-Wl,-Map,$out/forge.map"
+          cmake --build "$RUNNER_TEMP/build"
+          cp "$RUNNER_TEMP/build/hello-forge" "$out/forge.bin"
+          # build.sh has no place for extra flags: a g++ earlier in PATH adds the map.
+          printf '#!/bin/sh\nexec %s "$@" -Wl,-Map,%s\n' "$(command -v g++)" "$out/native.map" > "$RUNNER_TEMP/wrap/g++"
+          chmod +x "$RUNNER_TEMP/wrap/g++"
+          PATH="$RUNNER_TEMP/wrap:$PATH" hw/native/linux/build.sh "$RUNNER_TEMP/native"
+          cp "$RUNNER_TEMP/native/hello-forge" "$out/native.bin"
+          for side in forge native; do
+            readelf -SW "$out/$side.bin" > "$out/$side.sections"
+            readelf -lW "$out/$side.bin" > "$out/$side.segments"
+            readelf -d "$out/$side.bin" > "$out/$side.dynamic"
+            size -A "$out/$side.bin" > "$out/$side.size"
+          done
+      - name: Report
+        run: node scripts/size-report.mjs "$RUNNER_TEMP/size" | tee "$RUNNER_TEMP/size/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: size-${{ matrix.name }}
+          path: ${{ runner.temp }}/size
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: camaleaun/forge-hello-world
+          path: hw
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build both apps
+        run: |
+          out="$RUNNER_TEMP/size"
+          mkdir -p "$out" "$RUNNER_TEMP/wrap"
+          printf 'forge %s\nhello-world %s\n' "$(git rev-parse HEAD)" "$(git -C hw rev-parse HEAD)" > "$out/shas.txt"
+          bin/forge build --target macos --project hw --out "$RUNNER_TEMP/src"
+          cmake -S "$RUNNER_TEMP/src" -B "$RUNNER_TEMP/build" -DCMAKE_EXE_LINKER_FLAGS="-Wl,-map,$out/forge.map"
+          cmake --build "$RUNNER_TEMP/build"
+          cp "$RUNNER_TEMP/build/hello-forge.app/Contents/MacOS/hello-forge" "$out/forge.bin"
+          # build.sh has no place for extra flags: a swiftc earlier in PATH adds the map.
+          printf '#!/bin/sh\nexec %s "$@" -Xlinker -map -Xlinker %s\n' "$(command -v swiftc)" "$out/native.map" > "$RUNNER_TEMP/wrap/swiftc"
+          chmod +x "$RUNNER_TEMP/wrap/swiftc"
+          PATH="$RUNNER_TEMP/wrap:$PATH" hw/native/macos/build.sh "$RUNNER_TEMP/native"
+          cp "$RUNNER_TEMP/native/hello-forge.app/Contents/MacOS/hello-forge" "$out/native.bin"
+          for side in forge native; do size -m "$out/$side.bin" > "$out/$side.size"; done
+      - name: Report
+        run: node scripts/size-report.mjs "$RUNNER_TEMP/size" | tee "$RUNNER_TEMP/size/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: size-macos-arm64
+          path: ${{ runner.temp }}/size

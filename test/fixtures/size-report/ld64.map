@@ -1,0 +1,19 @@
+# Path: hello-forge.app/Contents/MacOS/hello-forge
+# Arch: arm64
+# Object files:
+[  0] linker synthesized
+[  1] CMakeFiles/hello-forge.dir/main.cpp.o
+[  2] /Library/SDKs/MacOSX.sdk/usr/lib/libSystem.tbd
+# Sections:
+# Address	Size    	Segment	Section
+0x100002788	0x000000A0	__TEXT	__text
+0x100008000	0x00000010	__DATA	__bss
+# Symbols:
+# Address	Size    	File  Name
+0x100000000	0x00000000	[  0] __mh_execute_header
+0x100002788	0x00000098	[  1] _main
+0x100002820	0x00000008	[  1] __ZN9forge_app10CliSurfaceD1Ev
+0x100008000	0x00000010	[  1] _buffer
+# Dead Stripped Symbols:
+#        	Size    	File  Name
+<<dead>>	0x0000000A	[  1] literal string: --version
