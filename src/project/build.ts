@@ -8,6 +8,7 @@ import type { IconData } from '../icon/vector.ts';
 import { buildIr } from '../ir/build.ts';
 import type { Ir } from '../ir/types.ts';
 import type { PackageInfo } from '../i18n/project.ts';
+import { labelOf } from './hooks.ts';
 import { loadProject } from './load.ts';
 import { forgeSettings, projectPaths } from './paths.ts';
 import { DISPLAY_NAME_PATTERN } from '../ir/names.ts';
@@ -32,7 +33,7 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   // A languages folder switches on translation of literal JSX text and of the window title.
   const translateLiterals = existsSync(paths.languages.dir);
   const built = buildIr({ file: 'App.tsx', app: project.app, App: project.App, setup: project.setup, commands: project.commands, translateLiterals, target });
-  const css = parseStyles(project.cssFiles.map((file) => ({ file, source: readFileSync(file, 'utf8') })));
+  const css = parseStyles(project.cssFiles.map((file) => ({ file: labelOf(file), source: readFileSync(file, 'utf8') })));
   const errors = [...built.errors, ...css.errors];
   if (!built.ir) return { errors };
   errors.push(...applyStyles(built.ir, css.rules, 'App.css', target));

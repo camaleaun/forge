@@ -38,7 +38,7 @@ const LINK_PATTERN = /^https:\/\/[A-Za-z0-9][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*$/;
 export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?: string[] } {
   const { file } = input;
   const errors: string[] = [];
-  const at = (loc: Loc, message: string) => errors.push(`${file}:${loc[0]}:${loc[1]}: ${message}`);
+  const at = (loc: Loc, message: string) => errors.push(`${loc[2] ?? file}:${loc[0]}:${loc[1]}: ${message}`);
   const handlerIds = new Map<Handler, string>();
   const handlers: { id: string; effects: Effect[] }[] = [];
   const seenIds = new Set<string>();

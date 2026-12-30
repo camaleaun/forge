@@ -84,7 +84,7 @@ class Transformer {
     const props: string[] = [];
     let out = `__h(${name}, `;
     for (const attr of node.attrs) props.push(this.attr(attr));
-    props.push(`"forge:loc":${JSON.stringify(node.loc)}`);
+    props.push(`"forge:loc":${JSON.stringify(this.file === 'App.tsx' ? node.loc : [...node.loc, this.file])}`);
     out += node.name === '' && node.attrs.length === 0 ? 'null' : `{${props.join(',')}}`;
     for (const child of node.children) out += ',' + this.child(child);
     return out + ')';

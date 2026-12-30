@@ -5,7 +5,7 @@ import type { Target } from '../ir/targets.ts';
 import type { MediaQuery } from '../ir/types.ts';
 
 export type { StyleValue };
-export type Loc = [line: number, column: number];
+export type Loc = [line: number, column: number, file?: string];
 export type Selector = { kind: 'type' | 'class' | 'id'; name: string; loc: Loc };
 export type Declaration = { property: string; value: StyleValue; loc: Loc };
 // Conditions a rule sits under: a target (@only/@except) or a window size (@media), in nesting order.

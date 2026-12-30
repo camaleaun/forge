@@ -26,7 +26,7 @@ export function resolveStyle(
   matched.sort((a, b) => a.specificity - b.specificity || a.rule.order - b.rule.order);
   const style: Style = {};
   const errors: { loc: Loc; message: string }[] = [];
-  const fail = (loc: Loc, message: string) => errors.push({ loc, message: `${file}:${loc[0]}:${loc[1]}: ${message}` });
+  const fail = (loc: Loc, message: string) => errors.push({ loc, message: `${loc[2] ?? file}:${loc[0]}:${loc[1]}: ${message}` });
   // The last place in the cascade where a rule outside @media sets each property: it beats every @media rule before it.
   const lastBase: Record<string, number> = {};
   // Padding is followed per direction and physical side, so that logical and physical declarations compete.

@@ -31,7 +31,7 @@ export async function loadProject(dir: string): Promise<LoadedProject> {
 
   registerForgeHooks();
   resetStates();
-  const id = beginLoad();
+  const id = beginLoad(root);
   const module = await import(`${pathToFileURL(entry).href}?t=${id}`);
   if (typeof module.default !== 'function') throw new Error('App.tsx: it must export a default function App()');
   return {

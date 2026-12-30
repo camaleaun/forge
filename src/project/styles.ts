@@ -1,4 +1,3 @@
-import { basename } from 'node:path';
 import { parseCss } from '../css/parse.ts';
 import type { Rule } from '../css/parse.ts';
 import { resolveStyle } from '../css/resolve.ts';
@@ -10,9 +9,12 @@ export function parseStyles(sources: { file: string; source: string }[]): { rule
   const rules: Rule[] = [];
   const errors: string[] = [];
   for (const { file, source } of sources) {
-    const parsed = parseCss(source, basename(file));
+    const parsed = parseCss(source, file);
     errors.push(...parsed.errors);
-    for (const rule of parsed.rules) rules.push({ ...rule, order: rules.length });
+    for (const rule of parsed.rules) {
+      if (file !== 'App.css') for (const declaration of rule.declarations) declaration.loc = [declaration.loc[0], declaration.loc[1], file];
+      rules.push({ ...rule, order: rules.length });
+    }
   }
   return { rules, errors };
 }

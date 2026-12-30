@@ -13,7 +13,8 @@ export type TextValue = { kind: 'literal'; value: string } | MessageText;
 export type GoTarget = 'next' | 'back' | { step: string };
 export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
 
-export type Loc = [line: number, column: number];
+// `file` is set only for a file other than the entry (App.tsx or App.css), relative to the app folder.
+export type Loc = [line: number, column: number, file?: string];
 export type Style = Record<string, string | number | number[]>;
 // A window-size query of @media: every field that is set must hold (px).
 export type MediaQuery = { minWidth?: number; maxWidth?: number; minHeight?: number; maxHeight?: number };

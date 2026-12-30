@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { basename } from 'node:path';
+import { relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as api from '../app/api.ts';
 import { transformJsx } from '../tsx/transform.ts';
@@ -12,9 +12,16 @@ const ASSET_URL = new URL('../ir/asset.ts', import.meta.url).href;
 let registered = false;
 let loadId = 0;
 let importedCss: string[] = [];
+let projectRoot = '';
+
+// How a file of the app is named in error messages: its path inside the app folder.
+export function labelOf(path: string): string {
+  return relative(projectRoot, path).split(sep).join('/');
+}
 
 // Starts a fresh project load: CSS files are re-evaluated (new query) and collected again.
-export function beginLoad(): number {
+export function beginLoad(root: string): number {
+  projectRoot = realpathSync(root);
   loadId += 1;
   importedCss = [];
   return loadId;
@@ -44,7 +51,7 @@ export function registerForgeHooks(): void {
     load(url, context, nextLoad) {
       const path = url.startsWith('file:') ? filePath(url) : '';
       if (path.endsWith('.tsx')) {
-        const source = transformJsx(readFileSync(path, 'utf8'), basename(path));
+        const source = transformJsx(readFileSync(path, 'utf8'), labelOf(path));
         return { format: 'module-typescript', source, shortCircuit: true };
       }
       if (path.endsWith('.css')) {
