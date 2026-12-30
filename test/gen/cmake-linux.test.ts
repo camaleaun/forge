@@ -32,6 +32,11 @@ describe('given the hello IR', () => {
     assert.ok(cmake.includes('-Wl,-z,max-page-size=4096'));
     assert.ok(cmake.includes('-z,common-page-size=4096'));
   });
+  it('when generating, then on aarch64 the Cortex-A53 fix rewrites the instruction instead of padding the program by 4 KB', () => {
+    assert.ok(cmake.includes('check_linker_flag(CXX "-Wl,--fix-cortex-a53-843419=adr" FORGE_A53_ADR)'));
+    assert.match(cmake, /if\(FORGE_A53_ADR\)\n\s+target_link_options\(\S+ PRIVATE -Wl,--fix-cortex-a53-843419=adr\)/);
+    assert.ok(!cmake.includes('--no-fix-cortex'));
+  });
   it('when generating, then project() gets the numeric version', () => {
     const ir = helloIr();
     ir.app.version = '0.2.0-rc.1';

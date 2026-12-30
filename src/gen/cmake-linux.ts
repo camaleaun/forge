@@ -54,6 +54,13 @@ add_executable(${name}
 ${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
   -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra)
 target_link_options(${name} PRIVATE -Wl,--gc-sections,--as-needed -Wl,-z,max-page-size=4096 -Wl,-z,common-page-size=4096 -s)
+# The linker's fix for an erratum of the Cortex-A53 can add a 4 KB block, when an instruction happens to fall on the
+# wrong offset. "adr" keeps the fix and rewrites the instruction in place (it reaches 1 MB, more than the program has).
+include(CheckLinkerFlag)
+check_linker_flag(CXX "-Wl,--fix-cortex-a53-843419=adr" FORGE_A53_ADR)
+if(FORGE_A53_ADR)
+  target_link_options(${name} PRIVATE -Wl,--fix-cortex-a53-843419=adr)
+endif()
 target_link_libraries(${name} PRIVATE PkgConfig::GTK4${soupLink})
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
