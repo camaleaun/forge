@@ -29,12 +29,12 @@ const theme = { themes: { light: 'github-light-high-contrast', dark: 'github-dar
     <section aria-labelledby="get">
       <h2 id="get">What you get</h2>
       <ul class="features">
-        <li><h3>A tiny macOS app</h3><p>Native AppKit code generated from your source. The hello app is about 73 KB and carries no JavaScript.</p></li>
+        <li><h3>Tiny native apps</h3><p>AppKit on macOS, GTK 4 on Linux and Win32 on Windows, generated from your source and carrying no JavaScript. A minimal hello app is about 73 KB on macOS, 44 KB on Windows and under 20 KB on Linux.</p></li>
         <li><h3>A CLI in the same binary</h3><p>Every app answers <code>--version</code>, <code>--help</code> and the flags you declare in <code>commands</code>.</p></li>
         <li><h3>Browser and phone preview</h3><p><code>forge start</code> renders the app live in a browser and on your phone over the local network.</p></li>
-        <li><h3>A styled DMG</h3><p><code>.dmg</code> with a background, the app and an Applications shortcut, plus a <code>.zip</code> and a <code>latest.json</code> for updates.</p></li>
+        <li><h3>Packages for each system</h3><p>A styled <code>.dmg</code> on macOS, <code>.deb</code>, <code>.rpm</code> and snap on Linux, and an <code>.exe</code> that installs itself on Windows, plus a <code>latest.json</code> for updates.</p></li>
       </ul>
-      <p>forge itself has no npm dependencies: Node 24 runs its TypeScript files directly, and the apps you ship are native binaries that need no Node. Linux (GTK 4) is available as a release candidate; Windows, web and mobile are <a href={`${base}/docs/roadmap/`}>planned</a>.</p>
+      <p>forge itself has no npm dependencies: Node 24 runs its TypeScript files directly, and the apps you ship are native binaries that need no Node. Linux and Windows are available as release candidates; web and mobile are <a href={`${base}/docs/roadmap/`}>planned</a>.</p>
     </section>
   </div>
 </Base>

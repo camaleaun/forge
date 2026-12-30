@@ -23,8 +23,8 @@ export default function App() {
 }
 ```
 
-An app is `package.json` (name, version) + `App.tsx` + `App.css`. v1 targets macOS (plus a CLI in the same binary); Linux (GTK 4, release candidate) and Windows (Win32, release candidate) are available with `--target linux` and `--target windows`;
-web and mobile come later. Elements: `window`, `view`, `text`, `button`, `select language`, `progress` (preview only for now), and several screens in one window with `steps` / `step` (`next`, `back`, `goTo`, `quit`). Per-target code: `<only macos linux>...</only>` and `<except web>...</except>` in TSX, `@only macos { ... }` and `@except web { ... }` in CSS (resolved at build time; `forge start` is the `web` target).
+An app is `package.json` (name, version) + `App.tsx` + `App.css`. macOS is the default target (plus a CLI in the same binary); Linux (GTK 4, release candidate) and Windows (Win32, release candidate) are available with `--target linux` and `--target windows`;
+web and mobile come later. Elements: `window`, `view`, `text`, `button`, `link`, `icon`, `select language`, `progress`, and several screens in one window with `steps` / `step` (`next`, `back`, `goTo`, `quit`). Per-target code: `<only macos linux>...</only>` and `<except web>...</except>` in TSX, `@only macos { ... }` and `@except web { ... }` in CSS (resolved at build time; `forge start` is the `web` target).
 
 ## Commands
 ```sh
