@@ -129,7 +129,9 @@ class Window {
 #ifdef FORGE_RTL
     // A path reads from left to right in every language.
     if (mirrored_ && edge) {
-      SetWindowLongPtrW(control, GWL_EXSTYLE, GetWindowLongPtrW(control, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYOUTRTL));
+      // An edit turns the inherited mirroring into these too.
+      const LONG_PTR mirroring = WS_EX_LAYOUTRTL | WS_EX_RTLREADING | WS_EX_RIGHT | WS_EX_LEFTSCROLLBAR;
+      SetWindowLongPtrW(control, GWL_EXSTYLE, GetWindowLongPtrW(control, GWL_EXSTYLE) & ~mirroring);
       InvalidateRect(control, nullptr, TRUE);
     }
 #endif

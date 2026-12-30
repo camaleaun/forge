@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -135,6 +136,29 @@ inline void mirror(Item& item, int width) {
   if (!item.hidden) item.rect.x = width - item.rect.x - item.rect.w;
   std::swap(item.style.padding.left, item.style.padding.right);
   for (Item* child : item.children) mirror(*child, width);
+}
+
+// The arguments of a right-to-left text are between U+2068 and U+2069 (see i18n.hpp), which GDI draws as missing
+// glyphs. To show it, each pair becomes what GDI does know: an embedding in the direction of the first letter of the
+// argument (left to right when it has none), between two right-to-left marks so that the text around it does not join it.
+inline std::wstring shown_isolates(const std::wstring& text) {
+  const auto right = [](wchar_t c) {
+    const bool digit = (c >= 0x0660 && c <= 0x0669) || (c >= 0x06F0 && c <= 0x06F9);
+    return !digit && ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC));
+  };
+  const auto left = [](wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z') || (c >= 0x00C0 && c <= 0x058F); };
+  std::wstring out;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == 0x2069) out += L"\x202C\x200F";
+    else if (text[i] != 0x2068) out += text[i];
+    else {
+      std::size_t at = i + 1;
+      while (at < text.size() && text[at] != 0x2069 && !right(text[at]) && !left(text[at])) ++at;
+      out += L'\x200F';
+      out += at < text.size() && right(text[at]) ? L'\x202B' : L'\x202A';
+    }
+  }
+  return out;
 }
 
 }  // namespace forge::win

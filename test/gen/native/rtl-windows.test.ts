@@ -116,7 +116,7 @@ describe('given a generated Windows app with an Arabic pack', { skip }, () => {
     assert.ok(back.includes('msctls_progress32') && back.includes('forge-window') && back.includes('menuflags left left'), back.join('\n'));
   });
 
-  it('when a text holds the isolation marks, then they take no room', async () => {
+  it('when an argument is embedded in a right-to-left text, then the marks take no room', async () => {
     const app = open(plain);
     const [line] = await app.drive('isolates');
     app.stop();

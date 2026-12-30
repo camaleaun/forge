@@ -76,6 +76,10 @@ int main(int argc, char** argv) {
     mirror(root, 300);
     show("child", child), show("a", a), show("b", b), show("end", end);
     std::printf("padding %d %d\n", root.style.padding.left, root.style.padding.right);
+  } else if (name == "isolates") {
+    const std::wstring shown = shown_isolates(L"x\x2068" L"12\x2069 \x2068\x05D0\x2069 \x2068\x0661" L"b\x2069");
+    for (std::size_t i = 0; i < shown.size(); ++i) std::printf("%s%x", i ? " " : "", static_cast<unsigned>(shown[i]));
+    std::printf("\n");
   } else if (name == "align") {
     for (const Align align : {Align::Start, Align::Center, Align::End, Align::Stretch}) {
       Item root = box(false, 0, {}, align), child = leaf(40, 10);

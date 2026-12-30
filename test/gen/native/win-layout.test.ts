@@ -58,6 +58,11 @@ describe('given the layout engine of the Windows runtime', { skip: !compiler && 
     // Root padding: 30px on the right (where a line starts) and 5px on the left, so the caller passes {left 5, right 30}.
     assert.deepEqual(rects('rtl'), ['child 170 10 100 10', 'a 210 20 60 20', 'b 142 20 60 20', 'end 5 40 40 10', 'padding 5 30']);
   });
+  it('when a text to show holds isolation marks, then they become embeddings that the system knows', () => {
+    // U+2068 takes room in GDI: a number or a Latin word is embedded left to right, a Hebrew one right to left.
+    assert.deepEqual(rects('isolates'), ['78 200f 202a 31 32 202c 200f 20 200f 202b 5d0 202c 200f 20 200f 202a 661 62 202c 200f']);
+  });
+
   it('when the window is smaller than its content, then no size is negative', () => {
     assert.deepEqual(rects('small'), ['a 10 10 0 30', 'b 10 45 0 30']);
   });

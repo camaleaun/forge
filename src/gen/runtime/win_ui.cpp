@@ -24,7 +24,11 @@ std::wstring wide(const std::string& text) {
   const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
   std::wstring out(static_cast<std::size_t>(size), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
+#ifdef FORGE_RTL
+  return shown_isolates(out);
+#else
   return out;
+#endif
 }
 
 // The color painted over `behind` (GDI has no alpha for plain fills).

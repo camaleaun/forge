@@ -18,7 +18,7 @@
 //                   "mirrored" (WS_EX_LAYOUTRTL); then the window itself
 //   physical        each visible control as "type x w": where it is on the screen, from the left edge of the client area
 //   menuflags       the title of the menu bar and the first item: "right" when they read from right to left
-//   isolates        the width of a letter and of the same letter between U+2068 and U+2069, in the message font
+//   isolates        the width of a letter, alone and embedded as the app shows an argument (U+200F U+202A .. U+202C U+200F)
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
 // win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
 //   dump            the title and the text of each button
@@ -209,7 +209,7 @@ void isolates() {
     DrawTextW(screen, text, -1, &area, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
     return static_cast<int>(area.right);
   };
-  std::printf("isolates %d %d\n", width(L"a"), width(L"\x2068" L"a" L"\x2069"));
+  std::printf("isolates %d %d\n", width(L"a"), width(L"\x200F\x202A" L"a" L"\x202C\x200F"));
   DeleteObject(SelectObject(screen, previous));
   ReleaseDC(nullptr, screen);
 }
