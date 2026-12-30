@@ -327,7 +327,8 @@ void Window::place(Widget& widget, bool visible) {
       const Sides& padding = widget.item.style.padding;
       rect.x += padding.left;
       rect.w = std::max(0, rect.w - padding.left - padding.right);
-      const int room = std::max(0, rect.h - padding.top - padding.bottom), line = std::min(room, widget.item.content.h);
+      // A text that wraps has as many lines as the layout gave it room for.
+      const int room = std::max(0, rect.h - padding.top - padding.bottom), line = widget.wraps ? room : std::min(room, widget.item.content.h);
       rect.y += padding.top + (room - line) / 2;
       rect.h = line;
 #ifdef FORGE_RTL
