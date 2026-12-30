@@ -48,6 +48,8 @@ export const I18N_RUNTIME_FILES_LINUX = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.cp
 export const I18N_RUNTIME_FILES_WINDOWS = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.cpp', 'i18n_common.cpp', 'i18n_platform.hpp', 'i18n_windows.cpp'];
 // The drawing code is copied, and compiled, only for apps that show icons.
 export const ICON_RUNTIME_FILES = { macos: ['icon_data.hpp', 'icon_macos.hpp'], linux: ['icon_data.hpp', 'icon_linux.hpp'], windows: ['icon_data.hpp', 'win_icon.hpp', 'win_icon.cpp'] };
+// Only apps with a right-to-left language pack carry the code that mirrors their windows.
+export const RTL_RUNTIME_FILES = { macos: ['rtl_macos.hpp'] };
 export function hasIcons(ir: Ir | undefined): boolean {
   return (ir?.icons?.length ?? 0) > 0;
 }
@@ -66,7 +68,8 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
     ? [UI_RUNTIME_FILES_WINDOWS, I18N_RUNTIME_FILES_WINDOWS, HTTP_RUNTIME_FILES_WINDOWS]
     : target === 'linux' ? [[], I18N_RUNTIME_FILES_LINUX, HTTP_RUNTIME_FILES_LINUX] : [[], I18N_RUNTIME_FILES, HTTP_RUNTIME_FILES_MACOS];
   const icons = hasIcons(ir) ? ICON_RUNTIME_FILES[target as keyof typeof ICON_RUNTIME_FILES] ?? [] : [];
-  return [...RUNTIME_FILES, ...ui, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
+  const mirroring = hasRtlPack(i18n) ? RTL_RUNTIME_FILES[target as keyof typeof RTL_RUNTIME_FILES] ?? [] : [];
+  return [...mirroring, ...RUNTIME_FILES, ...ui, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
 }
 export const RUNTIME_DIR = fileURLToPath(new URL('./runtime/', import.meta.url));
 

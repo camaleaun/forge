@@ -1,8 +1,9 @@
 import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
+import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingSide, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, paddingSide, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
 import { stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
@@ -38,6 +39,9 @@ function alignment(node: LayoutNode): string {
 // text-align of a left-to-right window; `start` is where the script starts.
 const TEXT_ALIGNMENT: Record<string, string> = { start: 'Natural', center: 'Center', end: 'Right', left: 'Left', right: 'Right' };
 const alignmentName = (align: string | undefined): string => `NSTextAlignment${TEXT_ALIGNMENT[align ?? 'start']}`;
+// In an app with a right-to-left language start and end are physical sides chosen at run time.
+const MIRRORED_ALIGNMENT: Record<string, string> = { start: '(rtl ? NSTextAlignmentRight : NSTextAlignmentLeft)', end: '(rtl ? NSTextAlignmentLeft : NSTextAlignmentRight)' };
+const mirroredAlignment = (align: string | undefined): string => MIRRORED_ALIGNMENT[align ?? 'start'] ?? alignmentName(align);
 
 const bool = (value: boolean): string => (value ? 'YES' : 'NO');
 
@@ -74,6 +78,9 @@ class Emitter {
   readonly lines: string[] = [];
   // The body of the block that applies @media variants for a window of w by h (see apply()).
   readonly variantLines: string[] = [];
+  // Right-to-left only: what mirrors the window, the end of the same block (see runtime/rtl_macos.hpp).
+  readonly mirrorLines: string[] = [];
+  readonly rtl: boolean;
   buttonHandlers: (string | undefined)[] = [];
   windowSize: [number, number] = [DEFAULT_WIDTH, DEFAULT_HEIGHT];  // the root CSS size: a step without a side of its own uses it
 
@@ -82,6 +89,11 @@ class Emitter {
   constructor(ir: Ir, i18n?: I18nGenOptions) {
     this.ir = ir;
     this.i18n = i18n;
+    this.rtl = hasRtlPack(i18n);
+  }
+
+  mirror(...lines: string[]): void {
+    if (this.rtl) this.mirrorLines.push(...lines.map((line) => `${INDENT}  ${line}`));
   }
 
   emit(...lines: string[]): void {
@@ -136,7 +148,7 @@ class Emitter {
 
   // A child whose size, growth or stretching follows the window: its constraints are built here and set by apply().
   followsWindow(node: LayoutNode, parent: LayoutNode): boolean {
-    return varies(parent, 'horizontal') || varies(node, 'width') || varies(node, 'height') || varies(node, 'grow') || (parent.align === 'stretch' && varies(parent, 'padding'));
+    return varies(parent, 'horizontal') || varies(node, 'width') || varies(node, 'height') || varies(node, 'grow') || (parent.align === 'stretch' && (varies(parent, 'padding') || (this.rtl && paddingMirrors(parent))));
   }
 
   attachVariants(node: LayoutNode, v: string, parent: LayoutNode, p: string): void {
@@ -150,7 +162,7 @@ class Emitter {
       for (const key of ['width', 'height'] as const) this.emit(`NSLayoutConstraint* s${key[0]}_${id} = [[${v} ${key}Anchor] constraintEqualToAnchor:[${p} ${key}Anchor]];`, `[s${key[0]}_${id} setActive:NO];`);
     }
     const hz = this.horizontalOf(parent);
-    const sum = (a: number, b: number) => `(${[a, b].map((i) => paddingSide(parent, i)).join(' + ')})`;
+    const sum = (a: number, b: number) => `(${[a, b].map((i) => paddingSide(parent, i, this.rtl)).join(' + ')})`;
     this.vary('{');
     for (const key of ['width', 'height'] as const) {
       if (stretch || varies(node, key)) this.vary(`  const CGFloat ${key} = ${this.size(node, key)};`);
@@ -181,7 +193,7 @@ class Emitter {
       );
     }
     if (varies(node, 'gap')) this.vary(`[${v} setSpacing:${effective(node, 'gap', String(node.gap), String)}];`);
-    if (varies(node, 'padding')) {
+    if (varies(node, 'padding') && !this.rtl) {
       const side = (i: number) => paddingSide(node, i);
       this.vary(`[${v} setEdgeInsets:NSEdgeInsetsMake(${side(0)}, ${side(3)}, ${side(2)}, ${side(1)})];`);
     }
@@ -209,7 +221,7 @@ class Emitter {
       const base = node.paint.color === undefined ? '[NSColor labelColor]' : colorExpr(node.paint.color);
       this.vary(`[${v} setTextColor:${effective(node, 'color', base, colorExpr)}];`);
     }
-    if (varies(node, 'textAlign')) {
+    if (varies(node, 'textAlign') && !this.rtl) {
       this.vary(`[${v} setAlignment:${effective(node, 'textAlign', alignmentName(node.paint.textAlign), alignmentName)}];`);
     }
   }
@@ -219,6 +231,8 @@ class Emitter {
     const axis = { horizontal: parent.horizontal };
     if (distribution(parent) === 'GravityAreas') this.emit(`[${p} addView:${v} inGravity:${gravity(parent)}];`);
     else this.emit(`[${p} addArrangedSubview:${v}];`);
+    const side = (i: number) => paddingSide(parent, i, this.rtl);
+    this.mirror(`forge_rtl::pin(${p}, ${v}, ${{ start: 0, center: 1, end: 2, stretch: 0 }[parent.align]}, ${side(1)}, ${side(3)}, rtl);`);
 
     if (this.followsWindow(node, parent)) {
       this.attachVariants(node, v, parent, p);
@@ -254,6 +268,7 @@ class Emitter {
       if (radius !== undefined || varies(node, 'radius')) this.emit(`[[${v} layer] setMasksToBounds:YES];`);
     }
     this.boxVariants(node, v);
+    this.mirror(`forge_rtl::box(${v}, ${[0, 1, 2, 3].map((i) => paddingSide(node, i, this.rtl)).join(', ')}, rtl);`);
     if (parent === undefined) {
       this.emit(
         `[content addSubview:${v}];`,
@@ -292,7 +307,10 @@ class Emitter {
     const { color } = node.paint;
     if (color !== undefined) this.emit(`[${v} setTextColor:${colorExpr(color)}];`);
     const align = node.paint.textAlign;
-    if (align !== undefined) this.emit(`[${v} setAlignment:${alignmentName(align)}];`);
+    if (this.rtl) {
+      // Where a line starts changes with the language: the alignment is set by the apply block.
+      this.mirror(`forge_rtl::control(${v}, rtl);`, `[${v} setAlignment:${effective(node, 'textAlign', mirroredAlignment(align), mirroredAlignment)}];`);
+    } else if (align !== undefined) this.emit(`[${v} setAlignment:${alignmentName(align)}];`);
     this.content(node, v, false);
     this.attach(node, v, parent, `w_${parent.id}`);
   }
@@ -306,6 +324,7 @@ class Emitter {
     this.font(node, v);
     this.textVariants(node, v);
     this.content(node, v, true);
+    this.mirror(`forge_rtl::control(${v}, rtl);`);
     if (node.icon !== undefined) {
       const alone = node.content?.kind === 'literal' && node.content.value === '';
       this.emit(`[${v} setImage:forge_icons::image(forge_icons::icon_${node.icon}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE}, nil)];`);
@@ -332,6 +351,7 @@ class Emitter {
     for (const [value, name] of node.languages ?? []) {
       this.emit(`add_language_item([${v} menu], ${v}, target, ${cppString(value)}, Text(${cppString(name)}));`);
     }
+    this.mirror(`forge_rtl::direction(${v}, rtl);`, `forge_rtl::menu([${v} menu], rtl);`);
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
@@ -349,6 +369,7 @@ class Emitter {
       if (data.source === 'language-download') this.emit(`g_surface.bind_download(${v});`);
       else this.emit(`[${v} setDoubleValue:${data.value ?? 0}];`);
     }
+    this.mirror(`forge_rtl::direction(${v}, rtl);`);  // the bar fills from the start
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
@@ -390,16 +411,21 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions): string {
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
   const ui = withStepMembers(i18n ? i18nUi(ir, i18n, emitter, width, height, cases) : plainUi(ir, emitter, width, height, cases), ir, 'macos');
-  const source = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter);
+  if (emitter.rtl) emitter.mirror('forge_rtl::menu([NSApp mainMenu], rtl);');
+  const applied = emitter.variantLines.length === 0 && !emitter.rtl ? ui : withVariants(ui, emitter);
+  const source = emitter.rtl ? withMirroring(applied) : applied;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : source;
 }
 
 // @media variants: a block with the code that applies them runs at start and whenever the window is resized.
 function withVariants(source: string, emitter: Emitter): string {
+  const lines = emitter.rtl
+    ? ['      const BOOL rtl = active_rtl();', '      forge_rtl::reset();', ...emitter.variantLines, ...emitter.mirrorLines]
+    : emitter.variantLines;
   const apply = `    g_apply = ^(CGFloat w, CGFloat h) {
       (void)w;
       (void)h;
-${emitter.variantLines.join('\n')}
+${lines.join('\n')}
     };
     [window setDelegate:target];
     g_apply([content frame].size.width, [content frame].size.height);
@@ -417,6 +443,16 @@ ${emitter.variantLines.join('\n')}
     .replace('@interface ForgeTarget : NSObject <NSApplicationDelegate>', 'static void (^g_apply)(CGFloat, CGFloat);\n\n@interface ForgeTarget : NSObject <NSApplicationDelegate, NSWindowDelegate>')
     .replace('@implementation ForgeTarget\n', resize)
     .replace('    [window makeKeyAndOrderFront:nil];', `${apply}    [window makeKeyAndOrderFront:nil];`);
+}
+
+// The apply block also runs after a change of language and of screen.
+function withMirroring(source: string): string {
+  return source
+    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "rtl_macos.hpp"\n')
+    .replace('  // A bar that shows the language download', '  // Runs after every change of the texts and of the screen: the window may have to be mirrored again.\n  void (^after_refresh)() = nil;\n\n  // A bar that shows the language download')
+    .replace('      if (downloading) [bar setDoubleValue:download_progress("")];\n    }\n', (loop) => `${loop}    if (after_refresh) after_refresh();\n`)
+    .replace('    [window_ setContentSize:NSMakeSize(steps_[index].width, steps_[index].height)];\n', (resize) => `${resize}    if (after_refresh) after_refresh();\n`)
+    .replace('    [window makeKeyAndOrderFront:nil];', (show) => `    g_surface.after_refresh = ^{ g_apply([content frame].size.width, [content frame].size.height); };\n${show}`);
 }
 
 // A window with screens has the size of the current screen: the user cannot resize it.

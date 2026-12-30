@@ -23,7 +23,7 @@ export const AUTO = -1;
 // The side of an <icon> without width and height, and of the icon inside a button.
 export const ICON_SIZE = 24;
 export const BUTTON_ICON_SIZE = 16;
-export type Changes = Partial<{ horizontal: boolean; gap: number; padding: Padding; width: number; height: number; grow: boolean } & Paint>;
+export type Changes = Partial<{ horizontal: boolean; gap: number; padding: Padding; paddingRtl: Padding; width: number; height: number; grow: boolean } & Paint>;
 export type LayoutVariant = { query: MediaQuery; set: Changes };
 
 export type LayoutNode = {
@@ -39,6 +39,7 @@ export type LayoutNode = {
   horizontal: boolean;    // main axis of the box
   gap: number;
   padding: Padding;
+  paddingRtl?: Padding;   // the padding of a right-to-left window, when it differs
   align: Align;           // cross-axis alignment of the children
   justify: Justify;       // main-axis distribution of the children
   width?: number;         // fixed size
@@ -94,6 +95,7 @@ function changesOf(style: Style): Changes {
   const gap = num(style.gap);
   if (gap !== undefined) set.gap = gap;
   if (Array.isArray(style.padding)) set.padding = style.padding as Padding;
+  if (Array.isArray(style.paddingRtl)) set.paddingRtl = style.paddingRtl as Padding;
   if (style.width !== undefined) set.width = num(style.width) ?? AUTO;
   if (style.height !== undefined) set.height = num(style.height) ?? AUTO;
   const flex = num(style.flex);
@@ -108,14 +110,25 @@ function changesOf(style: Style): Changes {
   return set;
 }
 
-// The value of side `i` of the box's padding at the current window size; a variant may leave a side alone (-1).
-export function paddingSide(node: LayoutNode, i: number): string {
-  let expr = String(node.padding[i]);
-  for (const variant of node.variants ?? []) {
-    const value = variant.set.padding?.[i];
-    if (value !== undefined && value !== PHYSICAL_UNSET) expr = `(${queryCondition(variant.query, 'w', 'h')} ? ${value} : ${expr})`;
-  }
-  return expr;
+// The value of side `i` of the box's padding at the current window size; a variant may leave a side alone (-1). With
+// `mirrored` (an app with a right-to-left language) the expression also follows the C++ variable `rtl`.
+export function paddingSide(node: LayoutNode, i: number, mirrored = false): string {
+  const at = (rtl: boolean): string => {
+    let expr = String((rtl ? node.paddingRtl ?? node.padding : node.padding)[i]);
+    for (const variant of node.variants ?? []) {
+      const value = (rtl ? variant.set.paddingRtl ?? variant.set.padding : variant.set.padding)?.[i];
+      if (value !== undefined && value !== PHYSICAL_UNSET) expr = `(${queryCondition(variant.query, 'w', 'h')} ? ${value} : ${expr})`;
+    }
+    return expr;
+  };
+  const ltr = at(false);
+  const rtl = mirrored ? at(true) : ltr;
+  return rtl === ltr ? ltr : `(rtl ? ${rtl} : ${ltr})`;
+}
+
+// Is the padding of a right-to-left window ever another one?
+export function paddingMirrors(node: LayoutNode): boolean {
+  return node.paddingRtl !== undefined || (node.variants ?? []).some((variant) => variant.set.paddingRtl !== undefined);
 }
 
 // Does some @media variant of the node set `key`?
@@ -172,6 +185,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
     paint: paintOf(node),
     children: [],
   };
+  if (style.paddingRtl !== undefined) result.paddingRtl = style.paddingRtl as Padding;
   if (node.title !== undefined) result.title = node.title;
   const width = num(style.width);
   const height = num(style.height);
