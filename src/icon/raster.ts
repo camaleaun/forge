@@ -107,13 +107,18 @@ function paintCoverage(target: Float64Array, size: number, cov: Coverage, paint:
 function paintFunction(paint: Paint, shape: SvgShape, m: Matrix): ((x: number, y: number) => Rgba) | null {
   if (paint.type === 'none') return null;
   if (paint.type === 'color') { const c = paint.color; return () => c; }
+  if (paint.type === 'current') return () => [0, 0, 0, 1];
   const { bbox } = shape;
   if (paint.units === 'objectBoundingBox' && (bbox.width <= 0 || bbox.height <= 0)) return null;
-  const inv = invert(m);
+  const inv = invert(paint.type === 'linear' && paint.transform && paint.units === 'userSpaceOnUse' ? multiply(m, paint.transform) : m);
   if (!inv) return null;
+  // With bounding box units the gradient's own transform lives in the unit square, after the box.
+  const own = paint.type === 'linear' && paint.transform && paint.units === 'objectBoundingBox' ? invert(paint.transform) : null;
   const toGradient = (x: number, y: number): Pt => {
     const [lx, ly] = apply(inv, [x, y]);
-    return paint.units === 'objectBoundingBox' ? [(lx - bbox.x) / bbox.width, (ly - bbox.y) / bbox.height] : [lx, ly];
+    if (paint.units !== 'objectBoundingBox') return [lx, ly];
+    const unit: Pt = [(lx - bbox.x) / bbox.width, (ly - bbox.y) / bbox.height];
+    return own ? apply(own, unit) : unit;
   };
   if (paint.type === 'linear') {
     const dx = paint.x2 - paint.x1, dy = paint.y2 - paint.y1, len2 = dx * dx + dy * dy;
@@ -281,7 +286,7 @@ function strokePolygons(ptsIn: Pt[], smoothIn: boolean[], closed: boolean, shape
     const s = cross > 0 ? -1 : 1;
     const a: Pt = [v[0] + s * hw * -d0[1], v[1] + s * hw * d0[0]];
     const b: Pt = [v[0] + s * hw * -d1[1], v[1] + s * hw * d1[0]];
-    if (join === 'miter' && 1 + dot > 1e-12 && 1 / Math.sqrt((1 + dot) / 2) <= MITER_LIMIT) {
+    if (join === 'miter' && 1 + dot > 1e-12 && 1 / Math.sqrt((1 + dot) / 2) <= (shape.miterLimit ?? MITER_LIMIT)) {
       const k = (s * hw) / (1 + dot);
       out.push(orient([v, a, [v[0] + k * (-d0[1] - d1[1]), v[1] + k * (d0[0] + d1[0])], b]));
     } else {

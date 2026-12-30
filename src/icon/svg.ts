@@ -13,7 +13,8 @@ export interface GradientStop { offset: number; color: Rgba }
 export type Paint =
   | { type: 'none' }
   | { type: 'color'; color: Rgba }
-  | { type: 'linear'; units: GradientUnits; x1: number; y1: number; x2: number; y2: number; stops: GradientStop[] }
+  | { type: 'current' } // currentColor: the color of the app where the icon is drawn (strict reading only)
+  | { type: 'linear'; units: GradientUnits; x1: number; y1: number; x2: number; y2: number; stops: GradientStop[]; transform?: Matrix }
   | { type: 'radial'; units: GradientUnits; cx: number; cy: number; r: number; fx: number; fy: number; stops: GradientStop[] };
 export type GradientUnits = 'objectBoundingBox' | 'userSpaceOnUse';
 
@@ -26,6 +27,7 @@ export interface SvgShape {
   fillOpacity: number;
   strokeOpacity: number;
   strokeWidth: number;
+  miterLimit?: number; // strict reading only
   lineCap: 'butt' | 'round' | 'square';
   lineJoin: 'miter' | 'round' | 'bevel';
   fillRule: 'nonzero' | 'evenodd';
@@ -33,7 +35,17 @@ export interface SvgShape {
 }
 
 export interface SvgDocument { width: number; height: number; viewBox: Box; shapes: SvgShape[] }
-export interface ParseOptions { file?: string }
+// `strict` is how interface icons are read: currentColor, #rgba, skew, gradientTransform and stroke-miterlimit are
+// understood, and everything that is not is an error instead of being skipped. An app icon (icon.svg) is read without it.
+export interface ParseOptions { file?: string; strict?: boolean }
+
+// Limits of the strict reading.
+const MAX_BYTES = 256 * 1024;
+const MAX_DEPTH = 32;
+const MAX_COMMANDS = 20000;
+const MAX_SHAPES = 2000;
+const MAX_STOPS = 64;
+const MAX_NUMBER = 1e6;
 
 const SUPPORTED_ELEMENTS = ['svg', 'g', 'defs', 'linearGradient', 'radialGradient', 'stop', 'rect', 'circle', 'ellipse', 'path', 'polygon'];
 const IGNORED_ELEMENTS = ['title', 'desc'];
@@ -52,7 +64,7 @@ function decodeEntities(s: string): string {
   });
 }
 
-function parseXml(src: string, fail: (line: number, col: number, msg: string) => never): XmlNode {
+function parseXml(src: string, fail: (line: number, col: number, msg: string) => never, strict: boolean): XmlNode {
   let pos = 0, line = 1, lineStart = 0;
   const here = () => ({ line, col: pos - lineStart + 1 });
   const advanceTo = (end: number) => {
@@ -67,15 +79,35 @@ function parseXml(src: string, fail: (line: number, col: number, msg: string) =>
   const root: XmlNode = { name: '#document', attrs: new Map(), children: [], line: 1, col: 1 };
   const stack: XmlNode[] = [root];
 
+  // Text is only meaningful inside <title> and <desc>, which are not drawn.
+  const checkText = (end: number) => {
+    const text = src.slice(pos, end);
+    const found = /\S/.exec(pos === 0 ? text.replace(/^\uFEFF/, ' ') : text);
+    if (!found || IGNORED_ELEMENTS.includes(stack[stack.length - 1].name)) return;
+    advanceTo(pos + found.index);
+    const at = here();
+    fail(at.line, at.col, 'unexpected text');
+  };
+
   while (pos < src.length) {
     const lt = src.indexOf('<', pos);
+    if (strict) checkText(lt < 0 ? src.length : lt);
     if (lt < 0) break;
     advanceTo(lt);
     const at = here();
     if (src.startsWith('<!--', pos)) { skipPast('-->', 'comment'); continue; }
-    if (src.startsWith('<![CDATA[', pos)) { skipPast(']]>', 'CDATA section'); continue; }
-    if (src.startsWith('<?', pos)) { skipPast('?>', 'processing instruction'); continue; }
+    if (src.startsWith('<![CDATA[', pos)) {
+      if (strict) fail(at.line, at.col, 'CDATA sections are not supported');
+      skipPast(']]>', 'CDATA section');
+      continue;
+    }
+    if (src.startsWith('<?', pos)) {
+      if (strict && !/^<\?xml[\s?]/.test(src.slice(pos, pos + 6))) fail(at.line, at.col, 'a processing instruction other than the XML declaration is not supported');
+      skipPast('?>', 'processing instruction');
+      continue;
+    }
     if (src.startsWith('<!', pos)) {
+      if (strict) fail(at.line, at.col, 'DOCTYPE and entity declarations are not allowed');
       // DOCTYPE, possibly with an internal subset in [...]
       let depth = 0, i = pos + 2;
       for (; i < src.length; i++) {
@@ -100,6 +132,8 @@ function parseXml(src: string, fail: (line: number, col: number, msg: string) =>
     const nameMatch = /^<([^\s/>]+)/.exec(src.slice(pos, pos + 256));
     if (!nameMatch) fail(at.line, at.col, 'malformed tag');
     const node: XmlNode = { name: nameMatch[1], attrs: new Map(), children: [], line: at.line, col: at.col };
+    if (strict && stack.length === 1 && root.children.length > 0) fail(at.line, at.col, 'a file can have only one root element');
+    if (strict && stack.length > MAX_DEPTH) fail(at.line, at.col, `elements are nested too deeply (at most ${MAX_DEPTH})`);
     advanceTo(pos + nameMatch[0].length);
     for (;;) {
       const ws = /^\s*/.exec(src.slice(pos, pos + 4096))![0];
@@ -107,8 +141,13 @@ function parseXml(src: string, fail: (line: number, col: number, msg: string) =>
       const p = here();
       if (src.startsWith('/>', pos)) { advanceTo(pos + 2); stack[stack.length - 1].children.push(node); break; }
       if (src[pos] === '>') { advanceTo(pos + 1); stack[stack.length - 1].children.push(node); stack.push(node); break; }
-      const am = /^([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)')/.exec(src.slice(pos, pos + 65536));
+      const am = /^([^\s=/>]+)\s*=\s*("([^"]*)"|'([^']*)')/.exec(src.slice(pos, pos + MAX_BYTES));
       if (!am) fail(p.line, p.col, `malformed attribute in <${node.name}>`);
+      if (strict) {
+        if (node.attrs.has(am[1])) fail(p.line, p.col, `duplicate attribute ${am[1]} in <${node.name}>`);
+        const unknown = (am[3] ?? am[4]).replace(/&(#x[0-9a-fA-F]{1,6}|#\d{1,7}|amp|lt|gt|quot|apos);/g, '').match(/&[^;\s]*;?/);
+        if (unknown) fail(p.line, p.col, `unknown entity ${unknown[0]}`);
+      }
       node.attrs.set(am[1], { value: decodeEntities(am[3] ?? am[4]), line: p.line, col: p.col });
       advanceTo(pos + am[0].length);
     }
@@ -137,11 +176,16 @@ const NAMED_COLORS: Record<string, [number, number, number]> = {
   salmon: [250, 128, 114], turquoise: [64, 224, 208], limegreen: [50, 205, 50], forestgreen: [34, 139, 34],
 };
 
-function parseColor(value: string): Rgba | null {
+function parseColor(value: string, strict = false): Rgba | null {
   const v = value.trim().toLowerCase();
   if (v === 'transparent') return [0, 0, 0, 0];
   const named = NAMED_COLORS[v];
   if (named) return [named[0], named[1], named[2], 1];
+  const short = strict && /^#([0-9a-f]{4})$/.exec(v);
+  if (short) {
+    const [r, g, b, a] = [...short[1]].map((c) => parseInt(c + c, 16));
+    return [r, g, b, a / 255];
+  }
   let m = /^#([0-9a-f]{3})$/.exec(v);
   if (m) return [...m[1]].map((c) => parseInt(c + c, 16)).concat(1) as Rgba;
   m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(v);
@@ -178,11 +222,12 @@ const GEOMETRY_ATTRS: Record<string, string[]> = {
   stop: ['offset'],
 };
 const SHAPES = ['rect', 'circle', 'ellipse', 'path', 'polygon'];
+const NOT_NEGATIVE = ['width', 'height', 'r', 'rx', 'ry'];
 const IGNORED_ATTR = /^(xmlns(:.*)?|xml:.*|id|class|version|data-.*|aria-.*|role|focusable)$/;
 
 interface Style {
   fill: Paint; stroke: Paint; fillOpacity: number; strokeOpacity: number; strokeWidth: number;
-  lineCap: SvgShape['lineCap']; lineJoin: SvgShape['lineJoin']; fillRule: SvgShape['fillRule'];
+  lineCap: SvgShape['lineCap']; lineJoin: SvgShape['lineJoin']; fillRule: SvgShape['fillRule']; miterLimit?: number;
 }
 const DEFAULT_STYLE: Style = {
   fill: { type: 'color', color: [0, 0, 0, 1] }, stroke: { type: 'none' }, fillOpacity: 1, strokeOpacity: 1, strokeWidth: 1,
@@ -191,12 +236,15 @@ const DEFAULT_STYLE: Style = {
 
 export function parseSvg(source: string, options: ParseOptions = {}): SvgDocument {
   const file = options.file ?? 'icon.svg';
+  const strict = options.strict === true;
   const fail = (line: number, col: number, msg: string): never => {
     throw new SvgError(`${file}:${line}:${col}: ${msg}`);
   };
   const failAt = (n: { line: number; col: number }, msg: string): never => fail(n.line, n.col, msg);
 
-  const tree = parseXml(source, fail);
+  if (strict && Buffer.byteLength(source) > MAX_BYTES) fail(1, 1, `the file is too large (at most ${MAX_BYTES / 1024} KiB)`);
+  const tree = parseXml(source, fail, strict);
+  const inRange = (n: number): boolean => !strict || (Number.isFinite(n) && Math.abs(n) <= MAX_NUMBER);
   const rootEl = tree.children[0];
   if (!rootEl) fail(1, 1, 'empty document');
   if (rootEl.name !== 'svg') failAt(rootEl, `root element must be <svg>, found <${rootEl.name}>`);
@@ -206,7 +254,10 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
     if (!a) return fallback;
     const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px)?\s*$/i.exec(a.value);
     if (!m) return failAt(a, `invalid ${name} "${a.value}" on <${el.name}>`);
-    return parseFloat(m[1]);
+    const n = parseFloat(m[1]);
+    if (!inRange(n)) failAt(a, `${name} "${a.value}" on <${el.name}> is out of range`);
+    if (n < 0 && strict && NOT_NEGATIVE.includes(name)) failAt(a, `${name} cannot be negative on <${el.name}>`);
+    return n;
   };
 
   // Validate attributes of an element and return its effective property map (attributes, then style).
@@ -218,7 +269,7 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
         if (el.name === 'svg' || el.name === 'defs' || el.name === 'stop' || el.name.endsWith('Gradient')) failAt(a, `unsupported attribute ${name} on <${el.name}>`);
         continue;
       }
-      if (STYLE_PROPS.has(name) || GEOMETRY_ATTRS[el.name]?.includes(name) || IGNORED_ATTR.test(name)) {
+      if (STYLE_PROPS.has(name) || GEOMETRY_ATTRS[el.name]?.includes(name) || IGNORED_ATTR.test(name) || (strict && name === 'gradientTransform' && el.name === 'linearGradient')) {
         if (STYLE_PROPS.has(name)) props.set(name, a);
         continue;
       }
@@ -243,9 +294,11 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
     const vb = el.attrs.get('viewBox');
     const w = el.attrs.has('width') ? num(el, 'width', 0) : 0;
     const h = el.attrs.has('height') ? num(el, 'height', 0) : 0;
+    const ratio = el.attrs.get('preserveAspectRatio');
+    if (strict && ratio && !/^\s*xMidYMid(\s+meet)?\s*$/.test(ratio.value)) failAt(ratio, `unsupported preserveAspectRatio "${ratio.value}" (only xMidYMid meet)`);
     if (vb) {
       const n = vb.value.trim().split(/[\s,]+/).map(Number);
-      if (n.length !== 4 || n.some((v) => !Number.isFinite(v)) || n[2] <= 0 || n[3] <= 0) failAt(vb, `invalid viewBox "${vb.value}" on <svg>`);
+      if (n.length !== 4 || n.some((v) => !Number.isFinite(v) || !inRange(v)) || n[2] <= 0 || n[3] <= 0) failAt(vb, `invalid viewBox "${vb.value}" on <svg>`);
       return { x: n[0], y: n[1], width: n[2], height: n[3] };
     }
     if (!(w > 0 && h > 0)) failAt(el, '<svg> needs a viewBox or width and height');
@@ -253,6 +306,7 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
   }
 
   const shapes: SvgShape[] = [];
+  let commands = 0;
 
   const walk = (el: XmlNode, style: Style, opacity: number, matrix: Matrix) => {
     for (const child of el.children) {
@@ -262,11 +316,20 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
       }
       if (child.name === 'g') {
         const { style: s, opacity: o } = inherit(child, style, opacity);
+        const before = shapes.length;
         walk(child, s, o, multiply(matrix, readTransform(child)));
+        checkGroupOpacity(child, before);
       } else if (SHAPES.includes(child.name)) {
+        const inner = strict ? child.children.find((c) => !IGNORED_ELEMENTS.includes(c.name)) : undefined;
+        if (inner) failAt(inner, `<${child.name}> cannot have children`);
         const { style: s, opacity: o } = inherit(child, style, opacity);
         const geom = buildGeometry(child);
-        if (geom) shapes.push(makeShape(geom, s, o, multiply(matrix, readTransform(child))));
+        const before = shapes.length;
+        const own = multiply(matrix, readTransform(child));
+        if (strict && s.stroke.type !== 'none' && s.strokeWidth > 0 && !keepsShapes(own)) failAt(child, `a stroke cannot be scaled unevenly or skewed (on <${child.name}>)`);
+        if (geom) shapes.push(makeShape(geom, s, o, own));
+        if (shapes.length > MAX_SHAPES && strict) failAt(child, `too many shapes (at most ${MAX_SHAPES})`);
+        checkGroupOpacity(child, before);
       } else if (child.name === 'defs') {
         readProps(child);
         for (const d of child.children) {
@@ -279,6 +342,15 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
         }
       }
     }
+  };
+
+  // Opacity applies to the element as a whole; forge only multiplies it into each paint, which is the same for one paint.
+  const checkGroupOpacity = (el: XmlNode, from: number) => {
+    if (!strict) return;
+    const props = readProps(el);
+    if (!props.has('opacity') || Number(props.get('opacity')!.value) >= 1) return;
+    const paints = shapes.slice(from).reduce((n, s) => n + (s.fill.type !== 'none' ? 1 : 0) + (s.stroke.type !== 'none' && s.strokeWidth > 0 ? 1 : 0), 0);
+    if (paints > 1) failAt(el, `opacity over more than one paint is not supported on <${el.name}> (use fill-opacity and stroke-opacity)`);
   };
 
   const inherit = (el: XmlNode, parent: Style, parentOpacity: number): { style: Style; opacity: number } => {
@@ -305,12 +377,19 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
           const m = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))(px)?\s*$/.exec(a.value);
           if (!m) failAt(a, `invalid stroke-width "${a.value}" on <${el.name}>`);
           s.strokeWidth = parseFloat(m![1]);
+          if (strict && !inRange(s.strokeWidth)) failAt(a, `stroke-width "${a.value}" on <${el.name}> is out of range`);
+          if (strict && s.strokeWidth < 0) failAt(a, `stroke-width cannot be negative on <${el.name}>`);
           break;
         }
         case 'stroke-linecap': s.lineCap = oneOf(a, name, ['butt', 'round', 'square']); break;
         case 'stroke-linejoin': s.lineJoin = oneOf(a, name, ['miter', 'round', 'bevel']); break;
         case 'fill-rule': s.fillRule = oneOf(a, name, ['nonzero', 'evenodd']); break;
-        default: break; // stroke-miterlimit, stop-*: accepted, handled elsewhere
+        case 'stroke-miterlimit':
+          if (!strict) break;
+          if (!(Number(a.value) >= 1) || !inRange(Number(a.value))) failAt(a, `invalid stroke-miterlimit "${a.value}" on <${el.name}>`);
+          s.miterLimit = Number(a.value);
+          break;
+        default: break; // stop-*: accepted, handled elsewhere
       }
     }
     return { style: s, opacity };
@@ -319,13 +398,15 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
   const resolvePaint = (el: XmlNode, name: string, a: Attr): Paint => {
     const v = a.value.trim();
     if (v === 'none') return { type: 'none' };
+    if (strict && v.toLowerCase() === 'currentcolor') return { type: 'current' };
+    if (strict && /^url\(/.test(v) && !/^url\(\s*#/.test(v)) failAt(a, `external reference "${v}" in ${name} on <${el.name}> (only url(#id) is allowed)`);
     const ref = /^url\(\s*#([^)\s]+)\s*\)$/.exec(v);
     if (ref) {
       const g = gradients.get(ref[1]);
       if (!g) failAt(a, `unknown paint server #${ref[1]} in ${name} on <${el.name}>`);
       return g!;
     }
-    const color = parseColor(v);
+    const color = parseColor(v, strict);
     if (!color) failAt(a, `invalid ${name} "${a.value}" on <${el.name}>`);
     return { type: 'color', color: color! };
   };
@@ -366,17 +447,21 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
       }
       offset = Math.max(stops.length ? stops[stops.length - 1].offset : 0, Math.min(1, Math.max(0, offset)));
       const colorAttr = props.get('stop-color');
-      const color: Rgba = colorAttr ? ((parseColor(colorAttr.value) ?? failAt(colorAttr, `invalid stop-color "${colorAttr.value}" on <stop>`)) as Rgba) : [0, 0, 0, 1];
+      const color: Rgba = colorAttr ? ((parseColor(colorAttr.value, strict) ?? failAt(colorAttr, `invalid stop-color "${colorAttr.value}" on <stop>`)) as Rgba) : [0, 0, 0, 1];
       const opAttr = props.get('stop-opacity');
       const op = opAttr ? Number(opAttr.value) : 1;
       if (!Number.isFinite(op)) failAt(opAttr!, `invalid stop-opacity "${opAttr!.value}" on <stop>`);
       stops.push({ offset, color: [color[0], color[1], color[2], color[3] * Math.max(0, Math.min(1, op))] });
     }
+    if (strict && stops.length > MAX_STOPS) failAt(el, `too many gradient stops (at most ${MAX_STOPS})`);
     if (stops.length === 0) return { type: 'none' };
     if (stops.length === 1) return { type: 'color', color: stops[0].color };
+    if (strict && el.name === 'radialGradient') failAt(el, 'radialGradient is not supported in interface icons yet');
     if (el.name === 'linearGradient') {
+      const transform = el.attrs.get('gradientTransform');
       return {
         type: 'linear', units, stops,
+        ...(transform ? { transform: parseTransform(transform.value, (msg) => failAt(transform, msg), el.name, strict) } : {}),
         x1: percentOrNumber(el, 'x1', 0, units, w), y1: percentOrNumber(el, 'y1', 0, units, h),
         x2: percentOrNumber(el, 'x2', bbox ? 1 : w, units, w), y2: percentOrNumber(el, 'y2', 0, units, h),
       };
@@ -399,6 +484,16 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
       }
     }
   };
+  if (strict) {
+    const ids = new Set<string>();
+    const checkIds = (el: XmlNode) => {
+      const id = el.attrs.get('id');
+      if (id && ids.has(id.value)) failAt(id, `duplicate id "${id.value}"`);
+      if (id) ids.add(id.value);
+      el.children.forEach(checkIds);
+    };
+    checkIds(rootEl);
+  }
   collectGradients(rootEl);
 
   const buildGeometry = (el: XmlNode): { subpaths: Subpath[]; bbox: Box } | null => {
@@ -430,11 +525,16 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
       case 'path': {
         const a = el.attrs.get('d');
         if (!a) return null;
-        return parsePath(a.value, (msg) => failAt(a, msg));
+        return parsePath(a.value, (msg) => failAt(a, msg), strict ? (n) => {
+          commands += n;
+          if (commands > MAX_COMMANDS) failAt(a, `too many path commands (at most ${MAX_COMMANDS})`);
+        } : undefined);
       }
       case 'polygon': {
         const a = el.attrs.get('points');
         const n = (a?.value ?? '').trim().split(/[\s,]+/).filter(Boolean).map(Number);
+        if (n.length > 2 * MAX_COMMANDS && strict) failAt(a ?? el, `too many path commands (at most ${MAX_COMMANDS})`);
+        if (strict && n.some((v) => !inRange(v))) failAt(a ?? el, 'a point of <polygon> is out of range');
         if (n.some((v) => !Number.isFinite(v)) || n.length % 2 !== 0) failAt(a ?? el, `invalid points "${a?.value ?? ''}" on <polygon>`);
         if (n.length < 4) return null;
         const segs: Segment[] = [];
@@ -448,14 +548,14 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
 
   const readTransform = (el: XmlNode): Matrix => {
     const a = el.attrs.get('transform');
-    return a ? parseTransform(a.value, (msg) => failAt(a, msg), el.name) : [1, 0, 0, 1, 0, 0];
+    return a ? parseTransform(a.value, (msg) => failAt(a, msg), el.name, strict) : [1, 0, 0, 1, 0, 0];
   };
 
   const makeShape = (geom: { subpaths: Subpath[]; bbox: Box }, s: Style, opacity: number, matrix: Matrix): SvgShape => {
     return {
       subpaths: geom.subpaths, matrix, bbox: geom.bbox,
       fill: s.fill, stroke: s.stroke, fillOpacity: s.fillOpacity, strokeOpacity: s.strokeOpacity,
-      strokeWidth: s.strokeWidth, lineCap: s.lineCap, lineJoin: s.lineJoin, fillRule: s.fillRule, opacity,
+      ...(s.miterLimit === undefined ? {} : { miterLimit: s.miterLimit }), strokeWidth: s.strokeWidth, lineCap: s.lineCap, lineJoin: s.lineJoin, fillRule: s.fillRule, opacity,
     };
   };
 
@@ -463,6 +563,12 @@ export function parseSvg(source: string, options: ParseOptions = {}): SvgDocumen
   walk(rootEl, rootStyle, rootOpacity, [1, 0, 0, 1, 0, 0]);
 
   return { width: viewBox.width, height: viewBox.height, viewBox, shapes };
+}
+
+// Whether a matrix only moves, turns, mirrors and scales evenly, so that a line width stays a width.
+function keepsShapes([a, b, c, d]: Matrix): boolean {
+  const size = a * a + b * b + c * c + d * d;
+  return Math.abs(a * c + b * d) <= size * 1e-6 && Math.abs(a * a + b * b - c * c - d * d) <= size * 1e-6;
 }
 
 // ---------------------------------------------------------------- geometry helpers
@@ -525,7 +631,7 @@ function boundsOf(subpaths: Subpath[]): Box {
 
 // ---------------------------------------------------------------- transforms
 
-function parseTransform(value: string, fail: (msg: string) => never, elName: string): Matrix {
+function parseTransform(value: string, fail: (msg: string) => never, elName: string, strict: boolean): Matrix {
   const invalid = () => fail(`invalid transform "${value}" on <${elName}>`);
   const re = /\s*([a-zA-Z]+)\s*\(([^)]*)\)\s*,?/y;
   let result: Matrix = [1, 0, 0, 1, 0, 0];
@@ -538,7 +644,7 @@ function parseTransform(value: string, fail: (msg: string) => never, elName: str
     if (!m) return invalid();
     pos = re.lastIndex;
     const args = m[2].trim().split(/[\s,]+/).filter(Boolean).map(Number);
-    if (args.some((n) => !Number.isFinite(n))) return invalid();
+    if (args.some((n) => !Number.isFinite(n) || (strict && Math.abs(n) > MAX_NUMBER))) return invalid();
     const [a = 0, b, c, d, e, f] = args;
     let t: Matrix;
     switch (m[1]) {
@@ -549,6 +655,14 @@ function parseTransform(value: string, fail: (msg: string) => never, elName: str
         const r = (a * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
         const rot: Matrix = [cos, sin, -sin, cos, 0, 0];
         t = args.length === 3 ? multiply(multiply([1, 0, 0, 1, b!, c!], rot), [1, 0, 0, 1, -b!, -c!]) : rot;
+        break;
+      }
+      case 'skewX':
+      case 'skewY': {
+        if (!strict) return fail(`unsupported transform function ${m[1]} on <${elName}> (supported: translate, scale, rotate, matrix)`);
+        if (args.length !== 1) return invalid();
+        const k = Math.tan((a * Math.PI) / 180);
+        t = m[1] === 'skewX' ? [1, 0, k, 1, 0, 0] : [1, k, 0, 1, 0, 0];
         break;
       }
       case 'matrix': if (args.length !== 6) return invalid(); t = [a, b!, c!, d!, e!, f!]; break;
@@ -563,7 +677,8 @@ function parseTransform(value: string, fail: (msg: string) => never, elName: str
 
 const ARG_COUNT: Record<string, number> = { M: 2, L: 2, H: 1, V: 1, C: 6, S: 4, Q: 4, T: 2, A: 7, Z: 0 };
 
-function parsePath(d: string, fail: (msg: string) => never): Subpath[] {
+// `limit` (strict reading) is told of every command read and checks that numbers stay in range.
+function parsePath(d: string, fail: (msg: string) => never, limit?: (commands: number) => void): Subpath[] {
   const bad = () => fail(`invalid path data in d="${d}"`);
   const numRe = /[\s,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/y;
   const flagRe = /[\s,]*([01])/y;
@@ -573,7 +688,9 @@ function parsePath(d: string, fail: (msg: string) => never): Subpath[] {
     const m = numRe.exec(d);
     if (!m) return bad();
     i = numRe.lastIndex;
-    return parseFloat(m[1]);
+    const n = parseFloat(m[1]);
+    if (limit && !(Math.abs(n) <= MAX_NUMBER)) fail(`the number ${m[1]} in a path is out of range`);
+    return n;
   };
   const readFlag = (): number => {
     flagRe.lastIndex = i;
@@ -620,6 +737,7 @@ function parsePath(d: string, fail: (msg: string) => never): Subpath[] {
     // One or more argument groups for the same command letter.
     let firstGroup = true;
     do {
+      limit?.(1);
       const ox = rel ? cx : 0, oy = rel ? cy : 0;
       let prevCubic = lastCubic, prevQuad = lastQuad;
       lastCubic = lastQuad = null;
