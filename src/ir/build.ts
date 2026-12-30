@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { State, registeredStates, traceHandler } from './state.ts';
+import { State, registeredStates, traceHandler, opening } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
 
@@ -28,6 +28,9 @@ const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'select', 'p
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
 }
+
+// Printable ASCII only, so it goes into the generated sources and to the system exactly as written.
+const LINK_PATTERN = /^https:\/\/[A-Za-z0-9][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*$/;
 
 // `icons` lists the .svg files the IR refers to by number (Node.icon); the caller reads them into Ir.icons.
 export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?: string[] } {
@@ -158,7 +161,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   };
 
   const toNode = (vnode: VNode, isRoot: boolean, parent?: Node['kind']): Node => {
-    const kind = vnode.type as Node['kind'];
+    // <link href> is a button that looks like a link: it keeps everything a button does.
+    const isLink = vnode.type === 'link';
+    const kind = (isLink ? 'button' : vnode.type) as Node['kind'];
     const props = vnode.props ?? {};
     const loc = (props['forge:loc'] as Loc | undefined) ?? [0, 0];
     const index = preorder++;
@@ -175,6 +180,12 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       return node;
     }
     if (kind === 'window' && !isRoot) at(loc, '<window> can only be the root element');
+    if (isLink) {
+      const href = props.href;
+      if (typeof href !== 'string' || !LINK_PATTERN.test(href)) at(loc, '<link> href must be an https:// address written as is, e.g. href="https://example.com/"');
+      else if (props.onClick !== undefined) at(loc, '<link> cannot have onClick: it opens its href');
+      else node.link = href;
+    } else if (props.href !== undefined) at(loc, 'href is only supported on <link>');
     if (typeof props.id === 'string') checkId(props.id, loc);
     if (kind === 'steps' && parent !== 'window') at(loc, '<steps> must be a direct child of the root <window>');
     if (kind === 'step') {
@@ -225,6 +236,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (typeof props.onClick === 'function') node.on = { click: handlerFor(props.onClick as Handler) };
       else at(loc, 'onClick must be a function');
     }
+    if (node.link !== undefined) node.on = { click: handlerFor(opening(node.link)) };
     if (kind === 'select') {
       if (props.language !== true) at(loc, '<select> is only supported with the language attribute in v1');
       else if (vnode.children.length > 0) at(loc, '<select language> cannot have children: the options are the available languages');

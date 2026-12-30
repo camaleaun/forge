@@ -317,6 +317,7 @@ class Emitter {
       this.iconButton(node, v, bound);
     }
     if (node.primary) this.emit(`gtk_widget_add_css_class(${v}, "suggested-action");`);
+    if (node.link !== undefined) this.emit(`gtk_widget_add_css_class(${v}, "link");`);
     if (node.primary && !this.steps) this.late.push(`gtk_window_set_default_widget(GTK_WINDOW(window), ${v});`);
     if (node.cancel && !this.steps) this.late.push(`g_surface.set_cancel(${v});`);
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.bind_download_button(${v});`);

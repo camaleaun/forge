@@ -1,5 +1,5 @@
 // Generated Windows apps, built with the generated CMakeLists.txt and driven through their real windows.
-import { resizeIr, wrapIr } from './resize-irs.ts';
+import { linkIr, resizeIr, wrapIr } from './resize-irs.ts';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -100,6 +100,7 @@ describe('given generated Windows apps', { skip }, () => {
   let failed = '';
   let colored = '';
   let wrapped = '';
+  let linked = '';
   let everything = '';
   let resizing = '';
 
@@ -108,7 +109,7 @@ describe('given generated Windows apps', { skip }, () => {
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
@@ -121,6 +122,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('wrapped', wrapIr()),
       build('everything', everythingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('resizing', resizeIr()),
+      build('linked', linkIr()),
     ]);
   });
   after(() => {
@@ -269,6 +271,14 @@ describe('given generated Windows apps', { skip }, () => {
     const lines = await app.drive('dump');
     assert.deepEqual(lines.slice(2).map((line) => line.split(' ').slice(1, 5).join(' ')), ['404 402 85 24', '501 402 85 24']);
     app.stop();
+  });
+
+  it('when an app has a link, then it builds and shows it as a button that forge draws', async () => {
+    const app = open(linked);
+    const dump = await app.drive('dump');
+    assert.ok(dump.some((line) => /^Button .* Project page$/.test(line)), dump.join('\n'));
+    app.stop();
+    await app.exit;
   });
 
   it('when a text wraps, then it fits the window in several lines and the next one moves down', async () => {

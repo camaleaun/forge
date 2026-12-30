@@ -1,7 +1,7 @@
 import type { Ir, Node } from '../ir/types.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
-export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean };
+export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean };
 
 export function stepIds(ir: Ir): string[] {
   const ids: string[] = [];
@@ -15,9 +15,10 @@ export function stepIds(ir: Ir): string[] {
 
 // Only the navigation the handlers use is declared, so an app without it carries no extra code.
 export function navigationUsed(ir: Ir): Navigation {
-  const used: Navigation = { next: false, back: false, step: false, quit: false };
+  const used: Navigation = { next: false, back: false, step: false, quit: false, open: false };
   for (const effect of ir.handlers.flatMap((handler) => handler.effects)) {
     if (effect.op === 'quit') used.quit = true;
+    else if (effect.op === 'open') used.open = true;
     else if (effect.op === 'go') {
       if (effect.to === 'next') used.next = true;
       else if (effect.to === 'back') used.back = true;
@@ -77,6 +78,10 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
   if (used.back) members.push('  void go_back() override { show(current_ > 0 ? current_ - 1 : 0); }');
   if (used.step) members.push('  void go_step(StepId id) override { show(static_cast<std::size_t>(id)); }');
   if (used.quit) members.push(`  void quit() override { ${quit} }`);
+  if (used.open) {
+    const open = mac ? '[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url]]];' : 'g_app_info_launch_default_for_uri(url, nullptr, nullptr);';
+    members.push(`  void open_url(const char* url) override { ${open} }`);
+  }
   if (members.length === 0) return '';
   const fields: string[] = [];
   if (hasSteps) {

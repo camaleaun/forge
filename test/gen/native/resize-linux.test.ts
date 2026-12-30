@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT } from '../helpers.ts';
-import { resizeIr, stretchIr, wrapIr } from './resize-irs.ts';
+import { linkIr, resizeIr, stretchIr, wrapIr } from './resize-irs.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', '--libs', 'gtk4'], { encoding: 'utf8' });
@@ -94,4 +94,12 @@ describe('given a GTK window with a paragraph that wraps', { skip: !canRun && SK
       assert.equal(Number(second.split(',')[1]), 10 + height + 8, context);
     });
   }
+});
+
+describe('given a GTK window with a link', { skip: !canRun && SKIP }, () => {
+  it('when it is built and opened, then it compiles without warnings and the link has a place', () => {
+    const built = build(linkIr());
+    dirs.push(built.dir);
+    assert.match(frames(built.binary, 'gtk')[0], /^320x\d+ 10,10,\d+,\d+$/);
+  });
 });

@@ -23,6 +23,7 @@ export function everythingIr(): Ir {
             download,
             node('progress', 'half', { progress: { value: 0.5 } }),
             button('next', 'Next', 'next', { primary: true }),
+            button('site', 'Project page', 'site', { link: 'https://example.com/' }),
           ],
         }),
         node('step', 'second', {
@@ -38,6 +39,7 @@ export function everythingIr(): Ir {
       ],
     }),
   ];
+  ir.handlers.push({ id: 'site', effects: [{ op: 'open', url: 'https://example.com/' }] });
   ir.handlers.push({ id: 'next', effects: [{ op: 'go', to: 'next' }] }, { id: 'back', effects: [{ op: 'go', to: 'back' }] });
   return ir;
 }

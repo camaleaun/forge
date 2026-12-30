@@ -38,6 +38,7 @@ describe('given the features of a Windows window', () => {
     ['a child that grows only inside @media', inMedia({ flex: 1 }), ['variants', 'grow']],
     ['justify-content', withNode({ style: { justifyContent: 'center' } }), ['justify']],
     ['a text that wraps', withNode({ style: { whiteSpace: 'normal' } }, 'text'), ['wrap']],
+    ['a link', withNode({ link: 'https://example.com/' }, 'button'), ['customButton', 'link']],
     ['any @media rule', inMedia({ gap: 4 }), ['variants']],
   ];
   for (const [name, ir, features] of cases) {
@@ -59,7 +60,7 @@ describe('given the features of a Windows window', () => {
     const defines = /target_compile_definitions\(hello PRIVATE (.*)\)/.exec(cmake)![1].split(' ').filter((define) => define.startsWith('FORGE_HAS_'));
     assert.deepEqual(defines, [
       'FORGE_HAS_SELECT=1', 'FORGE_HAS_PROGRESS=1', 'FORGE_HAS_STEPS=0', 'FORGE_HAS_MENU=1', 'FORGE_HAS_CUSTOM_BUTTON=0', 'FORGE_HAS_VARIANTS=0',
-      'FORGE_HAS_BACKGROUND=0', 'FORGE_HAS_JUSTIFY=0', 'FORGE_HAS_GROW=0', 'FORGE_HAS_WRAP=0',
+      'FORGE_HAS_BACKGROUND=0', 'FORGE_HAS_JUSTIFY=0', 'FORGE_HAS_GROW=0', 'FORGE_HAS_WRAP=0', 'FORGE_HAS_LINK=0',
     ]);
   });
 

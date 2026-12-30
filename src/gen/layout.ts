@@ -33,6 +33,7 @@ export type LayoutNode = {
   disabledDuringDownload?: boolean;
   when?: Node['when'];  // shown only while the language download has failed
   wrap?: boolean;       // white-space: normal
+  link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
   kind: 'box' | 'text' | 'button' | 'select' | 'progress' | 'icon';
@@ -207,6 +208,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (result.role !== undefined) result.grow = true;
   if (node.disabledDuringDownload) result.disabledDuringDownload = true;
   if (node.when) result.when = node.when;
+  if (node.link !== undefined) result.link = node.link;
   if (node.style.whiteSpace === 'normal') result.wrap = true;
   if (node.primary) result.primary = true;
   if (node.cancel) result.cancel = true;

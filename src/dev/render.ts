@@ -170,6 +170,7 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       return `<progress${attrs}${bound}${extra}${style}></progress>`;
     }
     case 'button': {
+      if (node.link !== undefined) return `<a${attrs} href="${esc(node.link)}" target="_blank" rel="noopener noreferrer"${bound}${style}>${text}</a>`;
       const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : '';
       const waits = node.disabledDuringDownload ? ' data-waits-download' : '';
       const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '');

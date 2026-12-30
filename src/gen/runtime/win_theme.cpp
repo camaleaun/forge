@@ -71,6 +71,7 @@ COLORREF color(int index) {
     case COLOR_GRAYTEXT: return RGB(0x9d, 0x9d, 0x9d);
     case COLOR_BTNSHADOW: return RGB(0x4a, 0x4a, 0x4a);
     case COLOR_MENUHILIGHT: return RGB(0x3d, 0x3d, 0x3d);
+    case COLOR_HOTLIGHT: return RGB(0x99, 0xeb, 0xff);
     default: return RGB(0x20, 0x20, 0x20);  // COLOR_3DFACE
   }
 }

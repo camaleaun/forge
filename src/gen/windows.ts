@@ -140,6 +140,7 @@ class Emitter {
     if (node.primary) this.emit(`${v}->primary = true;`);
     if (node.cancel) this.emit(`${v}->cancel = true;`);
     if (isCustomButton(node)) this.emit(`${v}->custom = true;`);
+    if (node.link !== undefined) this.emit(`${v}->link = true;`);
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.add_waiting_button(${v});`);
   }
 

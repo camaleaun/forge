@@ -48,3 +48,14 @@ export function wrapIr(align: 'start' | 'center' | 'stretch' = 'start'): Ir {
   ];
   return ir;
 }
+
+// A window with one link.
+export function linkIr(): Ir {
+  const ir = helloIr();
+  ir.root.style = { width: 320, height: 200, padding: [10, 10, 10, 10], alignItems: 'start' };
+  ir.root.variants = [{ query: { minWidth: 2000 }, style: { gap: 9 } }];
+  ir.root.children = [node('button', 'link', { content: { kind: 'literal', value: 'Project page' }, link: 'https://example.com/', on: { click: 'open_0' } })];
+  ir.handlers = [{ id: 'open_0', effects: [{ op: 'open', url: 'https://example.com/' }] }];
+  ir.commands = [];
+  return ir;
+}

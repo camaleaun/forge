@@ -600,9 +600,15 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   COLORREF face = theme::color(COLOR_BTNFACE);
 #endif
   if (draw.itemState & ODS_SELECTED) face = over(rgba(0x00000030), face);
+#if FORGE_HAS_LINK
+  if (widget->link) face = behind;  // a link has no face of its own
+#endif
   fill(draw.hDC, area, face, scaled(widget->now.radius));
   SetBkMode(draw.hDC, TRANSPARENT);
-  const COLORREF text = widget->now.color.set ? over(widget->now.color, face) : theme::color(COLOR_BTNTEXT);
+  COLORREF text = widget->now.color.set ? over(widget->now.color, face) : theme::color(COLOR_BTNTEXT);
+#if FORGE_HAS_LINK
+  if (widget->link && !widget->now.color.set) text = theme::color(COLOR_HOTLIGHT);
+#endif
   SetTextColor(draw.hDC, draw.itemState & ODS_DISABLED ? theme::color(COLOR_GRAYTEXT) : text);
   const HGDIOBJ previous = SelectObject(draw.hDC, widget->font);
   RECT label = area;
@@ -637,6 +643,16 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   UINT letters = literal_flag(*widget);
   if (!letters && (draw.itemState & ODS_NOACCEL)) letters = DT_HIDEPREFIX;  // underlined only once Alt is used
   DrawTextW(draw.hDC, Wide(widget->text.get()).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | letters);
+#if FORGE_HAS_LINK
+  if (widget->link) {  // the underline, under the words
+    RECT words = label;
+    DrawTextW(draw.hDC, Wide(widget->text.get()).c_str(), -1, &words, DT_CALCRECT | DT_SINGLELINE | letters);
+    const int width = static_cast<int>(words.right - words.left), height = static_cast<int>(words.bottom - words.top);
+    const int left = static_cast<int>(label.left) + std::max(0, (static_cast<int>(label.right - label.left) - width) / 2);
+    const int bottom = static_cast<int>(label.top) + (static_cast<int>(label.bottom - label.top) + height) / 2;
+    fill(draw.hDC, {left, bottom - 1, left + width, bottom - 1 + std::max(1, scaled(1))}, text, 0);
+  }
+#endif
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));

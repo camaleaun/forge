@@ -358,6 +358,7 @@ class Emitter {
     const tag = this.buttonHandlers.length;
     this.buttonHandlers.push(node.handler);
     this.emit(`NSButton* ${v} = [[NSButton alloc] init];`);
+    if (node.link !== undefined) this.emit(`[${v} setBordered:NO];`, `[${v} setContentTintColor:[NSColor linkColor]];`);
     this.emit(`[${v} setBezelStyle:NSBezelStyleRounded];`);
     this.font(node, v);
     this.textVariants(node, v);

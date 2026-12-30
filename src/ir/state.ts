@@ -58,6 +58,11 @@ export function useEnglish(): void {
   record({ op: 'language', action: 'english' });
 }
 
+// The handler of a <link>: opens its address in the browser.
+export function opening(url: string): () => void {
+  return () => record({ op: 'open', url });
+}
+
 // A handler that goes to the <step> with this id (checked at build time).
 export function goTo(id: string): () => void {
   if (typeof id !== 'string' || id === '') throw new Error('goTo() expects a step id, e.g. goTo("hello")');

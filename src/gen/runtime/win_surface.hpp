@@ -130,6 +130,10 @@ class WinSurface : public Surface {
     if (window_.step() > 0) window_.show_step(window_.step() - 1);
   }
   void quit() { window_.close(); }
+#if FORGE_HAS_LINK
+  // Only an https address written in the app's source gets here (see build.ts).
+  void open_url(const char* url) override { ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL); }
+#endif
 
  protected:
   forge::win::Window& window_;

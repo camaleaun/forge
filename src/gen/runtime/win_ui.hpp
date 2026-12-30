@@ -31,6 +31,9 @@
 #ifndef FORGE_HAS_MENU
 #define FORGE_HAS_MENU 1
 #endif
+#ifndef FORGE_HAS_LINK
+#define FORGE_HAS_LINK 1
+#endif
 #ifndef FORGE_HAS_CUSTOM_BUTTON
 #define FORGE_HAS_CUSTOM_BUTTON 1
 #endif
@@ -136,6 +139,9 @@ struct Widget {
   bool primary = false;       // the default button (Enter)
   bool cancel = false;        // answers Escape
 #if FORGE_HAS_CUSTOM_BUTTON
+#if FORGE_HAS_LINK
+  bool link = false;          // a custom button drawn as an underlined link
+#endif
   bool custom = false;        // button: drawn with the CSS colors instead of the system's look
 #endif
 #if FORGE_HAS_PROGRESS

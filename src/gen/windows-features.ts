@@ -6,14 +6,14 @@ import type { I18nGenOptions } from './i18n-options.ts';
 import { languageChoices, layoutOf } from './layout.ts';
 import type { Changes, LayoutNode } from './layout.ts';
 
-export const FEATURES = ['select', 'progress', 'steps', 'menu', 'customButton', 'variants', 'background', 'justify', 'grow', 'wrap'] as const;
+export const FEATURES = ['select', 'progress', 'steps', 'menu', 'customButton', 'variants', 'background', 'justify', 'grow', 'wrap', 'link'] as const;
 export type Feature = (typeof FEATURES)[number];
 export type WindowsFeatures = Record<Feature, boolean>;
 
 // The system draws a button; one with colors or a radius of its own is drawn by forge.
 export function isCustomButton(node: LayoutNode): boolean {
   const colored = (set: Changes): boolean => set.color !== undefined || set.background !== undefined || set.radius !== undefined;
-  return node.kind === 'button' && (colored(node.paint) || (node.variants ?? []).some((variant) => colored(variant.set)));
+  return node.kind === 'button' && (node.link !== undefined || colored(node.paint) || (node.variants ?? []).some((variant) => colored(variant.set)));
 }
 
 export function windowsFeatures(ir: Ir, i18n?: I18nGenOptions): WindowsFeatures {
@@ -40,6 +40,7 @@ export function windowsFeatures(ir: Ir, i18n?: I18nGenOptions): WindowsFeatures 
     justify: some((node) => node.justify !== 'start'),
     grow: some((node) => node.grow || sets(node, 'grow')),
     wrap: some((node) => node.wrap === true),
+    link: some((node) => node.link !== undefined),
   };
 }
 

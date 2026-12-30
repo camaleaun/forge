@@ -121,6 +121,10 @@ import { retryLanguage, useEnglish } from 'forge';
 
 The preview downloads nothing, so it stays hidden there.
 
+### Links
+
+`<link href="https://example.com/">Project page</link>` looks like a link and opens the address in the browser; the app stays as it is. The address is written in the source and must be `https://`. It takes what a button takes except `onClick`; style it with a class.
+
 ### Shortcut letters
 
 In a translatable text, `&` marks the shortcut letter: `<button>&amp;Back</button>` or `"&Back"` shows **Back** with the B underlined on Windows and Linux (Alt+B presses it) and plain **Back** on macOS and in the preview. `&&` is one `&`, and an `&` before a space stays as it is (`Save & quit`). Translators mark their own letter (`&Voltar`); languages that add a Latin letter, as in `(&N)`, show it only where there are shortcuts. Only buttons get the underline for now. `raw()` texts and the values put into `%s` are never read this way.
