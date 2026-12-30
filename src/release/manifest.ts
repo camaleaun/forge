@@ -1,13 +1,13 @@
 export type Asset = { name: string; sha256: string; size: number };
 type File = { url: string; sha256: string; size: number };
-export type PackageKind = 'deb' | 'rpm' | 'snap' | 'appimage' | 'dmg' | 'msi' | 'exe';
+export type PackageKind = 'deb' | 'rpm' | 'snap' | 'appimage' | 'dmg' | 'msi' | 'exe' | 'pkg';
 // Variant files also list the portable archives.
 export type VariantKind = PackageKind | 'zip' | 'tar.gz';
 export type ManifestOptions = { version: string; repo: string; tag: string };
 export type Manifest = {
   version: string;
   platforms: Record<string, File>;
-  // Present only when the release has installable packages (.deb, .rpm, .snap, .AppImage, .dmg, .msi, .exe), per platform.
+  // Present only when the release has installable packages (.deb, .rpm, .snap, .AppImage, .dmg, .msi, .exe, .pkg), per platform.
   packages?: Record<string, Partial<Record<PackageKind, File>>>;
   // Present only when the release has language packs (<app>-<version>-<tag>.lang).
   languages?: Record<string, { url: string; sha256: string; size: number }>;
@@ -19,7 +19,7 @@ export type Manifest = {
 const TAG = '[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*';
 const PLATFORM = '([a-z0-9_]+-[a-z0-9_]+)';
 const VERSION = '(\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.]+)?)';
-const EXTENSIONS = 'zip|tar\\.gz|deb|rpm|snap|AppImage|dmg|msi|exe';
+const EXTENSIONS = 'zip|tar\\.gz|deb|rpm|snap|AppImage|dmg|msi|exe|pkg';
 // With the release version known, a dash inside it (0.4.0-rc.3) or in the platform (darwin-arm64) cannot be mistaken for the tag.
 const KNOWN_FILE = (version: string) => new RegExp(`^.+?-${escapeRegExp(version)}-${PLATFORM}(?:-(${TAG}))?\\.(${EXTENSIONS})$`);
 // Any version: only used to say which version a file was built for.
