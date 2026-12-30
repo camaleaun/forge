@@ -467,6 +467,94 @@ void on_language_selected(GObject* object, GParamSpec*, gpointer) {
 }
 `;
 
+// The Language menu, in the menu bar of the window (forge.i18n.menu). GTK marks the item whose target is the state of the action.
+const MENU_MEMBERS = `  // An item of the Language menu; "" follows the system.
+  void add_menu_language(const char* value, const Text& name) { menu_.push_back({value, name}); }
+  void show_menu(GtkApplication* app, GtkWidget* window) {
+    language_ = g_simple_action_new_stateful("language", G_VARIANT_TYPE_STRING, g_variant_new_string(stored_language().c_str()));
+    g_signal_connect(language_, "activate", G_CALLBACK(+[](GSimpleAction*, GVariant* value, gpointer) { choose_language(g_variant_get_string(value, nullptr)); }), nullptr);
+    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(language_));
+    menu_model_ = g_menu_new();
+    gtk_application_set_menubar(app, G_MENU_MODEL(menu_model_));
+    gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(window), TRUE);
+  }
+
+`;
+const MENU_REFRESH = `    if (menu_model_) {
+      g_simple_action_set_state(language_, g_variant_new_string(stored_language().c_str()));
+      std::vector<std::string> names{render(Text::tr("Language"))};
+      for (const Choice& choice : menu_) names.push_back(render(choice.name) + (!choice.value.empty() && language_offline(choice.value) ? render(Text::tr(" (offline)")) : ""));
+      if (names != menu_shown_) {  // an open menu stays open while a download runs
+        menu_shown_ = names;
+        GMenu* items = g_menu_new();
+        for (std::size_t i = 0; i < menu_.size(); ++i) {
+          GMenuItem* item = g_menu_item_new(names[i + 1].c_str(), nullptr);
+          // An item without a known action is shown disabled.
+          const bool offline = !menu_[i].value.empty() && language_offline(menu_[i].value);
+          g_menu_item_set_action_and_target(item, offline ? "app.offline" : "app.language", "s", menu_[i].value.c_str());
+          g_menu_append_item(items, item);
+          g_object_unref(item);
+        }
+        g_menu_remove_all(menu_model_);
+        g_menu_append_submenu(menu_model_, names[0].c_str(), G_MENU_MODEL(items));
+        g_object_unref(items);
+      }
+    }
+`;
+const MENU_FIELDS = `  std::vector<Choice> menu_;
+  std::vector<std::string> menu_shown_;
+  GMenu* menu_model_ = nullptr;
+  GSimpleAction* language_ = nullptr;
+`;
+const withMenu = (surface: string): string =>
+  surface
+    .replace('  // A bar that shows the language download: hidden', () => `${MENU_MEMBERS}  // A bar that shows the language download: hidden`)
+    .replace('    const bool downloading = download_active();\n', (line) => MENU_REFRESH + line)
+    .replace('  std::vector<Dropdown> dropdowns_;\n', (line) => line + MENU_FIELDS);
+
+// GTK does not follow the choice of the desktop by itself: the settings portal has it (1 = dark), also inside a snap.
+// FORGE_APPEARANCE=light|dark replaces it, for tests.
+const THEME = `
+void set_dark(bool dark) { g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", dark ? TRUE : FALSE, nullptr); }
+
+// The value comes inside one or two variants.
+bool is_dark(GVariant* value) {
+  GVariant* inner = g_variant_ref(value);
+  while (g_variant_is_of_type(inner, G_VARIANT_TYPE_VARIANT)) {
+    GVariant* next = g_variant_get_variant(inner);
+    g_variant_unref(inner);
+    inner = next;
+  }
+  const bool dark = g_variant_is_of_type(inner, G_VARIANT_TYPE_UINT32) && g_variant_get_uint32(inner) == 1;
+  g_variant_unref(inner);
+  return dark;
+}
+
+void on_setting(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* values, gpointer) {
+  const gchar *space = nullptr, *key = nullptr;
+  GVariant* value = nullptr;
+  g_variant_get(values, "(&s&sv)", &space, &key, &value);
+  if (g_str_equal(space, "org.freedesktop.appearance") && g_str_equal(key, "color-scheme")) set_dark(is_dark(value));
+  g_variant_unref(value);
+}
+
+void follow_theme(GtkApplication* app) {
+  if (const char* forced = g_getenv("FORGE_APPEARANCE"); forced && *forced) return set_dark(g_str_equal(forced, "dark"));
+  GDBusConnection* bus = g_application_get_dbus_connection(G_APPLICATION(app));
+  if (!bus) return;
+  constexpr const char *kName = "org.freedesktop.portal.Desktop", *kPath = "/org/freedesktop/portal/desktop", *kSettings = "org.freedesktop.portal.Settings";
+  g_dbus_connection_signal_subscribe(bus, kName, kSettings, "SettingChanged", kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_setting, nullptr, nullptr);
+  // Before the window shows, so that it does not flash; a desktop without a portal answers at once.
+  GVariant* answer = g_dbus_connection_call_sync(bus, kName, kPath, kSettings, "Read", g_variant_new("(ss)", "org.freedesktop.appearance", "color-scheme"),
+                                                 G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 500, nullptr, nullptr);
+  if (!answer) return;
+  GVariant* value = g_variant_get_child_value(answer, 0);
+  set_dark(is_dark(value));
+  g_variant_unref(value);
+  g_variant_unref(answer);
+}
+`;
+
 // Escape presses the cancel button of the visible screen.
 const KEYS = `
   GtkEventController* keys = gtk_event_controller_key_new();
@@ -490,6 +578,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   const { root } = ir;
   if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   const translated = i18n !== undefined && i18n.packs.length > 0;
+  const menu = translated && i18n.menu;
   checkProgressSources(root, translated);
   const layout = layoutOf(root, languageChoices(i18n));
   const rootWidth = layout.width ?? DEFAULT_WIDTH;
@@ -507,6 +596,9 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   const cases = emitter.handlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
+  const menuItems = `
+  g_surface.add_menu_language("", Text::tr("Auto (system language)"));${languageChoices(i18n).map(([value, name]) => `\n  g_surface.add_menu_language(${cppString(value)}, Text(${cppString(name)}));`).join('')}
+  g_surface.show_menu(app, window);`;
   const title = root.title;
   const windowTitle =
     translated && title !== undefined && title.kind !== 'literal'
@@ -538,17 +630,18 @@ using namespace forge_app;
 
 namespace {
 
-${translated ? I18N_SURFACE : PLAIN_SURFACE}
+${translated ? (menu ? withMenu(I18N_SURFACE) : I18N_SURFACE) : PLAIN_SURFACE}
 GtkSurface g_surface;
 
 void on_click(GtkButton*, gpointer data) {
   switch (GPOINTER_TO_INT(data)) {
 ${cases}  }
 }
-${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasSelect(root) ? LANGUAGE_SELECTED : ''}
+${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasSelect(root) ? LANGUAGE_SELECTED : ''}${THEME}
 void on_quit(GSimpleAction*, GVariant*, gpointer app) { g_application_quit(G_APPLICATION(app)); }
 
 void activate(GtkApplication* app, gpointer) {
+  follow_theme(app);
   GSimpleAction* quit = g_simple_action_new("quit", nullptr);
   g_signal_connect(quit, "activate", G_CALLBACK(on_quit), app);
   g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(quit));
@@ -562,7 +655,7 @@ ${css}
 ${steps ? '  gtk_window_set_resizable(GTK_WINDOW(window), FALSE);' : `  gtk_widget_set_size_request(window, ${width}, ${height});`}
 
 ${emitter.lines.join('\n')}
-${translated ? '\n  g_surface.refresh_all();' : ''}${emitter.late.map((line) => `\n  ${line}`).join('')}${steps ? '\n  g_surface.start_steps(window);' : ''}${hasCancel ? KEYS : ''}
+${menu ? menuItems : ''}${translated ? '\n  g_surface.refresh_all();' : ''}${emitter.late.map((line) => `\n  ${line}`).join('')}${steps ? '\n  g_surface.start_steps(window);' : ''}${hasCancel ? KEYS : ''}
   gtk_window_present(GTK_WINDOW(window));
 }
 

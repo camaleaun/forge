@@ -68,6 +68,12 @@ describe('given a generated GTK app with two screens, running in a real window',
   it('when Enter activates the default widget, then the primary button of the visible screen fires; Escape reaches the cancel button (both stop at the ends)', () => {
     assert.deepEqual(lines('key:Enter', 'key:Enter', 'key:Escape', 'key:Escape').map((line) => line.slice(0, 7)), ['420x180', '600x200', '600x200', '420x180', '420x180']);
   });
+  it('when the desktop prefers dark, then the app asks GTK for dark, and follows a change while it is open', () => {
+    const dark = (env: Record<string, string>, ...args: string[]) => output(binary, args, env).filter((line) => line.startsWith('dark='));
+    assert.deepEqual(dark({ FORGE_PORTAL: '1' }, 'portal:2', 'portal:1'), ['dark=1', 'dark=0', 'dark=1']);
+    assert.deepEqual(dark({ FORGE_PORTAL: '0' }), ['dark=0'], 'no preference');
+    assert.deepEqual(dark({ FORGE_APPEARANCE: 'dark' }), ['dark=1']);
+  });
   it('when Quit is clicked, then the app ends by itself (no further report)', () => {
     assert.equal(lines('Next', 'Quit').length, 2);
   });

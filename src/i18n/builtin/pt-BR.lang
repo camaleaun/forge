@@ -1,3 +1,6 @@
-# Texts forge itself prints (the generated --help). Apps get these in their language pack for free.
+# Texts forge itself prints (the generated --help) and the Language menu. Apps get these in their language pack for free.
 Print the version	Mostra a versão
 Show this help	Mostra esta ajuda
+Language	Idioma
+Auto (system language)	Automático (idioma do sistema)
+ (offline)	 (sem conexão)

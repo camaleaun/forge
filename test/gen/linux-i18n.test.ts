@@ -16,7 +16,12 @@ describe('given the i18n hello IR', () => {
     assert.ok(source.includes('gtk_drop_down_new('));
     assert.ok(source.includes('Text("English")'));
     assert.ok(source.includes('Text("Português (Brasil)")'));
-    assert.ok(!source.includes('Auto (system language)'));
+    assert.ok(!gen(helloI18nOptions({ menu: false })).includes('Auto (system language)'));
+  });
+  it('when the Language menu is on, then the window has it with every language; when it is off, there is none', () => {
+    assert.ok(source.includes('g_surface.add_menu_language("pt-BR", Text("Português (Brasil)"));'));
+    assert.ok(source.includes('g_surface.show_menu(app, window);'));
+    assert.ok(!gen(helloI18nOptions({ menu: false })).includes('menu'));
   });
   it('when the dropdown selection changes, then choose_language runs, with a re-entrancy guard around refresh_all', () => {
     assert.ok(source.includes('"notify::selected"'));

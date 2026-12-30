@@ -74,9 +74,49 @@ void on_click(GtkButton*, gpointer data) {
   }
 }
 
+void set_dark(bool dark) { g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", dark ? TRUE : FALSE, nullptr); }
+
+// The value comes inside one or two variants.
+bool is_dark(GVariant* value) {
+  GVariant* inner = g_variant_ref(value);
+  while (g_variant_is_of_type(inner, G_VARIANT_TYPE_VARIANT)) {
+    GVariant* next = g_variant_get_variant(inner);
+    g_variant_unref(inner);
+    inner = next;
+  }
+  const bool dark = g_variant_is_of_type(inner, G_VARIANT_TYPE_UINT32) && g_variant_get_uint32(inner) == 1;
+  g_variant_unref(inner);
+  return dark;
+}
+
+void on_setting(GDBusConnection*, const gchar*, const gchar*, const gchar*, const gchar*, GVariant* values, gpointer) {
+  const gchar *space = nullptr, *key = nullptr;
+  GVariant* value = nullptr;
+  g_variant_get(values, "(&s&sv)", &space, &key, &value);
+  if (g_str_equal(space, "org.freedesktop.appearance") && g_str_equal(key, "color-scheme")) set_dark(is_dark(value));
+  g_variant_unref(value);
+}
+
+void follow_theme(GtkApplication* app) {
+  if (const char* forced = g_getenv("FORGE_APPEARANCE"); forced && *forced) return set_dark(g_str_equal(forced, "dark"));
+  GDBusConnection* bus = g_application_get_dbus_connection(G_APPLICATION(app));
+  if (!bus) return;
+  constexpr const char *kName = "org.freedesktop.portal.Desktop", *kPath = "/org/freedesktop/portal/desktop", *kSettings = "org.freedesktop.portal.Settings";
+  g_dbus_connection_signal_subscribe(bus, kName, kSettings, "SettingChanged", kPath, nullptr, G_DBUS_SIGNAL_FLAGS_NONE, on_setting, nullptr, nullptr);
+  // Before the window shows, so that it does not flash; a desktop without a portal answers at once.
+  GVariant* answer = g_dbus_connection_call_sync(bus, kName, kPath, kSettings, "Read", g_variant_new("(ss)", "org.freedesktop.appearance", "color-scheme"),
+                                                 G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 500, nullptr, nullptr);
+  if (!answer) return;
+  GVariant* value = g_variant_get_child_value(answer, 0);
+  set_dark(is_dark(value));
+  g_variant_unref(value);
+  g_variant_unref(answer);
+}
+
 void on_quit(GSimpleAction*, GVariant*, gpointer app) { g_application_quit(G_APPLICATION(app)); }
 
 void activate(GtkApplication* app, gpointer) {
+  follow_theme(app);
   GSimpleAction* quit = g_simple_action_new("quit", nullptr);
   g_signal_connect(quit, "activate", G_CALLBACK(on_quit), app);
   g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(quit));

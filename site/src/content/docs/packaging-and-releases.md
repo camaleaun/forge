@@ -76,7 +76,7 @@ Settings (the chosen language and the download choice) live in `$XDG_CONFIG_HOME
 
 ### Not on Linux yet
 
-- The optional Language item in the menu bar is on macOS and Windows only. The in-window language dropdown (`<select language>`) works on Linux.
+- The app follows the light or dark choice of the desktop (settings portal), and the optional Language menu and the in-window language dropdown (`<select language>`) work.
 - The Liquid Glass `icon/` folder is ignored on Linux; the classic `icon.svg` is used (installed as PNG sizes and as the scalable icon).
 - Signing and notarization are macOS only.
 
