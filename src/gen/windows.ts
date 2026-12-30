@@ -112,17 +112,19 @@ class Emitter {
     }, `${v}->base`));
     if (node.align !== 'stretch') this.emit(`${v}->base.layout.align = Align::${ALIGN[node.align]};`);
     if (node.justify !== 'start') this.emit(`${v}->base.layout.justify = Justify::${JUSTIFY[node.justify]};`);
+    const table: string[] = [];
     if (this.rtl) {
       // Applied before the @media variants.
       const base = [
         ...(node.paddingRtl ? [`if (p.rtl) p.layout.padding = ${sides(node.paddingRtl)};`] : []),
         ...directed(node.paint, 'p'),
       ];
-      if (base.length > 0) this.emit(`${v}->variants.push_back({kAuto, kAuto, kAuto, kAuto, [](Props& p) { ${base.join(' ')} }});`);
+      if (base.length > 0) table.push(`{kAuto, kAuto, kAuto, kAuto, [](Props& p) { ${base.join(' ')} }},`);
     }
     for (const variant of node.variants ?? []) {
-      this.emit(`${v}->variants.push_back({${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p', this.rtl).join(' ')} }});`);
+      table.push(`{${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p', this.rtl).join(' ')} }},`);
     }
+    if (table.length > 0) this.emit(`static const Variant v_${node.id}[] = {`, ...table.map((row) => `    ${row}`), '};', `${v}->variants = v_${node.id};`);
     if (node.wrap) this.emit(`${v}->wraps = true;`);
     if (node.kind === 'button') this.button(node, v);
     if (node.kind === 'text' || node.kind === 'button') this.content(node, v);
@@ -152,6 +154,10 @@ class Emitter {
     else if (data.source === 'language-download') this.emit(`g_surface.add_download_bar(${v});`);
     else this.emit(`g_window.set_fraction(${v}, ${Number(((data.value ?? 0) / (data.max ?? 1)).toFixed(4))});`);
   }
+}
+
+function count(node: LayoutNode): number {
+  return node.children.reduce((total, child) => total + count(child), 1);
 }
 
 function hasKind(node: LayoutNode, kind: LayoutNode['kind']): boolean {
@@ -201,7 +207,8 @@ using namespace forge_app;
 
 namespace {
 
-Window g_window;
+WidgetMemory<${count(layout)}> g_widgets;
+Window g_window(g_widgets);
 ${goStep}
 
 ${onClick}

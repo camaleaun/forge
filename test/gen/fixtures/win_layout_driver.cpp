@@ -123,10 +123,10 @@ int main(int argc, char** argv) {
     const Size size = measure(row, 170);
     std::printf("size %d %d\n", size.w, size.h);
   } else if (name == "measure") {  // the natural size of a nested box
-    Item root = box(false, 4, {1, 2, 3, 4}), row = box(true, 6), a = leaf(10, 11), b = leaf(12, 13), hidden = leaf(500, 500);
+    Item root = box(false, 4, {1, 2, 3, 4}), row = box(true, 6), a = leaf(10, 11), alone = leaf(10, 11), b = leaf(12, 13), hidden = leaf(500, 500);
     hidden.hidden = true;
     row.children = {&a, &b, &hidden};
-    root.children = {&row, &a};
+    root.children = {&row, &alone};  // an item has one parent
     const Size size = measure(root);
     std::printf("size %d %d\n", size.w, size.h);
   }

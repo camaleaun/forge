@@ -6,7 +6,8 @@ using namespace forge_app;
 
 namespace {
 
-Window g_window;
+WidgetMemory<5> g_widgets;
+Window g_window(g_widgets);
 WinSurface g_surface(g_window);
 
 void on_click(int handler) {

@@ -51,8 +51,8 @@ describe('given the hello IR with language packs and the windows target', () => 
 describe('given @media variants, steps and buttons with colors', () => {
   it('when a variant changes the layout or the paint, then it becomes a function over the properties, in cascade order', () => {
     const source = generateWindowsUi(variantsIr());
-    assert.ok(source.includes('w_window_0->variants.push_back({kAuto, 500, kAuto, kAuto, [](Props& p) { p.layout.horizontal = true; p.layout.gap = 4; p.layout.padding = {1, 2, 3, 4}; p.background = rgba(0x102030ff); p.radius = 6; }});'));
-    assert.ok(source.includes('w_window_0->variants.push_back({400, kAuto, kAuto, 300, [](Props& p) { p.layout.gap = 2; }});'));
+    assert.ok(source.includes('      {kAuto, 500, kAuto, kAuto, [](Props& p) { p.layout.horizontal = true; p.layout.gap = 4; p.layout.padding = {1, 2, 3, 4}; p.background = rgba(0x102030ff); p.radius = 6; }},'));
+    assert.ok(source.includes('      {400, kAuto, kAuto, 300, [](Props& p) { p.layout.gap = 2; }},'));
     assert.ok(source.includes('p.layout.width = kAuto;'), 'width: auto');
   });
   it('when the app has steps, then each one is a page with its size, and a missing side is the root size', () => {

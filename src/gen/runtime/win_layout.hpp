@@ -3,9 +3,9 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
-#include <string>
+#include <initializer_list>
+#include <string>  // shown_isolates(), for right-to-left apps
 #include <utility>
-#include <vector>
 
 namespace forge::win {
 
@@ -35,11 +35,42 @@ struct Style {
   Justify justify = Justify::Start;  // of the children, along
 };
 
+// A list linked through the `next` of its members: no container and nothing allocated. A member is in one list only.
+template <class T>
+struct Chain {
+  struct Iterator {
+    T* at;
+    T* operator*() const { return at; }
+    Iterator& operator++() {
+      at = at->next;
+      return *this;
+    }
+    bool operator!=(const Iterator& other) const { return at != other.at; }
+  };
+  T* first = nullptr;
+  T* last = nullptr;
+  Iterator begin() const { return {first}; }
+  Iterator end() const { return {nullptr}; }
+  void clear() { first = last = nullptr; }
+  void push_back(T* member) {
+    member->next = nullptr;
+    if (last) last->next = member;
+    else first = member;
+    last = member;
+  }
+  Chain& operator=(std::initializer_list<T*> members) {
+    clear();
+    for (T* member : members) push_back(member);
+    return *this;
+  }
+};
+
 struct Item {
   Style style;
   bool hidden = false;  // takes no space
   Size content;         // the natural size of a control, without padding (boxes measure their children)
-  std::vector<Item*> children;
+  Chain<Item> children;
+  Item* next = nullptr;  // in the children of its parent
   Rect rect;            // the result of arrange()
   // A text that wraps: its height when it is `width` wide (nullptr: it stays as measured).
   int (*wrap)(const void* context, int width) = nullptr;

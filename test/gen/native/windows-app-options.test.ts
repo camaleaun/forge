@@ -13,8 +13,8 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
   const base = skipNoMsvc ? '' : mkdtempSync(join(tmpdir(), 'forge options '));
   after(() => base && rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
-  const run = (command: string, args: string[]) => {
-    const result = spawnSync(command, args, { encoding: 'utf8', env: msvcEnvironment() });
+  const run = (command: string, args: string[], env: Record<string, string> = {}) => {
+    const result = spawnSync(command, args, { encoding: 'utf8', env: { ...msvcEnvironment(), ...env } });
     assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
   };
   const build = (folder: string, options: { install?: false; darkMode?: false }) => {
@@ -25,7 +25,7 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
     writeProjectFiles(generateProject(ir, 'windows'), source);
     for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
     run('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles']);
-    run('cmake', ['--build', out]);
+    run('cmake', ['--build', out], { _LINK_: '/MAP' }); // the linker map, beside the program
     return join(out, `${ir.app.name}.exe`);
   };
 
@@ -37,6 +37,13 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
       assert.equal(result.status, 2, option);
       assert.match(result.stderr, new RegExp(`unknown option: ${option}`));
     }
+  });
+
+  // What the C++ library brings with its containers: operator new, the exceptions it throws and their machinery.
+  it('when the app has no language packs and no setup, then no operator new or exception code is linked', () => {
+    const map = readFileSync(build('small', { install: false, darkMode: false }).replace(/\.exe$/, '.map'), 'latin1');
+    assert.match(map, /win_ui\.obj/);
+    assert.deepEqual([...new Set(map.match(/\?\?2@\w+|\w*(?:_Xlength|throw_bad_|_CxxThrowException|__std_exception)\w*/g))], []);
   });
 
   it('when it installs itself without dark mode, then the setup compiles against the light header', () => {

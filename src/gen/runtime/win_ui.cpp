@@ -4,8 +4,8 @@
 #include <uxtheme.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
-#include <memory>
 
 #include "win_theme.hpp"
 #ifdef FORGE_ICONS
@@ -20,16 +20,38 @@ constexpr int kFirstId = 100;  // control ids: above IDOK and IDCANCEL, which th
 constexpr UINT kFirstMenuItem = 0x4000;  // above the ids of the controls
 constexpr int kProgressRange = 1000;
 
-std::wstring wide(const std::string& text) {
-  const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-  std::wstring out(static_cast<std::size_t>(size), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), size);
+// UTF-8 as UTF-16, for one call into Windows. Without std::wstring, which brings the exceptions of the C++ library.
+class Wide {
+ public:
+  explicit Wide(const char* text) {
+    const int size = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    reserve(size);
+    if (data_ == small_ && size > kSmall) return;  // no memory: empty
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, data_, size);
 #ifdef FORGE_RTL
-  return shown_isolates(out);
-#else
-  return out;
+    const std::wstring shown = shown_isolates(data_);
+    reserve(static_cast<int>(shown.size()) + 1);
+    if (data_ != small_ || shown.size() < static_cast<std::size_t>(kSmall)) std::memcpy(data_, shown.c_str(), (shown.size() + 1) * sizeof(wchar_t));
 #endif
-}
+  }
+  ~Wide() { reserve(0); }
+  Wide(const Wide&) = delete;
+  Wide& operator=(const Wide&) = delete;
+  wchar_t* c_str() { return data_; }
+  bool empty() const { return data_[0] == L'\0'; }
+
+ private:
+  static constexpr int kSmall = 96;
+  void reserve(int size) {  // the content is lost
+    if (data_ != small_) std::free(data_);
+    data_ = small_;
+    if (size > kSmall)
+      if (void* memory = std::malloc(static_cast<std::size_t>(size) * sizeof(wchar_t))) data_ = static_cast<wchar_t*>(memory);
+    data_[0] = L'\0';
+  }
+  wchar_t small_[kSmall];
+  wchar_t* data_ = small_;
+};
 
 // The color painted over `behind` (GDI has no alpha for plain fills).
 COLORREF over(Color color, COLORREF behind) {
@@ -70,10 +92,10 @@ bool matches(const Variant& variant, int width, int height) {
 
 }  // namespace
 
-Window::Window() { widgets_.push_back(std::make_unique<Widget>()); }
+Widget* Window::make() { return ::new (static_cast<void*>(widgets_ + count_++)) Widget(); }
 
 Window::~Window() {
-  for (const auto& widget : widgets_) {
+  for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget) {
     if (widget->font) DeleteObject(widget->font);
 #ifdef FORGE_ICONS
     if (widget->image) DestroyIcon(widget->image);
@@ -86,16 +108,26 @@ Window::~Window() {
 }
 
 Widget* Window::add(Kind kind, Widget* parent) {
-  widgets_.push_back(std::make_unique<Widget>());
-  Widget* widget = widgets_.back().get();
+  Widget* widget = make();
   widget->kind = kind;
   parent->children.push_back(widget);
   return widget;
 }
 
 void Window::add_step(Widget* page, int width, int height) {
-  page->item.hidden = !steps_.empty();
-  steps_.push_back({page, width, height});
+  page->item.hidden = step_count_ > 0;
+  page->step_width = width;
+  page->step_height = height;
+  Widget** link = &steps_;
+  while (*link) link = &(*link)->next_step;
+  *link = page;
+  ++step_count_;
+}
+
+Widget* Window::step_page(std::size_t index) const {
+  Widget* page = steps_;
+  while (index-- > 0) page = page->next_step;
+  return page;
 }
 
 // DT_NOPREFIX, except for a text that marks a shortcut letter.
@@ -112,7 +144,7 @@ int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_
 
 // The size of the whole window for a content area of width x height.
 Size Window::outer_size(int width, int height) const {
-  const DWORD style = steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+  const DWORD style = step_count_ == 0 ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
   RECT area = {0, 0, scaled(width), scaled(height)};
   AdjustWindowRectExForDpi(&area, style, menu_bar_ != nullptr, 0, dpi_);
   return {area.right - area.left, area.bottom - area.top};
@@ -120,39 +152,57 @@ Size Window::outer_size(int width, int height) const {
 
 // --- State ----------------------------------------------------------------------------------------
 
-void Window::set_title(const std::string& title) {
-  title_ = title;
-  if (window_) SetWindowTextW(window_, wide(title).c_str());
+void Window::set_title(const char* title) {
+  title_.set(title);
+  if (window_) SetWindowTextW(window_, Wide(title).c_str());
 }
 
-void Window::set_menu(const std::string& title, const std::vector<MenuEntry>& entries) {
+void Window::set_menu(const char* title, const MenuEntry* entries, int count) {
   if (!menu_bar_) {
     menu_bar_ = CreateMenu();
     menu_ = CreatePopupMenu();
     AppendMenuW(menu_bar_, MF_POPUP, reinterpret_cast<UINT_PTR>(menu_), L"");
   }
-  const auto put = [](HMENU menu, UINT position, const std::string& text, UINT mask, UINT state) {
-    std::wstring shown;
-    for (const wchar_t c : wide(text)) shown.append(c == L'&' ? 2 : 1, c);  // a single & underlines the next letter
+  const auto put = [](HMENU menu, UINT position, const char* text, UINT mask, UINT state) {
+    Wide plain(text);
+    std::size_t length = 0;
+    for (const wchar_t* c = plain.c_str(); *c; ++c) length += *c == L'&' ? 2 : 1;  // a single & underlines the next letter
+    wchar_t* const shown = static_cast<wchar_t*>(std::malloc((length + 1) * sizeof(wchar_t)));
+    if (!shown) return;
+    wchar_t* at = shown;
+    for (const wchar_t* c = plain.c_str(); *c; ++c) {
+      *at++ = *c;
+      if (*c == L'&') *at++ = L'&';
+    }
+    *at = L'\0';
     MENUITEMINFOW info = {};
     info.cbSize = sizeof(info);
     info.fMask = MIIM_STRING | mask;
     info.fState = state;
-    info.dwTypeData = shown.data();
+    info.dwTypeData = shown;
     SetMenuItemInfoW(menu, position, TRUE, &info);
+    std::free(shown);
   };
-  if (title != menu_title_) {
-    menu_title_ = title;
+  if (menu_title_.set(title)) {
     put(menu_bar_, 0, title, 0, 0);
     if (window_) DrawMenuBar(window_);
   }
-  menu_entries_.resize(entries.size());
-  for (UINT i = 0; i < entries.size(); ++i) {
+  if (count > menu_count_) {
+    void* const memory = std::realloc(menu_entries_, static_cast<std::size_t>(count) * sizeof(ShownEntry));
+    if (!memory) return;
+    menu_entries_ = static_cast<ShownEntry*>(memory);
+    std::memset(static_cast<void*>(menu_entries_ + menu_count_), 0, static_cast<std::size_t>(count - menu_count_) * sizeof(ShownEntry));
+    menu_count_ = count;
+  }
+  for (UINT i = 0; i < static_cast<UINT>(count); ++i) {
     const MenuEntry& entry = entries[i];
+    ShownEntry& shown = menu_entries_[i];
     const bool added = static_cast<int>(i) >= GetMenuItemCount(menu_);
     if (added) AppendMenuW(menu_, MF_STRING, kFirstMenuItem + i, L"");
-    else if (menu_entries_[i] == entry) continue;
-    menu_entries_[i] = entry;
+    const bool renamed = shown.text.set(entry.text);
+    if (!added && !renamed && shown.checked == entry.checked && shown.enabled == entry.enabled) continue;
+    shown.checked = entry.checked;
+    shown.enabled = entry.enabled;
     put(menu_, i, entry.text, MIIM_STATE, static_cast<UINT>((entry.checked ? MFS_CHECKED : 0) | (entry.enabled ? 0 : MFS_DISABLED)));
   }
 #ifdef FORGE_RTL
@@ -160,22 +210,33 @@ void Window::set_menu(const std::string& title, const std::vector<MenuEntry>& en
 #endif
 }
 
-void Window::set_text(Widget* widget, const std::string& text) {
-  if (widget->text == text) return;
-  widget->text = text;
-  if (!widget->handle) return;
-  SetWindowTextW(widget->handle, wide(text).c_str());
+void Window::set_text(Widget* widget, const char* text) {
+  if (!widget->text.set(text) || !widget->handle) return;
+  SetWindowTextW(widget->handle, Wide(text).c_str());
   layout_soon();
 }
 
-void Window::set_choices(Widget* widget, const std::vector<std::string>& names, int selected) {
-  const bool changed = names != widget->choices;
-  widget->choices = names;
+void Window::set_state_text(int state, const char* text) {
+  for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget)
+    if (widget->state == state) set_text(widget, text);
+}
+
+void Window::set_choices(Widget* widget, const char* const* names, int count, int selected) {
+  bool changed = count != widget->choice_count;
+  if (changed) {
+    for (int i = 0; i < widget->choice_count; ++i) widget->choices[i].set("");
+    std::free(widget->choices);
+    widget->choices = static_cast<Str*>(std::calloc(static_cast<std::size_t>(count), sizeof(Str)));
+    widget->choice_count = widget->choices ? count : 0;
+  }
+  for (int i = 0; i < widget->choice_count; ++i)
+    if (widget->choices[i].set(names[i])) changed = true;
   widget->selected = selected;
   if (!widget->handle) return;
   if (changed) {
     SendMessageW(widget->handle, CB_RESETCONTENT, 0, 0);
-    for (const std::string& name : names) SendMessageW(widget->handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+    for (int i = 0; i < widget->choice_count; ++i)
+      SendMessageW(widget->handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Wide(widget->choices[i].get()).c_str()));
     layout_soon();
   }
   SendMessageW(widget->handle, CB_SETCURSEL, static_cast<WPARAM>(selected), 0);
@@ -203,9 +264,10 @@ void Window::set_fraction(Widget* widget, double fraction) {
 }
 
 void Window::show_step(std::size_t index) {
-  if (index >= steps_.size()) return;
+  if (index >= step_count_) return;
   step_ = index;
-  for (std::size_t i = 0; i < steps_.size(); ++i) steps_[i].page->item.hidden = i != index;
+  std::size_t i = 0;
+  for (Widget* each = steps_; each; each = each->next_step) each->item.hidden = i++ != index;
   if (!window_) return;
   resize_to_step();
   layout();
@@ -260,7 +322,7 @@ void Window::prepare(Widget& widget, int width, int height) {
 
 void Window::update_font(Widget& widget) {
   const int key[3] = {static_cast<int>(dpi_), widget.now.font_size, widget.now.font_weight};
-  if (widget.font && std::memcmp(key, widget.font_key, sizeof key) == 0) return;
+  if (widget.font && key[0] == widget.font_key[0] && key[1] == widget.font_key[1] && key[2] == widget.font_key[2]) return;
   NONCLIENTMETRICSW metrics = {};
   metrics.cbSize = sizeof(metrics);
   SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_);
@@ -281,7 +343,7 @@ static int wrapped_height(const void* context, int width) {
   const HDC dc = GetDC(widget.handle);
   const HGDIOBJ previous = SelectObject(dc, widget.font);
   RECT area = {0, 0, width, 0};
-  const std::wstring text = wide(widget.text);
+  Wide text(widget.text.get());
   DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &area, DT_CALCRECT | DT_WORDBREAK | literal_flag(widget));
   SelectObject(dc, previous);
   ReleaseDC(widget.handle, dc);
@@ -293,15 +355,15 @@ Size Window::natural_size(const Widget& widget) const {
   const HDC dc = GetDC(widget.handle);
   const HGDIOBJ previous = SelectObject(dc, widget.font);
   Size size;
-  const auto grow_to = [&](const std::string& text) {
-    const std::wstring line = wide(text);
+  const auto grow_to = [&](const Str& text) {
+    Wide line(text.get());
     RECT area = {};
     DrawTextW(dc, line.empty() ? L" " : line.c_str(), -1, &area, DT_CALCRECT | literal_flag(widget));
     size.w = std::max(size.w, static_cast<int>(line.empty() ? 0 : area.right));
     size.h = std::max(size.h, static_cast<int>(area.bottom));
   };
   if (widget.kind == Kind::Select) {
-    for (const std::string& name : widget.choices) grow_to(name);
+    for (int i = 0; i < widget.choice_count; ++i) grow_to(widget.choices[i]);
     size = {size.w + scaled(34), std::max(size.h + scaled(8), scaled(23))};
   } else {
     grow_to(widget.text);
@@ -368,7 +430,8 @@ void Window::layout() {
 
 // Sizes the window to the current page, and moves it only as much as needed to keep it on the screen.
 void Window::resize_to_step() {
-  const Size size = outer_size(steps_[step_].width, steps_[step_].height);
+  const Widget& page_now = *step_page(step_);
+  const Size size = outer_size(page_now.step_width, page_now.step_height);
   RECT now;
   GetWindowRect(window_, &now);
   MONITORINFO monitor = {};
@@ -388,7 +451,7 @@ void Window::set_rtl(bool rtl) {
   if (rtl_ == rtl) return;
   rtl_ = rtl;
   if (!window_) return;  // create_controls() does it
-  for (const auto& widget : widgets_) direct(*widget);
+  for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget) direct(*widget);
   mirror_window();
   layout();
 }
@@ -466,7 +529,7 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
 #ifdef FORGE_ICONS
   if (widget->icon) {  // the icon and the text, centered together
     RECT measured = {};
-    DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | literal_flag(*widget));
+    DrawTextW(draw.hDC, Wide(widget->text.get()).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | literal_flag(*widget));
     const int image = scaled(kButtonIcon), words = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
     const int left = area.left + (area.right - area.left - image - words) / 2, top = area.top + (area.bottom - area.top - image) / 2;
     const COLORREF tint = GetTextColor(draw.hDC);
@@ -493,7 +556,7 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
 #endif
   UINT letters = literal_flag(*widget);
   if (!letters && (draw.itemState & ODS_NOACCEL)) letters = DT_HIDEPREFIX;  // underlined only once Alt is used
-  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | letters);
+  DrawTextW(draw.hDC, Wide(widget->text.get()).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | letters);
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));
@@ -522,7 +585,7 @@ void Window::draw_menu_title(const DRAWITEMSTRUCT& draw) {
 #else
   const UINT reading = 0;
 #endif
-  DrawTextW(draw.hDC, wide(menu_title_).c_str(), -1, &area, reading | DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  DrawTextW(draw.hDC, Wide(menu_title_.get()).c_str(), -1, &area, reading | DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(draw.hDC, previous);
   DeleteObject(font);
 }
@@ -609,8 +672,8 @@ Widget* Window::find(Widget& from, bool Widget::*flag) {
 
 Widget* Window::focused() const {
   const HWND focus = GetFocus();
-  for (const auto& widget : widgets_)
-    if (widget->handle && widget->handle == focus) return widget.get();
+  for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget)
+    if (widget->handle && widget->handle == focus) return widget;
   return nullptr;
 }
 
@@ -655,9 +718,8 @@ void Window::create_controls(Widget& widget) {
     case Kind::Progress: type = PROGRESS_CLASSW, style |= widget.indeterminate ? PBS_MARQUEE : 0; break;
   }
   if (type) {
-    std::size_t index = 0;
-    while (widgets_[index].get() != &widget) ++index;
-    std::wstring text = widget.kind == Kind::Text || widget.kind == Kind::Button ? wide(widget.text) : L"";
+    const std::ptrdiff_t index = &widget - widgets_;
+    Wide text(widget.kind == Kind::Text || widget.kind == Kind::Button ? widget.text.get() : "");
     if (!widget.enabled) style |= WS_DISABLED;
 #ifdef FORGE_ICONS
     if (widget.icon_only && !widget.custom) style |= BS_ICON;
@@ -670,7 +732,7 @@ void Window::create_controls(Widget& widget) {
 #endif
   }
   if (widget.kind == Kind::Select) {
-    for (const std::string& name : widget.choices) SendMessageW(widget.handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
+    for (int i = 0; i < widget.choice_count; ++i) SendMessageW(widget.handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Wide(widget.choices[i].get()).c_str()));
     SendMessageW(widget.handle, CB_SETCURSEL, static_cast<WPARAM>(widget.selected), 0);
   } else if (widget.kind == Kind::Progress) {
     if (widget.base.color.set) {  // the themed bar ignores colors
@@ -708,7 +770,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       if (layout_pending_) layout();
       return 0;
     case WM_GETMINMAXINFO:
-      if (steps_.empty()) {
+      if (step_count_ == 0) {
         const Size size = outer_size(width_, height_);
         reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.w, size.h};
       }
@@ -717,7 +779,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       dpi_ = HIWORD(wparam);
       const RECT* area = reinterpret_cast<const RECT*>(lparam);
       SetWindowPos(window, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
-      if (!steps_.empty()) resize_to_step();
+      if (step_count_ > 0) resize_to_step();
       layout();
       return 0;
     }
@@ -752,7 +814,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       const HFONT font = menu_font();
       const HGDIOBJ previous = SelectObject(dc, font);
       RECT area = {};
-      DrawTextW(dc, wide(menu_title_).c_str(), -1, &area, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      DrawTextW(dc, Wide(menu_title_.get()).c_str(), -1, &area, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
       SelectObject(dc, previous);
       DeleteObject(font);
       ReleaseDC(window, dc);
@@ -793,7 +855,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
         if (widget->kind == Kind::Button && HIWORD(wparam) == BN_CLICKED) click(*widget);
         if (widget->kind == Kind::Select && HIWORD(wparam) == CBN_SELCHANGE && on_select)
           on_select(widget, static_cast<int>(SendMessageW(widget->handle, CB_GETCURSEL, 0, 0)));
-      } else if (!lparam && LOWORD(wparam) >= kFirstMenuItem && LOWORD(wparam) < kFirstMenuItem + menu_entries_.size() && on_menu) {
+      } else if (!lparam && LOWORD(wparam) >= kFirstMenuItem && static_cast<UINT>(LOWORD(wparam)) < kFirstMenuItem + static_cast<UINT>(menu_count_) && on_menu) {
         on_menu(LOWORD(wparam) - static_cast<int>(kFirstMenuItem));
       }
       return 0;
@@ -810,7 +872,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       return 0;
     case WM_DESTROY:
       window_ = nullptr;
-      for (const auto& widget : widgets_) widget->handle = nullptr;
+      for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget) widget->handle = nullptr;
       PostQuitMessage(0);
       return 0;
   }
@@ -834,11 +896,11 @@ int Window::run() {
   RegisterClassExW(&type);
 
   dpi_ = GetDpiForSystem();
-  if (!steps_.empty()) width_ = steps_[step_].width, height_ = steps_[step_].height;
+  if (step_count_ > 0) width_ = step_page(step_)->step_width, height_ = step_page(step_)->step_height;
   const Size size = outer_size(width_, height_);
   // Only an app without steps can be resized.
-  const DWORD style = WS_CLIPCHILDREN | (steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
-  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, wide(title_).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, menu_bar_, instance, this);
+  const DWORD style = WS_CLIPCHILDREN | (step_count_ == 0 ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
+  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, Wide(title_.get()).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, menu_bar_, instance, this);
   if (!window) return 1;
   // The monitor where Windows put the window may have another scale than the main one.
   if (const UINT dpi = GetDpiForWindow(window); dpi != dpi_) {

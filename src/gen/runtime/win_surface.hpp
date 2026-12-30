@@ -1,11 +1,13 @@
 // The Surface of a generated Windows app: the states, texts and languages of the app shown in a forge::win::Window.
 #pragma once
 #include <cstddef>
-#include <string>
-#include <vector>
 
 #include "forge_app.hpp"
 #include "win_ui.hpp"
+#ifdef FORGE_I18N
+#include <string>
+#include <vector>
+#endif
 
 namespace forge_app {
 
@@ -53,13 +55,13 @@ class WinSurface : public Surface {
 #ifdef FORGE_MNEMONICS
       if (bound.widget && bound.widget->kind == forge::win::Kind::Button) {  // Alt and the underlined letter
         bound.widget->mnemonics = true;
-        window_.set_text(bound.widget, render_marked(text));
+        window_.set_text(bound.widget, render_marked(text).c_str());
         continue;
       }
 #endif
       const std::string value = render(text);
-      if (bound.widget) window_.set_text(bound.widget, value);
-      else window_.set_title(value);
+      if (bound.widget) window_.set_text(bound.widget, value.c_str());
+      else window_.set_title(value.c_str());
     }
     const std::string active = active_language();
     for (const Dropdown& dropdown : dropdowns_) {
@@ -69,13 +71,18 @@ class WinSurface : public Surface {
         if (choice.value == active) selected = static_cast<int>(names.size());
         names.push_back(name_of(choice));
       }
-      window_.set_choices(dropdown.widget, names, selected);
+      std::vector<const char*> shown;
+      for (const std::string& name : names) shown.push_back(name.c_str());
+      window_.set_choices(dropdown.widget, shown.data(), static_cast<int>(shown.size()), selected);
     }
     if (!menu_.empty()) {
       const std::string stored = stored_language();
+      std::vector<std::string> names;
+      for (const Choice& choice : menu_) names.push_back(name_of(choice));
       std::vector<forge::win::MenuEntry> entries;
-      for (const Choice& choice : menu_) entries.push_back({name_of(choice), choice.value == stored, choice.value.empty() || !language_offline(choice.value)});
-      window_.set_menu(render(Text::tr("Language")), entries);
+      for (std::size_t i = 0; i < menu_.size(); ++i)
+        entries.push_back({names[i].c_str(), menu_[i].value == stored, menu_[i].value.empty() || !language_offline(menu_[i].value)});
+      window_.set_menu(render(Text::tr("Language")).c_str(), entries.data(), static_cast<int>(entries.size()));
     }
     const bool downloading = download_active();
     for (forge::win::Widget* bar : bars_) {
@@ -99,11 +106,8 @@ class WinSurface : public Surface {
     }
   }
 #else
-  void bind_state(StateId state, forge::win::Widget* widget) { bound_.push_back({widget, state}); }
-  void set_state(StateId id, const char* text) override {
-    for (const Bound& bound : bound_)
-      if (bound.state == id) window_.set_text(bound.widget, text);
-  }
+  void bind_state(StateId state, forge::win::Widget* widget) { widget->state = static_cast<int>(state); }
+  void set_state(StateId id, const char* text) override { window_.set_state_text(static_cast<int>(id), text); }
 #endif
 
   // They override the functions of Surface that the app uses; without steps they do nothing.
@@ -138,13 +142,8 @@ class WinSurface : public Surface {
   std::vector<Choice> menu_;
   std::vector<forge::win::Widget*> bars_, waiting_, failed_;
   std::vector<Text> states_;
-#else
-  struct Bound {
-    forge::win::Widget* widget;
-    StateId state;
-  };
-#endif
   std::vector<Bound> bound_;
+#endif
 };
 
 }  // namespace forge_app
