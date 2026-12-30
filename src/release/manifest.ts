@@ -91,8 +91,11 @@ export function buildManifest(options: ManifestOptions, assets: Asset[]): Manife
       (packages[platform] ??= {})[kind as PackageKind] = { url, sha256: asset.sha256, size: asset.size };
     }
   }
-  // On Windows the .exe also runs without installing, so it is the platform file unless there is a .zip.
-  for (const [platform, { exe }] of Object.entries(packages)) if (platform.startsWith('windows-') && exe) platforms[platform] ??= exe;
+  // Without a portable archive the platform file is the .dmg on macOS, or the .exe on Windows (it runs without installing).
+  for (const [platform, { dmg, exe }] of Object.entries(packages)) {
+    const program = platform.startsWith('darwin-') ? dmg : platform.startsWith('windows-') ? exe : undefined;
+    if (program) platforms[platform] ??= program;
+  }
   const result: Manifest = { version: options.version, platforms };
   if (Object.keys(languages).length > 0) result.languages = languages;
   if (Object.keys(packages).length > 0) result.packages = packages;

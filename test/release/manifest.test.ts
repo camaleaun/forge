@@ -214,3 +214,20 @@ describe('given installable packages next to the portable files', () => {
     );
   });
 });
+
+describe('given a macOS release with only the .dmg', () => {
+  const dmg = { name: 'hello-0.2.0-darwin-arm64.dmg', sha256: 'd1', size: 7 };
+  const file = { url: 'https://github.com/o/r/releases/download/v0.2.0/hello-0.2.0-darwin-arm64.dmg', sha256: 'd1', size: 7 };
+  const options = { version: '0.2.0', repo: 'o/r', tag: 'v0.2.0' };
+
+  it('when the manifest is written, then the .dmg is the file of the platform, and stays listed as a package', () => {
+    const manifest = buildManifest(options, [dmg]);
+    assert.deepEqual(manifest.platforms, { 'darwin-arm64': file });
+    assert.deepEqual(manifest.packages, { 'darwin-arm64': { dmg: file } });
+  });
+
+  it('when there is a .zip too, then the .zip stays the file of the platform, in whatever order they come', () => {
+    const zip = { name: 'hello-0.2.0-darwin-arm64.zip', sha256: 'z1', size: 3 };
+    for (const assets of [[dmg, zip], [zip, dmg]]) assert.equal(buildManifest(options, assets).platforms['darwin-arm64'].sha256, 'z1');
+  });
+});

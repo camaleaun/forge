@@ -109,9 +109,8 @@ Without the secrets the steps fall back to ad-hoc signing or are skipped, so the
 
 A release has, for the tag `v<version>` (the tag must equal `v` plus the version in `package.json`):
 
-- `<app>-<version>-darwin-arm64.dmg`, the installer;
-- `<app>-<version>-darwin-arm64.zip`, the portable app that the auto-updater swaps;
-- `latest.json`, written by `forge manifest`, with the version and the URL, SHA-256 and size per platform (`darwin-arm64`, and `linux-x86_64` and `linux-arm64` for the `.tar.gz` archives). When the release has installers it also has an optional `packages` map per platform with the `deb`, `rpm`, `snap`, `appimage` and `dmg` files.
+- `<app>-<version>-darwin-arm64.dmg`, and with `zip: 'true'` also `<app>-<version>-darwin-arm64.zip`, the portable app;
+- `latest.json`, written by `forge manifest`, with the version and the URL, SHA-256 and size per platform: the file an updater takes (the macOS `.zip`, or the `.dmg` when there is none; the Linux `.tar.gz`; the Windows `.zip` or `.exe`). When the release has installers it also has an optional `packages` map per platform with the `deb`, `rpm`, `snap`, `appimage` and `dmg` files.
 
 Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The hello world repository at tag `v0.5.0-rc.3` has a complete example with every package, in its [`release.yml`](https://github.com/camaleaun/forge-hello-world/blob/v0.5.0-rc.3/.github/workflows/release.yml).
 
@@ -189,7 +188,7 @@ jobs:
           pattern: dist-*
 ```
 
-- `target: linux` builds the `.deb`, `.rpm`, `.tar.gz`, `.AppImage` and (unless `snap: 'false'`) the `.snap`, on the Ubuntu runner of each architecture; `target: macos` builds the `.dmg` and `.zip`.
+- After v1.5.0 (not tagged yet), by default each system gets one file: the `.dmg` (`target: macos`), the `.tar.gz` (`linux`, on the Ubuntu runner of each architecture) and the `.exe` (`windows`). The other packages are asked for by name: `zip` on macOS; `deb`, `rpm`, `snap` and `appimage` on Linux; `msi` on Windows.
 - The publish job needs no checkout of the app repository: it merges the artifacts that match `pattern` and creates the release in the current repository.
 - Pass the signing secrets as the optional inputs (`macos-certificate-p12`, `macos-certificate-password`, `macos-signing-identity`, `notary-key-p8`, `notary-key-id`, `notary-issuer-id`) to sign and notarize on macOS. Without them the app is signed ad-hoc.
 - Pin a version tag such as `@v1.2.1` for repeatable builds (`@v1` moves to the latest 1.x). The hello world repository at tag `v0.5.0-rc.3` has a complete example in its [`release.yml`](https://github.com/camaleaun/forge-hello-world/blob/v0.5.0-rc.3/.github/workflows/release.yml), with a job that runs the tests and checks the tag first. Check the forge-action README for the current tags and inputs.
