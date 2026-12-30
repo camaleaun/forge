@@ -2,7 +2,7 @@ import { languageName } from '../i18n/names.ts';
 import { textOf } from '../ir/text.ts';
 import type { Ir, Node, Style, TextValue } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
-import { BUTTON_ICON_SIZE, ICON_SIZE } from '../gen/layout.ts';
+import { BUTTON_ICON_SIZE, ICON_SIZE, followSides } from '../gen/layout.ts';
 import { CLIENT_SOURCE } from './i18n-client.ts';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -62,7 +62,7 @@ const QUERY_FEATURES = [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['
 function mediaCss(node: Node): string {
   const selector = node.kind === 'select' ? '#forge-lang' : `#${node.id}`;
   const own = (node.variants ?? []).flatMap((variant) => {
-    const decls = declarations(node.kind, variant.style, '!important');
+    const decls = declarations(node.kind, node.kind === 'icon' ? followSides(variant.style, node.style) : variant.style, '!important');
     if (decls.length === 0) return [];
     const query = QUERY_FEATURES.filter(([key]) => variant.query[key] !== undefined).map(([key, name]) => `(${name}:${variant.query[key]}px)`);
     return [`@media ${query.join(' and ')}{${selector}{${decls.join(';')}}}`];

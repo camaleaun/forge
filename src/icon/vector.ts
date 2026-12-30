@@ -41,6 +41,8 @@ export function iconFromSvg(source: string, file: string): IconData {
       }
       if (subpath.closed) commands += 'Z';
     }
+    // The app counts the commands of a path in 16 bits; an arc becomes up to four of them.
+    if (commands.length > 0xffff) throw new Error(`${file}:1:1: a shape has too many segments (at most 65535)`);
     const add = (paint: Paint, opacity: number, stroke?: IconStroke) => {
       const resolved = resolvePaint(paint, opacity * shape.opacity, shape, matrix);
       if (resolved) paths.push({ commands, points, evenodd: shape.fillRule === 'evenodd', paint: resolved, ...(stroke ? { stroke } : {}) });

@@ -63,11 +63,39 @@ The TSX is transformed by a small dependency-free JSX transformer, so there is n
 | `<text>` | A label. Its content is literal text **or** a single state, not a mix. |
 | `<button>` | A button with the same content rule as `<text>`. The only element that accepts `onClick`. The bare attribute `waitsForDownload` disables the button while a language pack download is in flight (like `<progress source="language-download">`, it needs a `languages/` folder). The bare attribute `primary` makes it the default button of its screen: highlighted, and Enter presses it (a disabled button is not pressed). The bare attribute `cancel` makes Escape press it; it does not change the look. At most one `primary` and one `cancel` per `<step>` (per `<window>` without steps), only on `<button>`; with `<steps>` only the buttons of the visible screen answer the keys. macOS uses key equivalents, GTK a default widget with the `suggested-action` class and an Escape key controller, the preview an outline and a key handler. |
 | `<progress>` | A progress bar (leaf, no children). `value` (0 to `max`, a number such as `value={0.4}`) with `max` (default `1`), or the bare attribute `indeterminate`, or `source="language-download"`: a bar tied to the language pack download that is only visible while a download runs. `source` needs a `languages/` folder, like `<select language>`. `value` with `indeterminate` is an error. macOS draws an `NSProgressIndicator` and Linux a `GtkProgressBar` (indeterminate bars are animated, or pulsed by a timer on Linux); the preview draws `<progress>`. A `source="language-download"` bar takes no space until a language pack download is in flight, then shows its real progress (bytes received over the pack size) and hides again when the download ends or fails. |
+| `<icon>` | An imported `.svg` drawn as native vectors (leaf, no children): `<icon src={play} />`. `<button icon={play}>` puts one in a button. See [Icons](#icons). |
 | `<only>` / `<except>` | Target conditionals, resolved at build time: `<only macos linux>...</only>` keeps its children for those targets, `<except web>...</except>` for every other target. Targets are bare attributes: `macos`, `linux`, `windows`, `web`, `android`, `ios` (the last three are accepted names; nothing is generated for them yet). They work anywhere in the tree, including around `<select language />` and as the child list of `<window>`, but cannot wrap the root `<window>`. Only elements can be inside (no text or state). No targets, an unknown target, or mixing `only` and `except` is an error with `App.tsx:line:column`. `forge start` is the `web` target; a build that names no target is treated as `web`. |
 
 Any element can have `class` and `id`. Ids must match `^[a-z][A-Za-z0-9_]*$`, must be unique, must not be a C++ keyword, and must not start with `forge_`, `s` followed by a digit, or `handler_`.
 
 Translatable phrases (`__('...')`) inside `<only>`/`<except>` count for the language catalog of **every** target: `forge build --target X`, `forge i18n extract`, `forge i18n check` and the `forge start` pack all use the union over all targets. The language pack of one project is therefore byte-identical (same sha256, size and file name) whichever target built it, and a translation is an orphan only when no target uses its phrase. The generated binary keeps the message table of its own target.
+
+## Icons
+
+Import a `.svg` file and show it:
+
+```tsx
+import play from './play.svg';
+
+<icon src={play} />
+<button icon={play} onClick={start}>Start</button>
+<button icon={play} />
+```
+
+The build reads the file and writes its paths into the app; the app has no SVG reader, and only apps that show an icon
+carry the drawing code (Core Graphics on macOS, Cairo on Linux, Direct2D on Windows; the preview shows inline SVG).
+
+- `<icon>` takes `width`, `height` (24px when neither is set) and `color` from CSS. A button's icon is 16px.
+- `fill="currentColor"` and `stroke="currentColor"` follow the color of the text there; a button icon that only uses
+  `currentColor` also follows the disabled state.
+- Read: `g`, `path` (every command), `rect`, `circle`, `ellipse`, `polygon`, transforms, `fill-rule`, strokes (caps,
+  joins, miter limit), opacities and linear gradients (including `gradientTransform`).
+- Not read, and reported with `file:line:column`: text, images, filters, masks, clipping, radial gradients, dashes,
+  CSS style sheets, DOCTYPE and entities, references to other files, a stroke under an uneven scale or skew, and
+  `opacity` on a group with more than one paint.
+- Shapes that share an edge (a ring around a disc) can show a light seam when drawn as vectors. Draw full shapes on top
+  of each other instead.
+- Right to left layouts do not mirror icons.
 
 ## State and handlers
 

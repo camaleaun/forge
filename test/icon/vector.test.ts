@@ -61,3 +61,10 @@ describe('given a gradient, when it is resolved', () => {
     assert.deepEqual(gradient('x1="0" y1="0" x2="0" y2="0"'), { type: 'color', color: [255, 255, 255, 0.5] });
   });
 });
+
+describe('given arcs that expand past what the app can hold', () => {
+  it('when it is flattened, then it is an error', () => {
+    const arcs = ' 1 1 0 11 0 1'.repeat(17000);
+    assert.throws(() => icon(`<path d="M0 0a${arcs}"/>`), /^Error: icons\/a\.svg:1:1: a shape has too many segments/);
+  });
+});

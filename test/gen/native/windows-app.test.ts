@@ -147,7 +147,8 @@ describe('given generated Windows apps', { skip }, () => {
     await app.drive('shot', file);
     printWindow(file);
     // The <icon> is 32 by 32 at the padding: its blue triangle, and the triangle under half of the CSS color.
-    const [blue, mixed] = await app.drive('pixel', '49', '28', 'pixel', '36', '27');
+    const [blue, mixed, corner] = await app.drive('pixel', '48', '28', 'pixel', '36', '27', 'pixel', '20', '20');
+    assert.equal(corner, 'f0f0f0', 'the transparent corner keeps the color of the window');
     assert.equal(blue, '0000ff');
     assert.match(mixed, /^(7f|80)00(7f|80)$/);
     // The button with only an icon: the middle of its triangle has the color of a button's text.

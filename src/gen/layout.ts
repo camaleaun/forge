@@ -61,6 +61,14 @@ const str = (value: unknown): string | undefined => (typeof value === 'string' ?
 const ALIGN: Align[] = ['start', 'center', 'end', 'stretch'];
 const JUSTIFY: Justify[] = ['start', 'center', 'end', 'space-between'];
 
+// An <icon> keeps its shape: a side that its base CSS does not set follows the other one, in @media rules too.
+export function followSides(style: Style, base: Style): Style {
+  const { width, height } = style;
+  if (width !== undefined && height === undefined && base.height === undefined) return { ...style, height: width };
+  if (height !== undefined && width === undefined && base.width === undefined) return { ...style, width: height };
+  return style;
+}
+
 function paintOf(node: Node): Paint {
   const { style } = node;
   const paint: Paint = {};
@@ -174,7 +182,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.primary) result.primary = true;
   if (node.cancel) result.cancel = true;
   if (node.progress !== undefined) result.progress = node.progress;
-  if (node.variants) result.variants = node.variants.map((variant) => ({ query: variant.query, set: changesOf(variant.style) }));
+  if (node.variants) result.variants = node.variants.map((variant) => ({ query: variant.query, set: changesOf(kind === 'icon' ? followSides(variant.style, style) : variant.style) }));
   if (kind === 'select') result.languages = languages ?? [];
   if (parent && parent.align === 'stretch') {
     const crossSize = parent.horizontal ? result.height : result.width;

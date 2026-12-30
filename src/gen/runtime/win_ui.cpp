@@ -365,12 +365,12 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   if (widget->icon) {  // the icon and the text, centered together
     RECT measured = {};
     DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
-    const int image = scaled(kButtonIcon), text = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
-    const int left = area.left + (area.right - area.left - image - text) / 2, top = area.top + (area.bottom - area.top - image) / 2;
+    const int image = scaled(kButtonIcon), words = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
+    const int left = area.left + (area.right - area.left - image - words) / 2, top = area.top + (area.bottom - area.top - image) / 2;
     const COLORREF tint = GetTextColor(draw.hDC);
     draw_icon(draw.hDC, {left, top, left + image, top + image}, *widget->icon, opaque(tint));
-    label.left = left + image + (text > 0 ? scaled(kButtonIconGap) : 0);
-    label.right = left + image + text;
+    label.left = left + image + (words > 0 ? scaled(kButtonIconGap) : 0);
+    label.right = left + image + words;
   }
   const UINT align = widget->icon ? DT_LEFT | DT_NOCLIP : DT_CENTER;
 #else

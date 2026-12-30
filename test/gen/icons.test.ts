@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { generateProject, runtimeFilesFor } from '../../src/gen/index.ts';
 import { generateIconsHeader } from '../../src/gen/icons-cpp.ts';
 import { iconFromSvg } from '../../src/icon/vector.ts';
-import { helloIr } from './helpers.ts';
+import { helloIr, node } from './helpers.ts';
+import { layoutOf } from '../../src/gen/layout.ts';
+import { renderPage } from '../../src/dev/render.ts';
 import { iconIr } from './icon-ir.ts';
 
 const text = (target: string, name: string, ir = iconIr()) => generateProject(ir, target).get(name) as string;
@@ -74,5 +76,25 @@ describe('given an app with icons', () => {
     assert.match(cmake, /FORGE_ICONS/);
     assert.match(cmake, /d2d1/);
     assert.deepEqual(runtimeFilesFor(undefined, 'windows', iconIr()).slice(-3), ['icon_data.hpp', 'win_icon.hpp', 'win_icon.cpp']);
+  });
+});
+
+describe('given an icon with one side set in CSS and another one in @media', () => {
+  const ir = () => {
+    const app = iconIr();
+    app.root.children = [node('icon', 'icon_1', { icon: 1, style: { width: 32 }, variants: [{ query: { minWidth: 500 }, style: { width: 64 } }] })];
+    return app;
+  };
+  it('when it is laid out, then the other side follows in the variant too', () => {
+    const [icon] = layoutOf(ir().root).children;
+    assert.deepEqual([icon.width, icon.height, icon.variants![0].set], [32, 32, { width: 64, height: 64 }]);
+  });
+  it('when the preview renders it, then its media rule sets both sides', () => {
+    assert.match(renderPage(ir()), /@media \(min-width:500px\)\{#icon_1\{width:64px!important;height:64px!important\}\}/);
+  });
+  it('when both sides are set, then a variant changes only the one it names', () => {
+    const app = ir();
+    app.root.children[0].style = { width: 32, height: 16 };
+    assert.deepEqual(layoutOf(app.root).children[0].variants![0].set, { width: 64 });
   });
 });
