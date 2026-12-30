@@ -130,6 +130,7 @@ Without `--quiet` the first one opens the app at the end, and the second one ask
 
 The default packages are English: they detect the system language and download the matching language pack on first use. A language variant is the same app for one locale `<tag>` (for example `pt-BR`) that works in that language out of the box:
 
+- In `languages/<tag>.lang` a line that starts with `#` is a comment. To translate a text that starts with `#`, write it as `\#` (`\# Pieces`); `forge i18n extract` already does.
 - `forge build --bundle-locale <tag>` embeds the text of `languages/<tag>.lang` in the binary, together with its SHA-256, which the runtime checks before using it. The app opens in `<tag>` even offline on the first launch; nothing is read from or written to the language cache for that tag, and nothing is downloaded. The `<tag>` must be one of the project's languages, otherwise the build fails and lists the available ones.
 - The language dropdown still works. It offers English (and any other pack, which downloads as usual), and the choice is remembered.
 - The variant ignores the system languages. In the app the order is `FORGE_LOCALE_PREFERENCE`, then the stored choice, then the bundled language. On the command line it is `--locale`, then `FORGE_LOCALE`, then the stored choice, then the bundled language: `LC_ALL`, `LC_MESSAGES` and `LANG` are system settings and do not change a variant.

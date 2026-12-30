@@ -224,6 +224,7 @@ export function forgeParseLang(text: string): { plural: ((n: number) => number) 
       else if (c === 't') out += '\t';
       else if (c === 'n') out += '\n';
       else if (c === 'r') out += '\r';
+      else if (c === '#') out += '#';
       else throw new Error('bad escape');
       i++;
     }

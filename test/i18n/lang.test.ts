@@ -43,6 +43,16 @@ describe('given a .lang text', () => {
     assert.equal(f.entries[0].text, 'a\\b\tc\nd\re');
     assert.equal(f.entries[0].forms[0], 'x\\y\ty\nz\rw');
   });
+  it('when the English text starts with an escaped # then it is an entry, not a comment', () => {
+    const f = parseLang(`\\# Pieces${T}# Partes\n# Pieces${T}a comment\n`, 'x.lang');
+    assert.deepEqual(strip(f), [{ context: undefined, text: '# Pieces', forms: ['# Partes'] }]);
+  });
+  it('when a pack is written with a text that starts with # then reading it back keeps the entry', () => {
+    const text = encodeLang({ tag: 'pt-BR', app: 'a', version: '1', entries: [{ text: '# Pieces', forms: ['# Partes'] }, { text: 'C#', forms: ['C#'] }] });
+    assert.ok(text.includes(`\n\\# Pieces${T}# Partes\n`), text);
+    assert.ok(text.includes(`\nC#${T}C#\n`), text);
+    assert.deepEqual(strip(parseLang(text, 'x.lang')).map((e) => e.text), ['# Pieces', 'C#']);
+  });
   it('when text has UTF-8 and emoji then it is preserved', () => {
     const f = parseLang(`Ação 🎉${T}Action 🎉 日本語\n`, 'x.lang');
     assert.equal(f.entries[0].text, 'Ação 🎉');

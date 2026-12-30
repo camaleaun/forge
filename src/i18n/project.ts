@@ -14,7 +14,7 @@ import type { Ir } from '../ir/types.ts';
 import { builtinEntries } from './builtin.ts';
 import { RUNTIME_TEXTS, loadCatalog } from './catalog.ts';
 import type { Catalog } from './catalog.ts';
-import { MAX_LANG_BYTES, decodeUtf8, encodeLang } from './lang.ts';
+import { MAX_LANG_BYTES, decodeUtf8, encodeLang, escapeField, escapeKey } from './lang.ts';
 
 export type ProjectPack = { tag: string; file: string; text: string; sha256: string; size: number };
 export type ProjectI18n = {
@@ -123,10 +123,6 @@ export function loadProjectI18n(projectDir: string, ir: Ir, pkg: PackageInfo, ph
   return { packs, baseUrl, options, warnings, errors };
 }
 
-function escapeField(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
-}
-
 const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
 
 // The template has two plural columns (the default for the languages forge knows); the translator adjusts them for other languages.
@@ -141,7 +137,7 @@ export function extractTemplate(messages: Ir['messages']): string {
       out.push(c === '' ? '@context' : `@context ${escapeField(c)}`);
       context = c;
     }
-    out.push(escapeField(m.text) + '\t'.repeat(m.plural !== undefined ? 2 : 1));
+    out.push(escapeKey(m.text) + '\t'.repeat(m.plural !== undefined ? 2 : 1));
   }
   return out.join('\n') + '\n';
 }

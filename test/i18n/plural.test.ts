@@ -113,8 +113,8 @@ describe('given the built-in plural table', () => {
     check('en-GB', 2, [[0, 1], [1, 0], [2, 1]]);
     assert.equal(pluralFormsFor('en').formula, 'n != 1');
   });
-  it('when asking for pt-BR, pt and pt-PT then n > 1', () => {
-    for (const t of ['pt-BR', 'pt', 'pt-PT']) check(t, 2, [[0, 0], [1, 0], [2, 1]]);
+  it('when asking for pt-BR and pt then n > 1', () => {
+    for (const t of ['pt-BR', 'pt']) check(t, 2, [[0, 0], [1, 0], [2, 1]]);
     assert.equal(pluralFormsFor('pt-BR').formula, 'n > 1');
   });
   it('when asking for ja, zh-CN and ko then a single form', () => {
@@ -135,13 +135,43 @@ describe('given the built-in plural table', () => {
   it('when asking for ar then six forms', () => {
     check('ar', 6, [[0, 0], [1, 1], [2, 2], [3, 3], [10, 3], [11, 4], [99, 4], [100, 5], [102, 5], [111, 4]]);
   });
+  it('when asking for pt-PT then n != 1, unlike Brazil', () => {
+    for (const t of ['pt-PT', 'pt_pt']) check(t, 2, [[0, 1], [1, 0], [2, 1]]);
+  });
+  it('when asking for id, ms, vi and th then a single form', () => {
+    for (const t of ['id', 'ms', 'vi', 'th']) check(t, 1, [[0, 0], [1, 0], [9, 0]]);
+  });
+  it('when asking for fa and hi then n > 1', () => {
+    for (const t of ['fa', 'hi']) check(t, 2, [[0, 0], [1, 0], [2, 1]]);
+  });
+  it('when asking for uk, be, sr, hr and bs then three forms, as in Russian', () => {
+    for (const t of ['uk', 'be', 'sr', 'hr', 'bs']) check(t, 3, [[1, 0], [21, 0], [2, 1], [24, 1], [5, 2], [11, 2], [12, 2], [111, 2], [0, 2]]);
+  });
+  it('when asking for sk then three forms, as in Czech', () => {
+    check('sk', 3, [[1, 0], [2, 1], [4, 1], [5, 2], [22, 2], [0, 2]]);
+  });
+  it('when asking for ro then three forms', () => {
+    check('ro', 3, [[1, 0], [0, 1], [2, 1], [19, 1], [101, 1], [20, 2], [100, 2], [120, 2]]);
+  });
+  it('when asking for sl then four forms', () => {
+    check('sl', 4, [[1, 0], [101, 0], [2, 1], [3, 2], [4, 2], [104, 2], [5, 3], [0, 3], [11, 3]]);
+  });
+  it('when asking for lt then three forms', () => {
+    check('lt', 3, [[1, 0], [21, 0], [2, 1], [9, 1], [22, 1], [10, 2], [11, 2], [12, 2], [20, 2], [0, 2]]);
+  });
+  it('when asking for lv then three forms', () => {
+    check('lv', 3, [[1, 0], [21, 0], [2, 1], [11, 1], [111, 1], [0, 2]]);
+  });
+  it('when asking for is and mk then numbers that end in 1, except 11, are singular', () => {
+    for (const t of ['is', 'mk']) check(t, 2, [[1, 0], [21, 0], [11, 1], [111, 1], [2, 1], [0, 1]]);
+  });
   it('when the tag is unknown, odd-cased or has underscores then it falls back sensibly', () => {
     check('xx', 2, [[1, 0], [2, 1]]);
     check('', 2, [[1, 0], [2, 1]]);
     check('RU_ru', 3, [[1, 0], [2, 1], [5, 2]]);
   });
   it('when every table formula is compiled then it uses only indexes below nplurals', () => {
-    for (const t of ['en', 'pt-BR', 'ja', 'fr', 'ru', 'pl', 'cs', 'ar']) {
+    for (const t of ['en', 'pt-BR', 'pt-PT', 'ja', 'id', 'fr', 'fa', 'ru', 'uk', 'pl', 'cs', 'sk', 'sl', 'lt', 'lv', 'ro', 'is', 'mk', 'ar']) {
       const { nplurals, formula } = pluralFormsFor(t);
       const f = compilePlural(formula);
       for (let n = 0; n < 300; n++) assert.ok(f(n) < nplurals, `${t} n=${n}`);

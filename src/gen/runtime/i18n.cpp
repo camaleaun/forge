@@ -300,7 +300,7 @@ bool valid_utf8(std::string_view s) {
 
 std::string at_line(std::size_t line, const std::string& message) { return "line " + std::to_string(line) + ": " + message; }
 
-// Decodes \\ \t \n \r; returns false (and sets `problem`) on any other escape.
+// Decodes \\ \t \n \r \#; returns false (and sets `problem`) on any other escape.
 bool unescape(std::string_view in, std::string& out, std::string& problem) {
   out.clear();
   for (std::size_t i = 0; i < in.size(); ++i) {
@@ -311,6 +311,7 @@ bool unescape(std::string_view in, std::string& out, std::string& problem) {
       case 't': out += '\t'; break;
       case 'n': out += '\n'; break;
       case 'r': out += '\r'; break;
+      case '#': out += '#'; break;
       default: problem = std::string("invalid escape \\") + in[i]; return false;
     }
   }

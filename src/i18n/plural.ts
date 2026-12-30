@@ -197,26 +197,53 @@ export function compilePlural(formula: string): (n: number) => number {
 
 const OTHER_SLAVIC = 'n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2';
 
-// Formulas follow the standard gettext plural-forms headers.
+const SINGLE = { nplurals: 1, formula: '0' };
+const ABOVE_ONE = { nplurals: 2, formula: 'n > 1' };
+const ENDS_IN_ONE = { nplurals: 2, formula: 'n%10!=1 || n%100==11' };
+const EAST_SLAVIC = { nplurals: 3, formula: `n%10==1 && n%100!=11 ? 0 : ${OTHER_SLAVIC}` };
+const CZECH = { nplurals: 3, formula: '(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2' };
+
+// Formulas follow the standard gettext plural-forms headers. A key is a
+// language, or a full tag where a region differs from its language.
 const TABLE: Record<string, { nplurals: number; formula: string }> = {
   en: { nplurals: 2, formula: 'n != 1' },
-  pt: { nplurals: 2, formula: 'n > 1' },
-  fr: { nplurals: 2, formula: 'n > 1' },
-  ja: { nplurals: 1, formula: '0' },
-  zh: { nplurals: 1, formula: '0' },
-  ko: { nplurals: 1, formula: '0' },
-  ru: { nplurals: 3, formula: `n%10==1 && n%100!=11 ? 0 : ${OTHER_SLAVIC}` },
+  pt: ABOVE_ONE,
+  'pt-PT': { nplurals: 2, formula: 'n != 1' },
+  fr: ABOVE_ONE,
+  fa: ABOVE_ONE,
+  hi: ABOVE_ONE,
+  ja: SINGLE,
+  zh: SINGLE,
+  ko: SINGLE,
+  id: SINGLE,
+  ms: SINGLE,
+  vi: SINGLE,
+  th: SINGLE,
+  ru: EAST_SLAVIC,
+  uk: EAST_SLAVIC,
+  be: EAST_SLAVIC,
+  sr: EAST_SLAVIC,
+  hr: EAST_SLAVIC,
+  bs: EAST_SLAVIC,
   pl: { nplurals: 3, formula: `n==1 ? 0 : ${OTHER_SLAVIC}` },
-  cs: { nplurals: 3, formula: '(n==1) ? 0 : (n>=2 && n<=4) ? 1 : 2' },
+  cs: CZECH,
+  sk: CZECH,
+  sl: { nplurals: 4, formula: 'n%100==1 ? 0 : n%100==2 ? 1 : n%100==3 || n%100==4 ? 2 : 3' },
+  lt: { nplurals: 3, formula: 'n%10==1 && n%100!=11 ? 0 : n%10>=2 && (n%100<10 || n%100>=20) ? 1 : 2' },
+  lv: { nplurals: 3, formula: 'n%10==1 && n%100!=11 ? 0 : n != 0 ? 1 : 2' },
+  ro: { nplurals: 3, formula: 'n==1 ? 0 : n==0 || (n%100>0 && n%100<20) ? 1 : 2' },
+  is: ENDS_IN_ONE,
+  mk: ENDS_IN_ONE,
   ar: {
     nplurals: 6,
     formula: 'n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5',
   },
 };
 
-/** Plural forms of a locale (by language); unknown languages use English's rule. */
+/** Plural forms of a locale (the full tag, then the language); unknown languages use English's rule. */
 export function pluralFormsFor(tag: string): { nplurals: number; formula: string } {
-  const lang = (normalizeTag(tag) ?? 'en').split('-')[0];
-  const row = Object.hasOwn(TABLE, lang) ? TABLE[lang] : TABLE.en;
+  const full = normalizeTag(tag) ?? 'en';
+  const key = [full, full.split('-')[0]].find((k) => Object.hasOwn(TABLE, k)) ?? 'en';
+  const row = TABLE[key];
   return { nplurals: row.nplurals, formula: row.formula };
 }

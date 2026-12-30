@@ -93,6 +93,10 @@ describe('given the client .lang parser', () => {
     const got = client.forgeParseLang('# c\n\nno tab here\nA\tB\\q\nC\tD\n');
     assert.deepEqual([...Object.keys(got.entries)], ['\u0004C']);
   });
+  it('when an English text starts with an escaped # then it is an entry', () => {
+    const got = client.forgeParseLang('\\# Pieces\t# Partes\n');
+    assert.equal(JSON.stringify(got.entries), JSON.stringify({ '\u0004# Pieces': ['# Partes'] }));
+  });
   it('when an English text is __proto__ then it is just an entry', () => {
     const got = client.forgeParseLang('__proto__\tx\n');
     assert.deepEqual([...got.entries['\u0004__proto__']], ['x']);

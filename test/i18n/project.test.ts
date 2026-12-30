@@ -196,6 +196,11 @@ describe('given the phrases of an app', () => {
     assert.equal(parsed.entries[0].forms.length, 2);
   });
 
+  it('when a phrase starts with #, then the template escapes it and it is not read as a comment', () => {
+    const text = extractTemplate([{ text: '# Pieces' }]);
+    assert.equal(text, '\\# Pieces\t\n');
+    assert.deepEqual(parseLang(text, 'template.lang').entries.map((e) => e.text), ['# Pieces']);
+  });
   it('when extracting from an app without phrases, then the template is just a comment', () => {
     assert.match(extractTemplate([]), /^#/);
   });
