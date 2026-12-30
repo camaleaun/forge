@@ -122,18 +122,17 @@ class Window {
       for (std::size_t at = 0; (at = shown.find(L'\n', at)) != std::wstring::npos; at += 2) shown.insert(at, 1, L'\x200E');
       if (!shown.empty() && (shown.back() == L'.' || shown.back() == L':')) shown += L'\x200E';
     }
+    // A path reads from left to right in every language: the edit does not take the mirroring of the window. It has to be
+    // said before the edit exists, which keeps the alignment it was made with.
+    const bool keep_left = mirrored_ && edge;
+    const LONG_PTR extended = GetWindowLongPtrW(window_, GWL_EXSTYLE);
+    if (keep_left) SetWindowLongPtrW(window_, GWL_EXSTYLE, extended | WS_EX_NOINHERITLAYOUT);
 #endif
     const HWND control = CreateWindowExW(edge, type, shown.c_str(), WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), window_,
                                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(bold ? bold_ : font_), FALSE);
 #ifdef FORGE_RTL
-    // A path reads from left to right in every language.
-    if (mirrored_ && edge) {
-      // An edit turns the inherited mirroring into these too.
-      const LONG_PTR mirroring = WS_EX_LAYOUTRTL | WS_EX_RTLREADING | WS_EX_RIGHT | WS_EX_LEFTSCROLLBAR;
-      SetWindowLongPtrW(control, GWL_EXSTYLE, GetWindowLongPtrW(control, GWL_EXSTYLE) & ~mirroring);
-      InvalidateRect(control, nullptr, TRUE);
-    }
+    if (keep_left) SetWindowLongPtrW(window_, GWL_EXSTYLE, extended);
 #endif
     return control;
   }

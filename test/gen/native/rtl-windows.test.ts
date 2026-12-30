@@ -144,7 +144,7 @@ describe('given a generated Windows app with an Arabic pack', { skip }, () => {
     const file = join(base, 'setup.bmp');
     await app.drive('setup', 'shot', file);
     printWindow('rtl setup welcome', file);
-    const location = await app.drive('setup', 'click', '&Next', 'wait', '200', 'physical', 'directions');
+    const location = await app.drive('setup', 'click', '&Next', 'wait', '200', 'physical', 'directions', 'textstart');
     await app.drive('setup', 'shot', file);
     printWindow('rtl setup location', file);
     await app.drive('setup', 'click', 'Cancel');
@@ -156,5 +156,8 @@ describe('given a generated Windows app with an Arabic pack', { skip }, () => {
     const edit = location.find((line) => line.startsWith('Edit'))!;
     assert.equal(edit, 'Edit 161 376');
     assert.ok(location.includes('Edit') && location.includes('forge-setup mirrored'), location.join('\n'));
+    // The path starts at the left of its box.
+    const start = Number(location.find((line) => line.startsWith('textstart'))!.split(' ')[1]);
+    assert.ok(start >= 0 && start < 20, location.join('\n'));
   });
 });

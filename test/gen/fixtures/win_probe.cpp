@@ -17,6 +17,7 @@
 //   directions      each visible control: type, "right" or "left" for a label, then "reading" (WS_EX_RTLREADING) and
 //                   "mirrored" (WS_EX_LAYOUTRTL); then the window itself
 //   physical        each visible control as "type x w": where it is on the screen, from the left edge of the client area
+//   textstart       where the first character of each edit is drawn, from the left of the edit
 //   menuflags       the title of the menu bar and the first item: "right" when they read from right to left
 //   isolates        the width of a letter, alone and embedded as the app shows an argument (U+200F U+202A .. U+202C U+200F)
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
@@ -198,6 +199,14 @@ void menu_flags() {
   std::printf("menuflags %s %s\n", flag(bar), flag(GetSubMenu(bar, 0)));
 }
 
+void text_start() {
+  for (const HWND child : controls()) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    if (lstrcmpiA(type, "Edit") == 0) std::printf("textstart %d\n", static_cast<short>(LOWORD(SendMessageW(child, EM_POSFROMCHAR, 0, 0))));
+  }
+}
+
 void isolates() {
   NONCLIENTMETRICSW metrics = {};
   metrics.cbSize = sizeof(metrics);
@@ -308,6 +317,7 @@ int drive(int argc, char** argv) {
     else if (command == "menuflags") menu_flags();
     else if (command == "physical") physical();
     else if (command == "isolates") isolates();
+    else if (command == "textstart") text_start();
     else if (command == "choose") SendMessageW(g_window, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(g_window), 0), std::atoi(argv[++i])), 0);
     else if (command == "pixel") {
       const int x = std::atoi(argv[++i]);
