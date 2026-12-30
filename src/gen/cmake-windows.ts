@@ -48,7 +48,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
 string(REPLACE "/EHsc" "" CMAKE_CXX_FLAGS "\${CMAKE_CXX_FLAGS}")
-set(CMAKE_CXX_FLAGS_RELEASE "/O1 /DNDEBUG")
+# Without frame pointers: the Visual Studio generator asks for them, and on arm64 they make the program bigger.
+set(CMAKE_CXX_FLAGS_RELEASE "/O1 /Oy /DNDEBUG")
 
 add_executable(${name} WIN32
 ${sources.map((source) => `  ${source}`).join('\n')})

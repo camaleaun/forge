@@ -108,6 +108,16 @@ describe('given the resources of a Windows app', () => {
     const manifest = generateManifest('local.forge.hello');
     for (const text of ['Microsoft.Windows.Common-Controls', '>UTF-8</activeCodePage>', '>PerMonitorV2</dpiAwareness>', 'level="asInvoker"', 'name="local.forge.hello"']) assert.ok(manifest.includes(text), text);
   });
+  it('when the manifest is written, then it spends nothing on a declaration or on indentation', () => {
+    const manifest = generateManifest('local.forge.hello');
+    assert.match(manifest, /^<assembly /);
+    assert.doesNotMatch(manifest, />\s+</);
+    assert.ok(Buffer.byteLength(manifest) <= 1100, `${Buffer.byteLength(manifest)} bytes`);
+  });
+  // CMake's Visual Studio generator asks for frame pointers (/Oy-); on arm64 they cost one more 512-byte block or two.
+  it('when the program is compiled, then it keeps no frame pointers', () => {
+    assert.ok(generateCmakeWindows(helloIr()).includes('set(CMAKE_CXX_FLAGS_RELEASE "/O1 /Oy /DNDEBUG")'));
+  });
   it('when the app has an icon, then app.ico holds a PNG of every size and app.rc refers to it', () => {
     const ico = Buffer.from(buildIco(svgOf('<rect width="100" height="100" fill="orange"/>')));
     assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, ICO_SIZES.length]);
