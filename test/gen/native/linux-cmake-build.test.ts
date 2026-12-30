@@ -9,7 +9,8 @@ import { helloIr } from '../helpers.ts';
 
 const has = (command: string, args: string[]) => spawnSync(command, args).status === 0;
 const canBuild = process.platform === 'linux' && has('cmake', ['--version']) && has('pkg-config', ['--exists', 'gtk4']);
-const MAX_BINARY_BYTES = 100 * 1024;
+// Measured on the CI runners (Ubuntu 24.04), plus 1 KB. The file grows in whole pages, so its sections have a limit too.
+const [MAX_BINARY_BYTES, MAX_SECTION_BYTES] = process.arch === 'arm64' ? [14_352 + 1024, 11_398 + 1024] : [18_696 + 1024, 11_661 + 1024];
 let dir = '';
 let binary = '';
 
@@ -40,10 +41,10 @@ describe('given a generated hello project on Linux', { skip: !canBuild && 'needs
   it('when run with an unknown option, then it exits with 2', () => {
     assert.equal(spawnSync(binary, ['--nope'], { encoding: 'utf8' }).status, 2);
   });
-  it('when its size is measured, then it is under 100 KB', () => {
+  it('when its size is measured, then it is within 1 KB of what it was', () => {
     const size = statSync(binary).size;
     console.log(`# hello Linux binary size: ${size} bytes`);
-    assert.ok(size < MAX_BINARY_BYTES, `${size} bytes is not under ${MAX_BINARY_BYTES}`);
+    assert.ok(size <= MAX_BINARY_BYTES, `${size} bytes is not under ${MAX_BINARY_BYTES}`);
   });
   // The file grows in whole pages: the sections show what a change costs.
   it('when its sections are added up, then they are reported', () => {
@@ -52,7 +53,7 @@ describe('given a generated hello project on Linux', { skip: !canBuild && 'needs
     const loaded = [...table.matchAll(/^\s*\[\s*\d+\]\s+\S+\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([A-Z]*)\s+\d/gm)].filter(([, type, , flags]) => type !== 'NOBITS' && flags.includes('A'));
     const size = loaded.reduce((total, [, , bytes]) => total + parseInt(bytes, 16), 0);
     console.log(`# hello Linux ${process.arch} sections: ${size} bytes in ${loaded.length}`);
-    assert.ok(size > 1000, table);
+    assert.ok(size > 1000 && size <= MAX_SECTION_BYTES, `${size} bytes is not under ${MAX_SECTION_BYTES}\n${table}`);
   });
   it('when its libraries are listed, then gtk-4 is linked and libsoup is not', () => {
     const ldd = spawnSync('ldd', [binary], { encoding: 'utf8' }).stdout;

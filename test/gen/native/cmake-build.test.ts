@@ -8,7 +8,8 @@ import { generateProject, writeProjectFiles, RUNTIME_DIR, RUNTIME_FILES } from '
 import { helloIr } from '../helpers.ts';
 
 const canBuild = process.platform === 'darwin' && spawnSync('cmake', ['--version']).status === 0;
-const MAX_BINARY_BYTES = 300 * 1024;
+// Apple silicon: measured on the CI runner, plus 1 KB. Intel has no runner and keeps a loose limit.
+const MAX_BINARY_BYTES = process.arch === 'arm64' ? 73_496 + 1024 : 300 * 1024;
 let dir = '';
 let binary = '';
 

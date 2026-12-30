@@ -283,6 +283,9 @@ describe('given generated Windows apps', { skip }, () => {
 
   it('when an app uses everything the window can do, then its two pages, its menu and its controls work', async () => {
     console.log(`Windows app with everything: ${statSync(everything).size} bytes`);
+    // Measured on the CI runners, plus 1 KB.
+    const limit = (process.arch === 'arm64' ? 227_328 : 246_784) + 1024;
+    assert.ok(statSync(everything).size <= limit, `${statSync(everything).size} bytes is not under ${limit}`);
     const app = open(everything, { FORGE_LOCALE_PREFERENCE: 'en', FORGE_APPEARANCE: 'light' });
     const first = await app.drive('wait', '200', 'dump');
     const all = first.join('\n');

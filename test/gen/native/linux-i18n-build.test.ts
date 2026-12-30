@@ -12,7 +12,8 @@ const has = (command: string, args: string[]) => spawnSync(command, args).status
 const gtk = spawnSync('pkg-config', ['--cflags', 'gtk4'], { encoding: 'utf8' });
 const canBuild = process.platform === 'linux' && has('cmake', ['--version']) && has('pkg-config', ['--exists', 'gtk4', 'libsoup-3.0']);
 const SKIP = 'needs Linux, cmake and the gtk4 and libsoup-3.0 development files';
-const MAX_BINARY_BYTES = 150 * 1024;
+// Measured on the CI runners (Ubuntu 24.04), plus 1 KB; the second is the program without downloads.
+const [MAX_BINARY_BYTES, MAX_OFFLINE_BYTES] = process.arch === 'arm64' ? [113_136 + 1024, 76_264 + 1024] : [117_448 + 1024, 76_488 + 1024];
 let dir = '';
 let cache = '';
 let binary = '';
@@ -119,7 +120,7 @@ kill $app`;
     const result = spawnSync(binary, ['--greet'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', LANG: 'en_US.UTF-8' } });
     assert.equal(result.stdout, 'Hello, world!\n');
   });
-  it('when its size is measured, then it is under 150 KB (printed)', () => {
+  it('when its size is measured, then it is within 1 KB of what it was (printed)', () => {
     const size = statSync(binary).size;
     console.log(`# hello Linux i18n binary size: ${size} bytes`);
     assert.ok(size < MAX_BINARY_BYTES, `${size} bytes is not under ${MAX_BINARY_BYTES}`);
@@ -145,10 +146,11 @@ describe('given a generated i18n hello on Linux with downloads off', { skip: !ca
   });
   after(() => rmSync(offDir, { recursive: true, force: true }));
 
-  it('when its libraries are listed, then libsoup-3 is not linked, and its size is printed', () => {
+  it('when its libraries are listed, then libsoup-3 is not linked, and its size is printed and within its limit', () => {
     const off = join(offDir, 'build/hello');
     console.log(`# hello Linux i18n binary size, downloads off: ${statSync(off).size} bytes`);
     assert.doesNotMatch(spawnSync('ldd', [off], { encoding: 'utf8' }).stdout, /libsoup/);
+    assert.ok(statSync(off).size <= MAX_OFFLINE_BYTES, `${statSync(off).size} bytes is not under ${MAX_OFFLINE_BYTES}`);
   });
   it('when --forge-fetch-locale is run, then it says downloads are disabled in this build', () => {
     const result = spawnSync(join(offDir, 'build/hello'), ['--forge-fetch-locale', 'pt-BR'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', FORGE_I18N_CACHE_DIR: join(offDir, 'empty') } });

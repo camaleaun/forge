@@ -46,6 +46,9 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
   it('when the app has no language packs and no setup, then no operator new or exception code is linked', () => {
     const program = build('small', { install: false, darkMode: false });
     console.log(`Windows ${process.arch} smallest app: ${statSync(program).size} bytes`);
+    // Measured on the CI runners, plus 1 KB.
+    const limit = (process.arch === 'arm64' ? 33_280 : 33_792) + 1024;
+    assert.ok(statSync(program).size <= limit, `${statSync(program).size} bytes is not under ${limit}`);
     const map = readFileSync(program.replace(/\.exe$/, '.map'), 'latin1');
     assert.match(map, /win_ui(\.cpp)?\.obj/);
     assert.deepEqual([...new Set(map.match(/\?\?2@\w+|\w*(?:_Xlength|throw_bad_|_CxxThrowException|__std_exception)\w*/g))], []);
