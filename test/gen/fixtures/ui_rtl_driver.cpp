@@ -90,7 +90,23 @@ void report() {
   shoot(GTK_WIDGET(the_window()));
 }
 
+// A window that is on screen may not be laid out yet (a slow machine): every control reads as 0 wide then.
+bool laid_out() {
+  if (!the_window() || !gtk_window_get_child(the_window())) return false;
+  std::vector<GtkWidget*> widgets;
+  collect(gtk_window_get_child(the_window()), widgets);
+  for (GtkWidget* widget : widgets)
+    if (gtk_widget_get_width(widget) <= 0) return false;
+  return !widgets.empty();
+}
+
 gboolean step(gpointer) {
+  static int waits = 0;
+  if (!laid_out() && ++waits < 200) {  // at most 20 seconds, then the test reports what there is
+    g_timeout_add(100, step, nullptr);
+    return G_SOURCE_REMOVE;
+  }
+  waits = 0;
   report();
   if (g_next >= g_steps.size()) std::exit(0);
   const std::string wanted = g_steps[g_next++];
@@ -113,6 +129,6 @@ gboolean step(gpointer) {
 
 int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) g_steps.push_back(argv[i]);
-  g_timeout_add(1000, step, nullptr);
+  g_timeout_add(200, step, nullptr);
   return forge_app::run_ui(1, argv);
 }
