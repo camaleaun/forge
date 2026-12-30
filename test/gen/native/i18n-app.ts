@@ -166,3 +166,17 @@ export function runAsync(app: App, args: string[], env: Record<string, string> =
 
 export const tempDir = (): string => mkdtempSync(join(tmpdir(), 'forge-i18n-cache-'));
 export const removeDir = (dir: string): void => rmSync(dir, { recursive: true, force: true });
+
+// The hello app with a header band and a thin line in system colors.
+export function systemColorIr(): Ir {
+  const ir = helloI18nIr();
+  const loc: [number, number] = [1, 1];
+  ir.root.children = ir.root.children.filter((child) => child.kind !== 'select' && child.kind !== 'progress');
+  const [first, ...rest] = ir.root.children;
+  ir.root.children = [
+    { kind: 'view', id: 'band', classes: [], loc, style: { background: 'system:field' }, children: [{ ...first, style: { ...first.style, color: 'system:muted-text' } }] },
+    { kind: 'view', id: 'rule', classes: [], loc, style: { height: 1, background: 'system:line' }, children: [] },
+    ...rest,
+  ];
+  return ir;
+}

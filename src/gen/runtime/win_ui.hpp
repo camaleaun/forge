@@ -35,8 +35,10 @@ enum class Kind {
 struct Color {
   bool set = false;
   std::uint32_t rgba = 0;
+  int system = 0;  // a GetSysColor index plus one: asked at paint time, so it follows the theme
 };
 constexpr Color rgba(std::uint32_t value) { return {true, value}; }
+constexpr Color system_color(int index) { return {true, 0x000000ff, index + 1}; }
 
 // What the CSS decides about a widget, in 96 DPI pixels. An @media variant changes a copy of it.
 struct Props {

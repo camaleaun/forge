@@ -16,7 +16,8 @@ const ALIGN: Record<string, string> = { start: 'Start', center: 'Center', end: '
 const SIDES = ['top', 'right', 'bottom', 'left'];
 const JUSTIFY: Record<LayoutNode['justify'], string> = { start: 'Start', center: 'Center', end: 'End', 'space-between': 'Between' };
 
-const rgba = (hex: string): string => `rgba(0x${hex.slice(1)})`;
+const WINDOWS_COLORS: Record<string, string> = { window: 'COLOR_3DFACE', field: 'COLOR_WINDOW', text: 'COLOR_WINDOWTEXT', 'muted-text': 'COLOR_GRAYTEXT', line: 'COLOR_BTNSHADOW' };
+const rgba = (hex: string): string => (hex.startsWith('system:') ? `system_color(${WINDOWS_COLORS[hex.slice(7)]})` : `rgba(0x${hex.slice(1)})`);
 const sides = (padding: Padding): string => `{${padding.join(', ')}}`;
 
 function paddingAssignments(padding: Padding, p: string): string[] {

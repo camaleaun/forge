@@ -1,0 +1,42 @@
+// Colors named after the system follow light and dark by themselves: window, field, text, muted-text and line.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseColor } from '../../src/css/properties.ts';
+import { generateProject } from '../../src/gen/index.ts';
+import { renderPage } from '../../src/dev/render.ts';
+import { systemColorIr } from './native/i18n-app.ts';
+
+const source = (target: string) => [...generateProject(systemColorIr(), target, {}).values()].join('\n');
+
+describe('given a system color name', () => {
+  it('when it is parsed, then the name is kept for each platform to answer', () => {
+    for (const name of ['window', 'field', 'text', 'muted-text', 'line']) assert.equal(parseColor(name), `system:${name}`);
+    assert.equal(parseColor('canvas'), undefined);
+  });
+  it('when the macOS project is generated, then colors are the dynamic ones and backgrounds redraw with the theme', () => {
+    const text = source('macos');
+    assert.match(text, /@interface ForgeBox : NSStackView/);
+    assert.match(text, /\[\(ForgeBox\*\)w_band setFill:\[NSColor textBackgroundColor\]\]/);
+    assert.match(text, /\[NSColor separatorColor\]/);
+    assert.match(text, /setTextColor:\[NSColor secondaryLabelColor\]/);
+    assert.doesNotMatch(text, /system:/);
+  });
+  it('when the GTK project is generated, then colors are the names of the theme', () => {
+    const text = source('linux');
+    assert.match(text, /background-color: @theme_base_color/);
+    assert.match(text, /color: alpha\(@theme_fg_color, 0\.55\)/);
+    assert.doesNotMatch(text, /system:/);
+  });
+  it('when the Windows project is generated, then colors ask the system at paint time', () => {
+    const text = source('windows');
+    assert.match(text, /background = system_color\(COLOR_WINDOW\);/);
+    assert.match(text, /color = system_color\(COLOR_GRAYTEXT\);/);
+    assert.doesNotMatch(text, /system:/);
+  });
+  it('when the preview is rendered, then colors are the system colors of CSS', () => {
+    const html = renderPage(systemColorIr());
+    assert.match(html, /background:Field/);
+    assert.match(html, /color:GrayText/);
+    assert.doesNotMatch(html, /style="[^"]*system:/); // the embedded data keeps the names
+  });
+});

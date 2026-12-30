@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, runtimeFilesFor } from '../../../src/gen/index.ts';
 import { helloI18nIr } from '../helpers.ts';
-import { failedIr, markedIr, optionsFor, PT_PACK, ptName } from './i18n-app.ts';
+import { failedIr, markedIr, systemColorIr, optionsFor, PT_PACK, ptName } from './i18n-app.ts';
 
 const has = (command: string, args: string[]) => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', 'gtk4'], { encoding: 'utf8' });
@@ -44,6 +44,19 @@ describe('given a generated app with a shortcut letter', { skip: !(has('c++', ['
         assert.equal(result.stderr, '');
         assert.equal(result.status, 0);
       }
+    } finally {
+      rmSync(syntaxDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('given a generated app with system colors', { skip: !(has('c++', ['--version']) && gtk.status === 0) && 'needs a C++ compiler and the gtk4 development files' }, () => {
+  it('when ui_linux.cpp is compiled with -fsyntax-only, then the compiler accepts it without warnings', () => {
+    const syntaxDir = mkdtempSync(join(tmpdir(), 'forge-gen-linux-colors-'));
+    try {
+      writeProjectFiles(generateProject(systemColorIr(), 'linux', {}), syntaxDir);
+      const result = spawnSync('c++', ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fsyntax-only', '-I', syntaxDir, '-I', RUNTIME_DIR, ...gtk.stdout.trim().split(/\s+/), join(syntaxDir, 'ui_linux.cpp')], { encoding: 'utf8' });
+      assert.equal(result.stderr, '');
     } finally {
       rmSync(syntaxDir, { recursive: true, force: true });
     }

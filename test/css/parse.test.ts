@@ -175,8 +175,8 @@ describe('given value grammars', () => {
     ['flex', '1px', 'number'],
     ['font-weight', '500', 'normal | bold | 400 | 700'],
     ['text-align', 'justify', 'start | center | end | left | right'],
-    ['background', '#ff', 'color (#rgb, #rrggbb, #rrggbbaa or transparent)'],
-    ['background', 'red', 'color (#rgb, #rrggbb, #rrggbbaa or transparent)'],
+    ['background', '#ff', 'color (#rgb, #rrggbb, #rrggbbaa, transparent, window, field, text, muted-text or line)'],
+    ['background', 'red', 'color (#rgb, #rrggbb, #rrggbbaa, transparent, window, field, text, muted-text or line)'],
   ];
   for (const [property, input, expected] of invalid) {
     it(`when ${property} is \`${input}\`, then it is rejected expecting ${expected}`, () => {

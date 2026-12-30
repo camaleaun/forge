@@ -33,6 +33,7 @@ std::wstring wide(const std::string& text) {
 
 // The color painted over `behind` (GDI has no alpha for plain fills).
 COLORREF over(Color color, COLORREF behind) {
+  if (color.system) return theme::color(color.system - 1);
   const int alpha = static_cast<int>(color.rgba & 0xff);
   const auto mix = [alpha](int front, int back) { return (front * alpha + back * (255 - alpha) + 127) / 255; };
   return RGB(mix(static_cast<int>(color.rgba >> 24), GetRValue(behind)), mix(static_cast<int>(color.rgba >> 16 & 0xff), GetGValue(behind)),

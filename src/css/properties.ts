@@ -31,9 +31,14 @@ export function parsePair(raw: string): number[] | undefined {
   return [start, end];
 }
 
+export const SYSTEM_COLORS = ['window', 'field', 'text', 'muted-text', 'line'] as const;
+export type SystemColor = (typeof SYSTEM_COLORS)[number];
+
 export function parseColor(raw: string): string | undefined {
   const text = raw.toLowerCase();
   if (text === 'transparent') return '#00000000';
+  // A system color stays a name: each platform answers it, in light and in dark.
+  if ((SYSTEM_COLORS as readonly string[]).includes(text)) return `system:${text}`;
   const m = /^#([0-9a-f]+)$/.exec(text);
   if (!m) return undefined;
   const hex = m[1];
@@ -61,7 +66,7 @@ const fontWeight = {
   parse: (raw: string) => ({ normal: 400, bold: 700, '400': 400, '700': 700 })[raw as 'normal'],
 };
 const color = {
-  expected: 'color (#rgb, #rrggbb, #rrggbbaa or transparent)',
+  expected: 'color (#rgb, #rrggbb, #rrggbbaa, transparent, window, field, text, muted-text or line)',
   parse: parseColor,
 };
 

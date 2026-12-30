@@ -16,8 +16,12 @@ const INDENT = '  ';
 
 const ALIGN_NAME: Record<Align, string> = { start: 'GTK_ALIGN_START', center: 'GTK_ALIGN_CENTER', end: 'GTK_ALIGN_END', stretch: 'GTK_ALIGN_FILL' };
 
+// The named colors of the GTK theme, which change with it.
+const GTK_COLORS: Record<string, string> = { window: '@theme_bg_color', field: '@theme_base_color', text: '@theme_fg_color', 'muted-text': 'alpha(@theme_fg_color, 0.55)', line: 'alpha(@theme_fg_color, 0.2)' };
+
 // '#rrggbbaa' -> a CSS rgba() value.
 function rgba(hex: string): string {
+  if (hex.startsWith('system:')) return GTK_COLORS[hex.slice(7)];
   const [r, g, b, a] = [1, 3, 5, 7].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
   return `rgba(${r}, ${g}, ${b}, ${Number((a / 255).toFixed(3))})`;
 }

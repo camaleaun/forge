@@ -24,7 +24,11 @@ const cssName = (key: string): string => key.replace(/[A-Z]/g, (c) => '-' + c.to
 // `start` and `end` of align-items and justify-content are flex-start and flex-end; text-align has them as they are.
 const FLEX_ALIGNMENT = new Set(['alignItems', 'justifyContent']);
 
+// The system colors, as CSS names them.
+const CSS_COLORS: Record<string, string> = { window: 'Canvas', field: 'Field', text: 'CanvasText', 'muted-text': 'GrayText', line: 'color-mix(in srgb, CanvasText 20%, transparent)' };
+
 function cssValue(key: string, value: string | number | number[]): string | undefined {
+  if (typeof value === 'string' && value.startsWith('system:')) return CSS_COLORS[value.slice(7)];
   let out: string;
   if (Array.isArray(value)) out = value.map((n) => `${n}px`).join(' ');
   else if (typeof value === 'number') out = UNITLESS.has(key) ? String(value) : `${value}px`;

@@ -15,7 +15,30 @@ const INDENT = '    ';
 type Axis = { horizontal: boolean };
 
 // '#rrggbbaa' -> an sRGB NSColor expression.
+const MAC_COLORS: Record<string, string> = { window: 'windowBackgroundColor', field: 'textBackgroundColor', text: 'labelColor', 'muted-text': 'secondaryLabelColor', line: 'separatorColor' };
+const isSystem = (color: string | undefined): boolean => color?.startsWith('system:') === true;
+
+// A layer keeps the color it was given; this box asks for its system color again when the theme changes.
+const SYSTEM_BOX = `@interface ForgeBox : NSStackView
+@property(nonatomic, strong) NSColor* fill;
+@end
+@implementation ForgeBox
+- (void)setFill:(NSColor*)fill {
+  _fill = fill;
+  [self setNeedsDisplay:YES];
+}
+- (BOOL)wantsUpdateLayer {
+  return YES;
+}
+- (void)updateLayer {
+  [[self layer] setBackgroundColor:[_fill CGColor]];
+}
+@end
+`;
+const systemBackground = (node: LayoutNode): boolean => isSystem(node.paint.background) || (node.variants ?? []).some((variant) => isSystem(variant.set.background));
+
 function colorExpr(hex: string): string {
+  if (isSystem(hex)) return `[NSColor ${MAC_COLORS[hex.slice(7)]}]`;
   const channel = (offset: number) => Number((parseInt(hex.slice(offset, offset + 2), 16) / 255).toFixed(4));
   const [r, g, b, a] = [1, 3, 5, 7].map(channel);
   return `[NSColor colorWithSRGBRed:${r} green:${g} blue:${b} alpha:${a}]`;
@@ -199,7 +222,9 @@ class Emitter {
     }
     if (varies(node, 'background')) {
       const base = node.paint.background === undefined ? '[NSColor clearColor]' : colorExpr(node.paint.background);
-      this.vary(`[[${v} layer] setBackgroundColor:[${effective(node, 'background', base, colorExpr)} CGColor]];`);
+      this.vary(systemBackground(node)
+        ? `[(ForgeBox*)${v} setFill:${effective(node, 'background', base, colorExpr)}];`
+        : `[[${v} layer] setBackgroundColor:[${effective(node, 'background', base, colorExpr)} CGColor]];`);
     }
     if (varies(node, 'radius')) this.vary(`[[${v} layer] setCornerRadius:${effective(node, 'radius', String(node.paint.radius ?? 0), String)}];`);
     if (node.children.some((child) => varies(child, 'grow'))) {
@@ -261,7 +286,7 @@ class Emitter {
     const v = `w_${node.id}`;
     const axis = { horizontal: node.horizontal };
     const { padding } = node;
-    this.emit(`NSStackView* ${v} = [[NSStackView alloc] init];`);
+    this.emit(`NSStackView* ${v} = [[${systemBackground(node) ? 'ForgeBox' : 'NSStackView'} alloc] init];`);
     this.emit(`[${v} setTranslatesAutoresizingMaskIntoConstraints:NO];`);
     this.emit(`[${v} setOrientation:NSUserInterfaceLayoutOrientation${orientation(axis)}];`);
     this.emit(`[${v} setSpacing:${node.gap}];`);
@@ -271,7 +296,7 @@ class Emitter {
     const { background, radius } = node.paint;
     if (background !== undefined || radius !== undefined || varies(node, 'background') || varies(node, 'radius')) {
       this.emit(`[${v} setWantsLayer:YES];`);
-      if (background !== undefined) this.emit(`[[${v} layer] setBackgroundColor:[${colorExpr(background)} CGColor]];`);
+      if (background !== undefined) this.emit(systemBackground(node) ? `[(ForgeBox*)${v} setFill:${colorExpr(background)}];` : `[[${v} layer] setBackgroundColor:[${colorExpr(background)} CGColor]];`);
       if (radius !== undefined) this.emit(`[[${v} layer] setCornerRadius:${radius}];`);
       if (radius !== undefined || varies(node, 'radius')) this.emit(`[[${v} layer] setMasksToBounds:YES];`);
     }
@@ -422,7 +447,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions): string {
   const ui = withStepMembers(i18n ? i18nUi(ir, i18n, emitter, width, height, cases) : plainUi(ir, emitter, width, height, cases), ir, 'macos');
   if (emitter.rtl) emitter.mirror('forge_rtl::menu([NSApp mainMenu], rtl);');
   const applied = emitter.variantLines.length === 0 && !emitter.rtl ? ui : withVariants(ui, emitter);
-  const source = emitter.rtl ? withMirroring(applied) : applied;
+  const mirrored = emitter.rtl ? withMirroring(applied) : applied;
+  const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : source;
 }
 
