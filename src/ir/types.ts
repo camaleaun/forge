@@ -63,16 +63,19 @@ export type Node = {
   loc: Loc;
 };
 
+// A kind of file or of link the app opens ("forge": { "opens": [...] } in package.json).
+export type Opens = { scheme: string } | { extension: string; type: string; name?: string };
+
 export type Ir = {
   irVersion: 2;
   // displayName is what people read ("fTorrent"); name stays the technical one (program, files, folders).
-  app: { name: string; version: string; icon?: string; displayName?: string; install?: false; darkMode?: false };
+  app: { name: string; version: string; icon?: string; displayName?: string; install?: false; darkMode?: false; opens?: Opens[] };
   root: Node;
   // export const setup: the app's own first-run screens, a second <window> with <steps>. Absent when it has none.
   setup?: Node;
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true }[];
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

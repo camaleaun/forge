@@ -90,6 +90,9 @@ export class Flag {
   // Whether the app starts when the person logs in, while this is on.
   autostart?: true;
 
+  // Whether the app is the default for what it opens while this is on.
+  associate?: true;
+
   constructor(id: string, initial: boolean, save?: string) {
     this.id = id;
     this.initial = initial;
@@ -105,9 +108,9 @@ export function registeredFlags(): Flag[] {
   return [...flags];
 }
 
-export function state(initial: boolean, options?: { save?: string; autostart?: boolean }): Flag;
+export function state(initial: boolean, options?: { save?: string; autostart?: boolean; associate?: boolean }): Flag;
 export function state(initial: string | Message | Raw): State;
-export function state(initial: boolean | string | Message | Raw, options?: { save?: string; autostart?: boolean }): State | Flag {
+export function state(initial: boolean | string | Message | Raw, options?: { save?: string; autostart?: boolean; associate?: boolean }): State | Flag {
   const save = options?.save;
   if (save !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
   if (typeof initial === 'boolean') {
@@ -116,6 +119,10 @@ export function state(initial: boolean | string | Message | Raw, options?: { sav
     if (options?.autostart) {
       if (save === undefined) throw new Error("state(): autostart needs save, e.g. { save: 'startWithSystem', autostart: true }");
       flag.autostart = true;
+    }
+    if (options?.associate) {
+      if (save === undefined) throw new Error("state(): associate needs save, e.g. { save: 'isDefault', associate: true }");
+      flag.associate = true;
     }
     flags.push(flag);
     return flag;

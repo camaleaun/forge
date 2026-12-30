@@ -16,6 +16,10 @@ void use_parent_console();  // win_console.cpp
 #include "setup_screens.hpp"
 #endif
 
+#ifdef FORGE_OPENS
+#include "opens.hpp"
+#endif
+
 // Opens the app. Without an installer (macOS, Linux), the app's setup screens come first, on the first run.
 static int open_ui(int argc, char** argv) {
 #if defined(FORGE_SETUP_SCREENS) && !defined(_WIN32)
@@ -68,6 +72,10 @@ int main(int argc, char** argv) {
   const bool finder_launch = argc == 2 && std::strncmp(argv[1], "-psn_", 5) == 0;
 #else
   const bool finder_launch = false;
+#endif
+#ifdef FORGE_OPENS
+  // A file or link to open (a double click, a link in the browser): the app, not a command.
+  if (argc > 1 && forge_is_document(argv[1])) return open_ui(argc, argv);
 #endif
   if (argc > 1 && !finder_launch) {
 #ifdef _WIN32

@@ -1,3 +1,4 @@
+import { plistKeys } from './opens.ts';
 import type { Ir } from '../ir/types.ts';
 import { glassCompileArgs } from '../icon/glass.ts';
 import { cppString } from './escape.ts';
@@ -73,6 +74,17 @@ ${icon ? `else()\n  ${iconFile}\n` : ''}endif()
 `;
 }
 
+// The documents go into CMake's Info.plist template, or into the one the glass icon already changed.
+function documentsPlist(ir: Ir, name: string): string {
+  return `if(NOT forge_plist)
+  file(READ "\${CMAKE_ROOT}/Modules/MacOSXBundleInfo.plist.in" forge_plist)
+endif()
+string(REPLACE "</dict>\\n</plist>" "${plistKeys(ir)}\\n</dict>\\n</plist>" forge_plist "\${forge_plist}")
+file(WRITE "\${CMAKE_BINARY_DIR}/Info.plist.in" "\${forge_plist}")
+set_target_properties(${name} PROPERTIES MACOSX_BUNDLE_INFO_PLIST "\${CMAKE_BINARY_DIR}/Info.plist.in")
+`;
+}
+
 export function generateCmake(ir: Ir, i18n = false, options: CmakeOptions = {}): string {
   const { name, version } = ir.app;
   const shown = ir.app.displayName ?? name;
@@ -121,7 +133,7 @@ ${glass ? '\n' + glassSetup(icon) + '\n' : '\n'}add_executable(${name} MACOSX_BU
   cli_router.cpp
   ui_macos.mm${i18nSources}${glass ? '\n  ${forge_icon_files}' : icon ? `\n  ${icon}` : ''})
 ${iconResource}
-${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
+${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${ir.app.opens ? `target_compile_definitions(${name} PRIVATE FORGE_OPENS)\n${documentsPlist(ir, name)}` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
   ${optimize} -fno-exceptions -fno-rtti -Wall -Wextra
   $<$<COMPILE_LANGUAGE:OBJCXX>:${objcxxFlags}>)
 target_link_options(${name} PRIVATE ${linkFlags})

@@ -21,6 +21,16 @@ function isLink(path: string): boolean {
   try { return lstatSync(path).isSymbolicLink(); } catch { return false; }
 }
 
+// What an app may say it opens: only plain names, which go into the bundle and desktop files as they are.
+function isOpens(entry: unknown): boolean {
+  if (typeof entry !== 'object' || entry === null) return false;
+  const { scheme, extension, type, name, ...rest } = entry as Record<string, unknown>;
+  if (Object.keys(rest).length > 0) return false;
+  const plain = (value: unknown, pattern: RegExp): boolean => typeof value === 'string' && pattern.test(value);
+  if (scheme !== undefined) return extension === undefined && type === undefined && name === undefined && plain(scheme, /^[a-z][a-z0-9+.-]{1,30}$/) && !['http', 'https', 'file'].includes(scheme as string);
+  return plain(extension, /^[a-z0-9]{1,16}$/) && plain(type, /^[a-z]+\/[a-z0-9.+-]{1,60}$/) && (name === undefined || plain(name, /^[A-Za-z0-9][A-Za-z0-9 .-]{0,48}$/));
+}
+
 export async function buildProjectIr(dir: string, target?: string): Promise<{ ir?: Ir; errors: string[]; iconSvg?: string; glassLayers?: GlassLayers; pkg?: PackageInfo }> {
   let project;
   try {
@@ -44,6 +54,11 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
     else if (settings[name] !== undefined && settings[name] !== true) errors.push(`package.json: forge.${name} must be true or false, got ${JSON.stringify(settings[name])}`);
   }
   if (target === 'windows' && built.ir.setup && built.ir.app.install === false) errors.push('package.json: forge.install false leaves no first run on Windows: remove it or the setup export of App.tsx');
+  if (settings.opens !== undefined) {
+    if (Array.isArray(settings.opens) && settings.opens.length > 0 && settings.opens.every(isOpens)) built.ir.app.opens = settings.opens;
+    else errors.push(`package.json: forge.opens must be a list of { "scheme": "magnet" } (not http, https or file) and { "extension": "torrent", "type": "application/x-bittorrent", "name": "…" }, got ${JSON.stringify(settings.opens)}`);
+  }
+  if (built.ir.flags?.some((flag) => flag.associate) && settings.opens === undefined) errors.push('App.tsx: associate needs "forge": { "opens": … } in package.json');
   const { displayName } = settings;
   if (displayName !== undefined) {
     if (typeof displayName === 'string' && DISPLAY_NAME_PATTERN.test(displayName)) built.ir.app.displayName = displayName;

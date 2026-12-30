@@ -1,4 +1,5 @@
 import type { Ir, Node } from '../ir/types.ts';
+import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
 import { hasRtlPack } from './i18n-options.ts';
@@ -501,6 +502,33 @@ void sync_flags() {
 
 `;
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // Default for what the app opens: the program that had each kind is remembered and gets it back.
+  const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
+  const kinds = [...schemesOf(ir).map((scheme) => `{@"${scheme}", YES}`), ...filesOf(ir).map((file) => `{@"${file.extension}", NO}`)];
+  const associate = associating < 0 ? '' : `#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+// These are synchronous, so that the choice is made before the setup screens restart the program.
+void set_default(bool on) {
+  NSString* mine = [[NSBundle mainBundle] bundleIdentifier];
+  if (!mine) return;
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  const std::pair<NSString*, BOOL> kinds[] = {${kinds.join(', ')}};
+  for (const auto& kind : kinds) {
+    NSString* type = kind.second ? kind.first
+        : CFBridgingRelease(UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, (__bridge CFStringRef)kind.first, nullptr));
+    NSString* key = [@"previous." stringByAppendingString:kind.first];
+    NSString* now = CFBridgingRelease(kind.second ? LSCopyDefaultHandlerForURLScheme((__bridge CFStringRef)type) : LSCopyDefaultRoleHandlerForContentType((__bridge CFStringRef)type, kLSRolesAll));
+    const BOOL ours = now && [now caseInsensitiveCompare:mine] == NSOrderedSame;
+    NSString* target = on ? mine : [defaults stringForKey:key];
+    if (on && now && !ours) [defaults setObject:now forKey:key];
+    if (!target || (!on && !ours)) continue;
+    if (kind.second) LSSetDefaultHandlerForURLScheme((__bridge CFStringRef)type, (__bridge CFStringRef)target);
+    else LSSetDefaultRoleHandlerForContentType((__bridge CFStringRef)type, kLSRolesAll, (__bridge CFStringRef)target);
+  }
+}
+#pragma clang diagnostic pop
+
+`;
   // At login: a launch agent of the person that opens the program.
   const starting = (ir.flags ?? []).findIndex((flag) => flag.autostart);
   const autostart = starting < 0 ? '' : `void set_autostart(bool on) {
@@ -518,13 +546,13 @@ void sync_flags() {
 
 `;
   // Kept in the preferences of the program; a value of another kind is ignored.
-  const stored = saved.length === 0 ? '' : `${autostart}void load_flags() {
+  const stored = saved.length === 0 ? '' : `${associate}${autostart}void load_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`).join('')}}
 
 void save_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}}
+${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
@@ -602,7 +630,9 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
   const flagged = ir.flags ? withFlags(source, ir) : source;
   const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
-  const window = screensAppId === undefined ? fielded : asSetupScreens(fielded, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
+  // Files and links the app says it opens arrive here; without this the system says it cannot open them.
+  const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
+  const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
   return ir.icons ? window.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : window;
 }
 

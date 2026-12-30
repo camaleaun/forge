@@ -1,4 +1,5 @@
 import type { Ir, Node, TextValue } from '../ir/types.ts';
+import { mimeTypes } from './opens.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
@@ -729,6 +730,34 @@ gboolean pulse_bar(gpointer bar) {
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  // Default for what the app opens: mimeapps.list of the person; the program that had each kind gets it back.
+  const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
+  const associate = associating < 0 ? '' : `void set_default(bool on) {
+  g_autofree gchar* path = g_build_filename(g_get_user_config_dir(), "mimeapps.list", nullptr);
+  g_autofree gchar* kept = g_build_filename(g_get_user_config_dir(), "${appId}", "previous.ini", nullptr);
+  g_autofree gchar* folder = g_path_get_dirname(kept);
+  g_mkdir_with_parents(folder, 0700);
+  g_autoptr(GKeyFile) list = g_key_file_new();
+  g_autoptr(GKeyFile) previous = g_key_file_new();
+  g_key_file_load_from_file(list, path, static_cast<GKeyFileFlags>(G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS), nullptr);
+  g_key_file_load_from_file(previous, kept, G_KEY_FILE_NONE, nullptr);
+  for (const char* type : {${mimeTypes(ir).map((type) => `"${type}"`).join(', ')}}) {
+    g_autofree gchar* now = g_key_file_get_string(list, "Default Applications", type, nullptr);
+    const bool ours = now && g_str_has_prefix(now, "${appId}.desktop");
+    if (on) {
+      if (now && !ours) g_key_file_set_string(previous, "previous", type, now);
+      g_key_file_set_string(list, "Default Applications", type, "${appId}.desktop");
+    } else if (ours) {
+      g_autofree gchar* before = g_key_file_get_string(previous, "previous", type, nullptr);
+      if (before) g_key_file_set_string(list, "Default Applications", type, before);
+      else g_key_file_remove_key(list, "Default Applications", type, nullptr);
+    }
+  }
+  g_key_file_save_to_file(list, path, nullptr);
+  g_key_file_save_to_file(previous, kept, nullptr);
+}
+
+`;
   // At login: a desktop entry in the autostart folder of the person.
   const starting = (ir.flags ?? []).findIndex((flag) => flag.autostart);
   const autostart = starting < 0 ? '' : `void set_autostart(bool on) {
@@ -749,7 +778,7 @@ function withFlags(source: string, ir: Ir, appId: string): string {
 
 `;
   // Kept in the configuration folder of the person; a value that does not read as on or off is ignored.
-  const stored = saved.length === 0 ? '' : `${autostart}gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
+  const stored = saved.length === 0 ? '' : `${associate}${autostart}gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
 
 void load_flags() {
   g_autofree gchar* path = flags_path();
@@ -770,7 +799,7 @@ void save_flags() {
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
 ${saved.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
-${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}}
+${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};

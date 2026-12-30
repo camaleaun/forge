@@ -51,7 +51,7 @@ add_executable(${name}
   cli_router.cpp
   ui_linux.cpp${i18nSources})
 
-${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
+${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${ir.app.opens ? `target_compile_definitions(${name} PRIVATE FORGE_OPENS)\n` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
   -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra)
 target_link_options(${name} PRIVATE -Wl,--gc-sections,--as-needed -Wl,-z,max-page-size=4096 -Wl,-z,common-page-size=4096 -s)
 # The linker's fix for an erratum of the Cortex-A53 can add a 4 KB block, when an instruction happens to fall on the

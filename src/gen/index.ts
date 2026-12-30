@@ -12,6 +12,7 @@ import { parseSvg } from '../icon/svg.ts';
 import { withBuiltinMessages } from '../i18n/builtin.ts';
 import type { Ir } from '../ir/types.ts';
 import { appIdFor } from '../project/app-id.ts';
+import { opensHeader } from './opens.ts';
 import { generateActionsCpp } from './actions-cpp.ts';
 import { generateAppHeader } from './app-header.ts';
 import { generateCliRouter } from './cli-router.ts';
@@ -116,6 +117,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
   ]);
+  if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.mm', generateMacosUi(screensOf(ir), i18n && { ...i18n, menu: false }, options.appId ?? appIdFor(ir.app, 'macos')));
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
@@ -135,6 +137,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
   ]);
+  if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.cpp', generateLinuxUi(screensOf(ir), appId, i18n && { ...i18n, menu: false }, true));
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));

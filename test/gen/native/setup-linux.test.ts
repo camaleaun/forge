@@ -20,7 +20,8 @@ before(() => {
   if (!canRun) return;
   const source = join(dir, 'source');
   const ir = setupIr();
-  ir.flags = [{ id: 'f0', initial: true, save: 'startWithSystem', autostart: true }];
+  ir.flags = [{ id: 'f0', initial: true, save: 'startWithSystem', autostart: true, associate: true }];
+  ir.app.opens = [{ extension: 'torrent', type: 'application/x-bittorrent' }, { scheme: 'magnet' }];
   ir.setup!.children[0].children[1].children.push(node('checkbox', 'start', { checked: 'f0', content: { kind: 'literal', value: 'Start' } }));
   ir.setup!.confirmClose = { text: { kind: 'literal', value: 'Leave?' }, yes: { kind: 'literal', value: 'Yes' }, no: { kind: 'literal', value: 'No' } };
   writeProjectFiles(generateProject(ir, 'linux'), source);
@@ -55,5 +56,9 @@ describe('given a generated GTK app with setup screens', { skip: !canRun && 'nee
     assert.deepEqual(launch(home), ['app']);
     assert.match(readFileSync(join(home, '.config', 'local.forge.hello', 'values.ini'), 'utf8'), /startWithSystem=true/);
     assert.match(readFileSync(join(home, '.config', 'autostart', 'local.forge.hello.desktop'), 'utf8'), /Exec='.*hello'/);
+    assert.match(readFileSync(join(home, '.config', 'mimeapps.list'), 'utf8'), /x-scheme-handler\/magnet=local\.forge\.hello\.desktop/);
+    // A file or a link as the argument opens the app, not a command.
+    assert.deepEqual(launch(home, 'magnet:?xt=urn:btih:0'), ['app']);
+    assert.deepEqual(launch(home, '/tmp/some.torrent'), ['app']);
   });
 });
