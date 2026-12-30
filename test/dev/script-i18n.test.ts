@@ -50,6 +50,7 @@ const PT_BR = encodeLang({
     { text: '%d file', forms: ['%d arquivo', '%d arquivos'] },
     { text: 'Hi %s', forms: ['Oi %s'] },
     { text: 'Evil', forms: ['<script>alert(1)</script>'] },
+    { text: '&Next', forms: ['Ava&nçar'] },
   ],
 });
 
@@ -108,6 +109,16 @@ function boot(env: Env = {}) {
 
 describe('given the inline script with a pt-BR pack available', () => {
   const packs = { 'pt-BR': PT_BR };
+
+  it('when a translation marks a shortcut letter, then the preview shows it without the "&"', async () => {
+    const ir = appIr();
+    ir.root.children.push({ kind: 'button', id: 'next', classes: [], content: { kind: 'message', text: '&Next' }, style: {}, children: [], loc: [1, 1] });
+    const page = boot({ search: '?lang=pt-BR', packs, ir });
+    const next = new El({ 'data-msg-key': page.keyOf('&Next') }, 'Next');
+    page.extras.push(next);
+    await page.settle();
+    assert.equal(next.textContent, 'Avançar');
+  });
 
   it('when ?lang=pt-BR then the pack is fetched with a relative URL and the texts are translated', async () => {
     const page = boot({ search: '?lang=pt-BR', packs });

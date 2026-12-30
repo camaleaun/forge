@@ -281,6 +281,6 @@ export function forgeParseLang(text: string): { plural: ((n: number) => number) 
 }
 
 /** The functions above as JavaScript text, ready to embed in a page. */
-export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeIsRtl, forgeFormat, forgeParseLang]
+export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeIsRtl, forgePlainText, forgeFormat, forgeParseLang]
   .map((fn) => fn.toString())
   .join('\n');

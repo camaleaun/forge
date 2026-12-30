@@ -224,9 +224,9 @@ function tr(v){
   if(entry){
     var i=v.plural!==undefined&&pack.plural?pack.plural(v.count===undefined?1:v.count):0;
     var form=entry[i]!==undefined?entry[i]:entry[0];
-    if(form)return forgeFormat(form,args,forgeIsRtl(active));
+    if(form)return forgeFormat(forgePlainText(form),args,forgeIsRtl(active));
   }
-  return forgeFormat(v.plural!==undefined&&v.count!==1?v.plural:v.text,args,forgeIsRtl(active));
+  return forgeFormat(forgePlainText(v.plural!==undefined&&v.count!==1?v.plural:v.text),args,forgeIsRtl(active));
 }
 function all(selector){return document.querySelectorAll(selector);}
 function renderState(id){
