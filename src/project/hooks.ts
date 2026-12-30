@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import * as api from '../app/api.ts';
 import { transformJsx } from '../tsx/transform.ts';
 
+// forge's own modules are loaded once; everything an app imports is read again on every load.
+const FORGE_SOURCES = new URL('../', import.meta.url).href;
 const API_URL = new URL('../app/api.ts', import.meta.url).href;
 const JSX_RUNTIME_URL = new URL('../ir/runtime.ts', import.meta.url).href;
 const ASSET_URL = new URL('../ir/asset.ts', import.meta.url).href;
@@ -42,11 +44,12 @@ export function registerForgeHooks(): void {
     resolve(specifier, context, nextResolve) {
       if (specifier === 'forge') return { url: API_URL, shortCircuit: true };
       if (specifier === 'forge/jsx') return { url: JSX_RUNTIME_URL, shortCircuit: true };
-      if (specifier.endsWith('.css') || specifier.endsWith('.svg')) {
-        const resolved = nextResolve(specifier, context);
-        return { ...resolved, url: `${resolved.url}?t=${loadId}`, shortCircuit: true };
-      }
-      return nextResolve(specifier, context);
+      const resolved = nextResolve(specifier, context);
+      const own = resolved.url.startsWith('file:') && !resolved.url.startsWith(FORGE_SOURCES) && !resolved.url.includes('/node_modules/');
+      const asset = specifier.endsWith('.css') || specifier.endsWith('.svg');
+      if (!asset && !(own && /\.tsx?$/.test(filePath(resolved.url)))) return resolved;
+      // A new address per load: otherwise Node keeps the first version of a screen, and its stylesheet is not seen again.
+      return { ...resolved, url: `${resolved.url.split('?')[0]}?t=${loadId}`, shortCircuit: true };
     },
     load(url, context, nextLoad) {
       const path = url.startsWith('file:') ? filePath(url) : '';

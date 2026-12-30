@@ -283,6 +283,7 @@ void activate(GtkApplication* app, gpointer) {
 
   static const char* const css = R"css(
 #w_window_0 { padding: 20px 20px 20px 20px; }
+#w_text_10 { font-size: 15px; }
 )css";
   GtkCssProvider* provider = gtk_css_provider_new();
 #if GTK_CHECK_VERSION(4, 12, 0)
@@ -332,7 +333,7 @@ void activate(GtkApplication* app, gpointer) {
   gtk_widget_set_halign(w_progress_5, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_language), w_progress_5);
 
-  GtkWidget* w_view_6 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget* w_view_6 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign(w_view_6, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_language), w_view_6);
 
@@ -341,13 +342,13 @@ void activate(GtkApplication* app, gpointer) {
   gtk_widget_add_css_class(w_button_7, "suggested-action");
   g_surface.bind_download_button(w_button_7);
   g_signal_connect(w_button_7, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(0));
-  gtk_widget_set_halign(w_button_7, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(w_button_7, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_view_6), w_button_7);
 
   GtkWidget* w_button_8 = gtk_button_new_with_label("");
   g_surface.bind_text(Kind::Button, w_button_8, Text::msg(1));
   g_signal_connect(w_button_8, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(1));
-  gtk_widget_set_halign(w_button_8, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(w_button_8, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_view_6), w_button_8);
 
   g_surface.add_step(w_language, 420, 180, w_button_7, w_button_8);
@@ -359,6 +360,7 @@ void activate(GtkApplication* app, gpointer) {
 
   GtkWidget* w_text_10 = gtk_label_new("");
   gtk_label_set_xalign(GTK_LABEL(w_text_10), 0.0f);
+  gtk_widget_set_name(w_text_10, "w_text_10");
   g_surface.bind_state(Kind::Label, w_text_10, StateId::s0);
   gtk_widget_set_halign(w_text_10, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_hello), w_text_10);
@@ -369,27 +371,27 @@ void activate(GtkApplication* app, gpointer) {
   gtk_widget_set_halign(w_button_11, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_hello), w_button_11);
 
-  GtkWidget* w_view_12 = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget* w_view_12 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign(w_view_12, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_hello), w_view_12);
 
   GtkWidget* w_button_13 = gtk_button_new_with_label("");
   g_surface.bind_text(Kind::Button, w_button_13, Text::msg(0));
   g_signal_connect(w_button_13, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(3));
-  gtk_widget_set_halign(w_button_13, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(w_button_13, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_view_12), w_button_13);
 
   GtkWidget* w_button_14 = gtk_button_new_with_label("");
   g_surface.bind_text(Kind::Button, w_button_14, Text::msg(6));
   gtk_widget_add_css_class(w_button_14, "suggested-action");
   g_signal_connect(w_button_14, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(4));
-  gtk_widget_set_halign(w_button_14, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(w_button_14, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_view_12), w_button_14);
 
   GtkWidget* w_button_15 = gtk_button_new_with_label("");
   g_surface.bind_text(Kind::Button, w_button_15, Text::msg(3));
   g_signal_connect(w_button_15, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(5));
-  gtk_widget_set_halign(w_button_15, GTK_ALIGN_FILL);
+  gtk_widget_set_valign(w_button_15, GTK_ALIGN_FILL);
   gtk_box_append(GTK_BOX(w_view_12), w_button_15);
 
   g_surface.add_step(w_hello, 600, 440, w_button_14, w_button_15);
@@ -413,6 +415,7 @@ int forge_app::run_ui(int argc, char** argv) {
   // A cached language pack is applied before the window exists, so there is no flash of English.
   set_refresh_hook([] { g_surface.refresh_all(); });
   start_gui_language();
+  g_surface.set_state(StateId::s0, Text("Press the button"));
   GtkApplication* app = gtk_application_new("dev.forge.steps", G_APPLICATION_DEFAULT_FLAGS);
   g_signal_connect(app, "activate", G_CALLBACK(activate), nullptr);
   // The command line was already handled by forge: GTK gets only the program name.

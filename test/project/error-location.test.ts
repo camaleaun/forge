@@ -45,3 +45,20 @@ describe('given a mistake in the stylesheet of a screen', () => {
     assert.match((await buildProjectIr(copy, 'web')).errors.join('\n'), new RegExp(`^${name}:\\d+:\\d+: `, 'm'));
   });
 });
+
+describe('given an app with screens that is loaded again in the same process, as forge start does on every change', () => {
+  it('when nothing changed, then the screens keep their styles', async () => {
+    const copy = broken('</text>', '</text>');
+    const first = await buildProjectIr(copy, 'web');
+    const second = await buildProjectIr(copy, 'web');
+    assert.deepEqual(second.ir, first.ir);
+  });
+
+  it('when a screen was edited, then the new text is there', async () => {
+    const copy = broken('</text>', '</text>');
+    await buildProjectIr(copy, 'web');
+    const screen = join(copy, 'screens/Hello.tsx');
+    writeFileSync(screen, readFileSync(screen, 'utf8').replace('</text>', '</text><text>Edited</text>'));
+    assert.match(JSON.stringify((await buildProjectIr(copy, 'web')).ir), /Edited/);
+  });
+});
