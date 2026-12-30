@@ -5,6 +5,8 @@ import { textExpr } from './text-cpp.ts';
 
 function emitEffect(effect: Effect, ir: Ir, i18n: boolean): string {
   if (effect.op === 'quit') return '  out.quit();';
+  if (effect.op === 'finish') return '  out.finish();';
+  if (effect.op === 'open-app') return '  out.open_app();';
   if (effect.op === 'open') return `  out.open_url(${cppString(effect.url)});`;
   // Without language packs nothing is downloaded, so there is nothing to retry or to leave.
   if (effect.op === 'language') return !i18n ? '  (void)out;' : effect.action === 'retry' ? '  (void)out;\n  retry_download();' : '  (void)out;\n  choose_language("en");';

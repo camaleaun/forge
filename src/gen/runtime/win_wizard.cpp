@@ -24,6 +24,7 @@ bool rtl_language(const std::wstring& tag) {
 }
 #endif
 
+#ifndef FORGE_SETUP_SCREENS  // the app's own screens take the place of these windows
 namespace {
 
 namespace theme = forge::win::theme;
@@ -430,5 +431,6 @@ class Window {
 }  // namespace
 
 Wizard::Answer run_wizard(Wizard& wizard) { return Window(wizard).run(); }
+#endif
 
 }  // namespace forge_app

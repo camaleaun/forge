@@ -24,6 +24,7 @@ export function windowsFeatures(ir: Ir, i18n?: I18nGenOptions): WindowsFeatures 
     node.children.forEach(visit);
   };
   visit(layoutOf(ir.root, languageChoices(i18n)));
+  if (ir.setup && ir.app.install !== false) visit(layoutOf(ir.setup, languageChoices(i18n)));
   const some = (test: (node: LayoutNode) => boolean): boolean => nodes.some(test);
   // What the base style or an @media variant sets.
   const sets = (node: LayoutNode, key: 'background' | 'grow'): boolean => (node.variants ?? []).some((variant) => variant.set[key] !== undefined);

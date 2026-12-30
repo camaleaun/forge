@@ -387,6 +387,13 @@ int uninstall(bool quiet) {
 
 // The first install: the wizard. The language chosen there is the language of the app, installed or not.
 int ask_wizard() {
+#ifdef FORGE_SETUP_SCREENS
+  // The screens save the language they choose, and ask for nothing else: the folder and the shortcuts are the usual ones.
+  const SetupAnswer answer = run_setup_screens();
+  if (answer == SetupAnswer::Cancel) return IDCANCEL;
+  if (answer == SetupAnswer::JustOpen) return kJustOpen;
+  return install(false, true, true) == 0 ? kInstalled : kNotInstalled;
+#else
   Wizard wizard;
   wizard.name = display_name();
   wizard.folder_name = name();
@@ -413,6 +420,7 @@ int ask_wizard() {
   if (answer == Wizard::Answer::JustOpen) return kJustOpen;
   g_folder = wizard.folder;
   return install(false, wizard.start_menu, wizard.desktop) == 0 ? kInstalled : kNotInstalled;
+#endif
 }
 
 // The question of a downloaded file when some version is installed: replace it, just open, or nothing.

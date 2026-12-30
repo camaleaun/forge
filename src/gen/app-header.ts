@@ -8,13 +8,18 @@ export function generateAppHeader(ir: Ir, i18n = false, http = false, bundled = 
   const actions = ir.handlers.map((handler) => `void action_${handler.id}(Surface& out);\n`).join('');
   const include = (i18n ? '\n#include "i18n_loader.hpp"\n\n#define FORGE_I18N 1\n' : '') + (http ? '\n#define FORGE_HTTP 1\n' : '') + (bundled ? '\n#define FORGE_BUNDLED 1\n' : '');
   const ids = stepIds(ir);
-  const stepEnum = ids.length > 0 ? `enum class StepId { ${ids.join(', ')} };\n\n` : '';
+  // A StepId is the number of a page in its own window: with setup screens both windows start at zero.
+  const setupIds = ir.setup ? stepIds(ir, ir.setup) : [];
+  const members = setupIds.length > 0 ? [ids, setupIds].flatMap((window) => window.map((id, index) => `${id} = ${index}`)) : ids;
+  const stepEnum = members.length > 0 ? `enum class StepId { ${members.join(', ')} };\n\n` : '';
   const used = navigationUsed(ir);
   const navigation = [
     used.next && '  virtual void go_next() {}\n',
     used.back && '  virtual void go_back() {}\n',
     used.step && '  virtual void go_step(StepId id) { (void)id; }\n',
     used.quit && '  virtual void quit() {}\n',
+    used.finish && '  virtual void finish() {}\n',
+    used.openApp && '  virtual void open_app() {}\n',
     used.open && '  virtual void open_url(const char* url) { (void)url; }\n',
   ].filter(Boolean).join('');
   const setter = i18n ? 'const Text& text' : 'const char* text';

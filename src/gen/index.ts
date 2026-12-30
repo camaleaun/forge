@@ -143,6 +143,11 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   return files;
 }
 
+// Windows shows them in place of forge's install wizard, so only in an app that installs itself.
+function hasSetupScreens(ir: Ir): boolean {
+  return ir.setup !== undefined && ir.app.install !== false;
+}
+
 function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta): ProjectFiles {
   const icon = ir.app.icon !== undefined && iconSvg !== undefined;
   const files: ProjectFiles = new Map([
@@ -150,12 +155,14 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), features: windowsFeatures(ir, i18n) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), features: windowsFeatures(ir, i18n), setupScreens: hasSetupScreens(ir) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],
   ]);
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
+  // The app's own screens are one more window, without the Language menu.
+  if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi({ ...ir, root: ir.setup!, setup: undefined }, i18n && { ...i18n, menu: false }, true));
   if (ir.app.darkMode === false) files.set('win_theme.hpp', LIGHT_THEME_HPP);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));

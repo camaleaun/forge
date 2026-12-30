@@ -16,6 +16,7 @@ import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr, failedIr, systemColorIr
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, titledStepsIr } from './steps-irs.ts';
 import { everythingIr } from './all-features-ir.ts';
+import { setupIr } from './setup-irs.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -101,6 +102,7 @@ describe('given generated Windows apps', { skip }, () => {
   let colored = '';
   let wrapped = '';
   let linked = '';
+  let screens = '';
   let everything = '';
   let resizing = '';
 
@@ -109,7 +111,7 @@ describe('given generated Windows apps', { skip }, () => {
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -123,6 +125,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('everything', everythingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('resizing', resizeIr()),
       build('linked', linkIr()),
+      build('screens', setupIr()),
     ]);
   });
   after(() => {
@@ -271,6 +274,32 @@ describe('given generated Windows apps', { skip }, () => {
     const lines = await app.drive('dump');
     assert.deepEqual(lines.slice(2).map((line) => line.split(' ').slice(1, 5).join(' ')), ['404 402 85 24', '501 402 85 24']);
     app.stop();
+  });
+
+  it('when the release file of an app with its own screens is opened, then they take the place of the wizard, and can open the app', async () => {
+    const app = open(releaseFile(screens));
+    assert.equal((await app.drive('dump'))[0], 'window 420 200 Setup');
+    assert.equal((await app.drive('click', 'Next', 'wait', '50', 'dump'))[0], 'window 420 200 Ready');
+    await app.drive('click', 'Just open');
+    assert.equal((await app.drive('wait', '500', 'dump'))[0], 'window 320 120 Hello, forge');
+    app.stop();
+  });
+
+  it('when those screens are closed, then nothing opens; when they are finished, then the app is installed', async () => {
+    const left = open(releaseFile(screens));
+    await left.drive('close');
+    assert.equal(await left.exit, 0);
+    const env = { LOCALAPPDATA: join(base, 'screens local'), APPDATA: join(base, 'screens roaming') };
+    mkdirSync(join(env.APPDATA, 'Microsoft/Windows/Start Menu/Programs'), { recursive: true });
+    const program = join(env.LOCALAPPDATA, 'Programs/hello/hello.exe');
+    const app = open(releaseFile(screens), env);
+    try {
+      await app.drive('click', 'Next', 'wait', '50', 'click', 'Finish');
+      assert.equal(await app.exit, 0);
+      assert.ok(statSync(program).size > 0);
+    } finally {
+      cli(program, ['--forge-uninstall', '--quiet'], env);
+    }
   });
 
   it('when an app has a link, then it builds and shows it as a button that forge draws', async () => {

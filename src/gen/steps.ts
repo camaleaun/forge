@@ -1,7 +1,7 @@
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
-export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean };
+export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean; finish: boolean; openApp: boolean };
 
 // Whether any <step> has a title of its own: then each screen has one, its own or the window's.
 export function hasStepTitles(ir: Ir): boolean {
@@ -13,22 +13,25 @@ export function screenTitle(ir: Ir, step: { title?: TextValue }): TextValue {
   return step.title ?? ir.root.title ?? { kind: 'literal', value: ir.app.displayName ?? ir.app.name };
 }
 
-export function stepIds(ir: Ir): string[] {
+// The <step> ids of one window, in order: the app's, unless another is given.
+export function stepIds(ir: Ir, window: Node = ir.root): string[] {
   const ids: string[] = [];
   const visit = (node: Node): void => {
     if (node.kind === 'step') ids.push(node.id);
     node.children.forEach(visit);
   };
-  visit(ir.root);
+  visit(window);
   return ids;
 }
 
 // Only the navigation the handlers use is declared, so an app without it carries no extra code.
 export function navigationUsed(ir: Ir): Navigation {
-  const used: Navigation = { next: false, back: false, step: false, quit: false, open: false };
+  const used: Navigation = { next: false, back: false, step: false, quit: false, open: false, finish: false, openApp: false };
   for (const effect of ir.handlers.flatMap((handler) => handler.effects)) {
     if (effect.op === 'quit') used.quit = true;
     else if (effect.op === 'open') used.open = true;
+    else if (effect.op === 'finish') used.finish = true;
+    else if (effect.op === 'open-app') used.openApp = true;
     else if (effect.op === 'go') {
       if (effect.to === 'next') used.next = true;
       else if (effect.to === 'back') used.back = true;

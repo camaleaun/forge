@@ -222,6 +222,12 @@ export default function App() {
 
 Errors (with `App.tsx:line:column`): `<steps>` outside the window, a child of `<steps>` that is not a `<step>`, a step without `id`, duplicate ids, a size that is not a positive number, an empty step, and a `<step>` outside `<steps>`.
 
+### First-run screens
+
+`export const setup = Setup` in `App.tsx` gives the app screens of its own for the first run: a component that returns a `<window>` with `<steps>`, styled by the same CSS. Its last screen uses `finish` and, if it likes, `openWithoutInstalling`.
+
+On Windows the screens take the place of the install wizard when the downloaded release file is opened: `finish` installs the app for the current user, with the Start menu and desktop shortcuts; `openWithoutInstalling` runs it as it is; closing the window does nothing. macOS and Linux do not show them yet. The preview shows them at `/?setup`.
+
 ## Header, content and footer with plain views
 
 There is no special footer element: a screen is a column of plain `<view>`s with classes, styled in the screen's own CSS file. The step fills the window, and the content view takes the free space with `flex: 1`, so the footer stays at the bottom edge when the window or the screen changes size:
