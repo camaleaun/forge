@@ -86,6 +86,10 @@ Any element can have `class` and `id`. Ids must match `^[a-z][A-Za-z0-9_]*$`, mu
 
 Translatable phrases (`__('...')`) inside `<only>`/`<except>` count for the language catalog of **every** target: `forge build --target X`, `forge i18n extract`, `forge i18n check` and the `forge start` pack all use the union over all targets. The language pack of one project is therefore byte-identical (same sha256, size and file name) whichever target built it, and a translation is an orphan only when no target uses its phrase. The generated binary keeps the message table of its own target.
 
+Text that is the same in every language (a name, a unit) is written `raw('kB/s')`: it is never offered to the translator. `raw()` comes from `forge` and works as the only child of `<text>` or `<button>`, as a `title`, as a `state` value and in `set()`.
+
+`forge i18n check` lists missing and unused (orphan) translations and ends with 0 unless a file is invalid. `--strict` makes both fail; `--missing-only` fails only on missing ones, for a catalog written ahead of the screens that will use it.
+
 ## Icons
 
 Import a `.svg` file and show it:
