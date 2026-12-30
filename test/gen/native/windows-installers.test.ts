@@ -139,6 +139,19 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.notEqual(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`]).status, 0);
     });
 
+    it('when another program is reading the Start menu shortcut at that moment, then the shortcut is still removed', async () => {
+      run(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
+      // Like an antivirus or the search indexer: it opens the file for reading and does not share deletion, for 2 seconds.
+      const script = `$f = [IO.File]::Open('${shortcut.replaceAll("'", "''")}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep -Seconds 2; $f.Close()`;
+      const holder = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+      const released = new Promise((resolve) => holder.on('exit', resolve));
+      await new Promise((resolve) => holder.stdout.once('data', resolve));
+      run(program, ['--forge-uninstall', '--quiet']);
+      await released;
+      assert.ok(!existsSync(shortcut), shortcut);
+      await eventually('the folder stayed', () => !existsSync(folder));
+    });
+
     it('when a new file is opened, then a wizard asks the language, the folder and the shortcuts, installs and opens the app', async () => {
       const own = join(base, 'my apps', NAME);
       const first = open(file('1.2.0-rc.1', 'exe'));

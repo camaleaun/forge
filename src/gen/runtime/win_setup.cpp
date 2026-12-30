@@ -356,6 +356,12 @@ void delete_settings() {
   RemoveDirectoryW(base.c_str());
 }
 
+// An antivirus or the search indexer may be reading a shortcut at that moment, and Windows does not delete it then. Tries
+// again for some seconds, so it is not left in the Start menu.
+void delete_shortcut(const std::wstring& path) {
+  for (int tries = 0; tries < 50 && !DeleteFileW(path.c_str()) && GetLastError() == ERROR_SHARING_VIOLATION; ++tries) Sleep(100);
+}
+
 int uninstall(bool quiet) {
   const Texts& t = texts();
   bool settings = false;
@@ -372,8 +378,8 @@ int uninstall(bool quiet) {
   SetCurrentDirectoryW(system);  // a folder in use cannot be removed
   RemoveDirectoryW(folder().c_str());  // only when empty: files of the user stay
   delete_later(moved);
-  DeleteFileW(shortcut().c_str());
-  DeleteFileW(desktop_shortcut().c_str());
+  delete_shortcut(shortcut());
+  delete_shortcut(desktop_shortcut());
   RegDeleteTreeW(HKEY_CURRENT_USER, uninstall_key().c_str());
   if (settings) delete_settings();
   return 0;
