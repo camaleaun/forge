@@ -59,7 +59,7 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
     for (const one of FEATURES) {
       for (const features of [set((feature) => feature === one), set((feature) => feature !== one)]) {
         for (const extra of [[], ['/DFORGE_ICONS', '/DFORGE_RTL', '/DFORGE_MNEMONICS']]) {
-          compileObject(base, join(RUNTIME_DIR, 'win_ui.cpp'), [...featureDefines(features).map((define) => `/D${define}`), ...extra]);
+          compileObject(base, join(RUNTIME_DIR, 'win_ui.cpp'), ['/wd4100', ...featureDefines(features).map((define) => `/D${define}`), ...extra] /* the flags of CMakeLists.txt */);
         }
       }
     }
