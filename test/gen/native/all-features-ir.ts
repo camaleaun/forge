@@ -18,7 +18,7 @@ export function everythingIr(): Ir {
           style: { gap: 8, padding: [10, 10, 10, 10] },
           children: [
             { ...text, style: { ...text.style, whiteSpace: 'normal' } },
-            { ...greet, style: { color: '#ff0000ff', width: 100 } },
+            { ...greet, style: { color: '#ff0000ff', background: '#00ff00ff', width: 100 } },
             select,
             download,
             node('progress', 'half', { progress: { value: 0.5 } }),

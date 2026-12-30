@@ -1,5 +1,5 @@
 // Generated Windows apps, built with the generated CMakeLists.txt and driven through their real windows.
-import { wrapIr } from './resize-irs.ts';
+import { resizeIr, wrapIr } from './resize-irs.ts';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -101,13 +101,14 @@ describe('given generated Windows apps', { skip }, () => {
   let colored = '';
   let wrapped = '';
   let everything = '';
+  let resizing = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
@@ -119,6 +120,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('colored', systemColorIr()),
       build('wrapped', wrapIr()),
       build('everything', everythingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
+      build('resizing', resizeIr()),
     ]);
   });
   after(() => {
@@ -281,13 +283,16 @@ describe('given generated Windows apps', { skip }, () => {
 
   it('when an app uses everything the window can do, then its two pages, its menu and its controls work', async () => {
     console.log(`Windows app with everything: ${statSync(everything).size} bytes`);
-    const app = open(everything, { FORGE_LOCALE_PREFERENCE: 'en' });
+    const app = open(everything, { FORGE_LOCALE_PREFERENCE: 'en', FORGE_APPEARANCE: 'light' });
     const first = await app.drive('wait', '200', 'dump');
     const all = first.join('\n');
     assert.match(first[0], /^window 420 440 /);
     assert.ok(first.some((line) => /^ComboBox .* English$/.test(line)), all);
     assert.equal(first.filter((line) => line.startsWith('msctls_progress32')).length, 1, all);
     assert.equal((await app.drive('menu'))[0], 'menu Language');
+    // The button with colors of its own is drawn by forge: its background, left of the text.
+    const [bx, by, , bh] = first.find((line) => /^Button .* Greet$/.test(line))!.split(' ').slice(1, 5).map(Number);
+    assert.deepEqual(await app.drive('pixel', String(bx + 6), String(by + Math.floor(bh / 2))), ['00ff00'], all);
     const greeted = await app.drive('click', 'Greet', 'wait', '100', 'dump');
     assert.ok(greeted.some((line) => line.endsWith('Hello, world!')), greeted.join('\n'));
     const second = await app.drive('click', 'Next', 'wait', '100', 'dump');

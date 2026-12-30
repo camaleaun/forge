@@ -45,6 +45,15 @@ describe('given a generated hello project on Linux', { skip: !canBuild && 'needs
     console.log(`# hello Linux binary size: ${size} bytes`);
     assert.ok(size < MAX_BINARY_BYTES, `${size} bytes is not under ${MAX_BINARY_BYTES}`);
   });
+  // The file grows in whole pages: the sections show what a change costs.
+  it('when its sections are added up, then they are reported', () => {
+    const table = spawnSync('readelf', ['-SW', binary], { encoding: 'utf8' }).stdout;
+    // "[Nr] Name Type Address Off Size ES Flg": the sections the file holds and the program loads.
+    const loaded = [...table.matchAll(/^\s*\[\s*\d+\]\s+\S+\s+(\S+)\s+[0-9a-f]+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+([A-Z]*)\s+\d/gm)].filter(([, type, , flags]) => type !== 'NOBITS' && flags.includes('A'));
+    const size = loaded.reduce((total, [, , bytes]) => total + parseInt(bytes, 16), 0);
+    console.log(`# hello Linux ${process.arch} sections: ${size} bytes in ${loaded.length}`);
+    assert.ok(size > 1000, table);
+  });
   it('when its libraries are listed, then gtk-4 is linked and libsoup is not', () => {
     const ldd = spawnSync('ldd', [binary], { encoding: 'utf8' }).stdout;
     assert.match(ldd, /libgtk-4/);
