@@ -123,6 +123,7 @@ class Emitter {
     for (const variant of node.variants ?? []) {
       this.emit(`${v}->variants.push_back({${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p', this.rtl).join(' ')} }});`);
     }
+    if (node.wrap) this.emit(`${v}->wraps = true;`);
     if (node.kind === 'button') this.button(node, v);
     if (node.kind === 'text' || node.kind === 'button') this.content(node, v);
     if (node.kind === 'select') for (const [value, name] of node.languages ?? []) this.emit(`g_surface.add_language(${v}, ${cppString(value)}, Text(${cppString(name)}));`);

@@ -241,6 +241,10 @@ void Window::prepare(Widget& widget, int width, int height) {
   if (widget.handle) {
     update_font(widget);
     widget.item.content = natural_size(widget);
+    if (widget.wraps) {
+      widget.item.wrap = wrapped_height;
+      widget.item.wrap_context = &widget;
+    }
   }
 #ifdef FORGE_ICONS
   if (widget.kind == Kind::Icon) widget.item.content = {scaled(24), scaled(24)};  // without CSS both sides are set
@@ -266,6 +270,20 @@ void Window::update_font(Widget& widget) {
   std::memcpy(widget.font_key, key, sizeof key);
   SendMessageW(widget.handle, WM_SETFONT, reinterpret_cast<WPARAM>(widget.font), TRUE);
   if (previous) DeleteObject(previous);
+}
+
+// The height of a text that wraps, `width` pixels wide.
+static int wrapped_height(const void* context, int width) {
+  const Widget& widget = *static_cast<const Widget*>(context);
+  if (!widget.handle) return 0;
+  const HDC dc = GetDC(widget.handle);
+  const HGDIOBJ previous = SelectObject(dc, widget.font);
+  RECT area = {0, 0, width, 0};
+  const std::wstring text = wide(widget.text);
+  DrawTextW(dc, text.empty() ? L" " : text.c_str(), -1, &area, DT_CALCRECT | DT_WORDBREAK | literal_flag(widget));
+  SelectObject(dc, previous);
+  ReleaseDC(widget.handle, dc);
+  return static_cast<int>(area.bottom);
 }
 
 Size Window::natural_size(const Widget& widget) const {

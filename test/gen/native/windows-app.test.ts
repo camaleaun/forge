@@ -1,4 +1,5 @@
 // Generated Windows apps, built with the generated CMakeLists.txt and driven through their real windows.
+import { wrapIr } from './resize-irs.ts';
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -97,13 +98,14 @@ describe('given generated Windows apps', { skip }, () => {
   let marked = '';
   let failed = '';
   let colored = '';
+  let wrapped = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
@@ -113,6 +115,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('marked', markedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('failed', failedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('colored', systemColorIr()),
+      build('wrapped', wrapIr()),
     ]);
   });
   after(() => {
@@ -261,6 +264,16 @@ describe('given generated Windows apps', { skip }, () => {
     const lines = await app.drive('dump');
     assert.deepEqual(lines.slice(2).map((line) => line.split(' ').slice(1, 5).join(' ')), ['404 402 85 24', '501 402 85 24']);
     app.stop();
+  });
+
+  it('when a text wraps, then it fits the window in several lines and the next one moves down', async () => {
+    const app = open(wrapped);
+    const texts = (await app.drive('dump')).filter((line) => line.startsWith('Static ')).map((line) => line.split(' ').slice(1, 5).map(Number));
+    const [[, top, width, height], [, next]] = texts;
+    assert.ok(width <= 300 && width > 150 && height >= 26, JSON.stringify(texts));
+    assert.ok(Math.abs(next - (top + height + 8)) <= 2, JSON.stringify(texts));
+    app.stop();
+    await app.exit;
   });
 
   it('when an app uses system colors, then it builds, opens and runs its command line', () => {

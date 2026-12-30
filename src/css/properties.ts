@@ -96,4 +96,6 @@ export const PROPERTIES: Record<string, PropertySpec> = {
   'font-size': { kinds: TEXT_AND_BUTTON, ...px },
   'font-weight': { kinds: TEXT_AND_BUTTON, ...fontWeight },
   'text-align': { kinds: TEXT, ...keywords('start', 'center', 'end', 'left', 'right') },
+  // normal wraps the text to the width it has; a text stays on one line without it.
+  'white-space': { kinds: TEXT, ...keywords('normal', 'nowrap') },
 };

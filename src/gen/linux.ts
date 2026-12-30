@@ -285,6 +285,10 @@ class Emitter {
     const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
     this.emit(`GtkWidget* ${v} = gtk_label_new(${cppString(bound ? '' : this.textOf(node))});`);
     this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), ${XALIGN[node.paint.textAlign ?? 'start']});`);
+    if (node.wrap) {
+      this.emit(`gtk_label_set_wrap(GTK_LABEL(${v}), TRUE);`, `gtk_label_set_wrap_mode(GTK_LABEL(${v}), PANGO_WRAP_WORD_CHAR);`);
+      if (node.paint.textAlign === 'center') this.emit(`gtk_label_set_justify(GTK_LABEL(${v}), GTK_JUSTIFY_CENTER);`);
+    }
     if (varies(node, 'textAlign')) {
       this.vary(`gtk_label_set_xalign(GTK_LABEL(${v}), ${effective(node, 'textAlign', XALIGN[node.paint.textAlign ?? 'start'], (align) => XALIGN[align])});`);
     }

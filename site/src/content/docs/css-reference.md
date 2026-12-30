@@ -20,6 +20,7 @@ Specificity is `#id` over `.class` over element; for equal specificity the later
 ## Units and values
 
 - Lengths are **`px` only** (a bare `0` is allowed). No `em`, `rem`, `%`, `calc()`.
+- `white-space: normal` on a `<text>` wraps it to the width it has, and it grows downwards. Without it (or with `nowrap`) a text stays on one line in the window (the preview, being HTML, wraps unless it says `nowrap`). It is not read inside `@media`.
 - Colors: `#rgb`, `#rrggbb`, `#rrggbbaa`, `transparent` or a system color. No other names, `rgb()` or `hsl()`.
 - System colors follow light and dark by themselves, also while the app is open: `window` (the window background), `field` (white in light, dark in dark), `text`, `muted-text` and `line` (for a thin line: a `<view>` with `height: 1px; background: line`). A fixed color stays the same in both. With [`"darkMode": false`](../writing-an-app/) Windows and Linux always answer the light colors.
 

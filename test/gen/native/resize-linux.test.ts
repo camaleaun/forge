@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT } from '../helpers.ts';
-import { resizeIr, stretchIr } from './resize-irs.ts';
+import { resizeIr, stretchIr, wrapIr } from './resize-irs.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', '--libs', 'gtk4'], { encoding: 'utf8' });
@@ -79,3 +79,19 @@ for (const resizeWith of ['gtk', 'xdotool'] as const) {
     });
   });
 }
+
+describe('given a GTK window with a paragraph that wraps', { skip: !canRun && SKIP }, () => {
+  for (const align of ['start', 'center', 'stretch'] as const) {
+    it(`when its children are aligned "${align}", then the paragraph fits the window in several lines`, () => {
+      const built = build(wrapIr(align));
+      dirs.push(built.dir);
+      const [window, paragraph, second] = frames(built.binary, 'gtk')[0].split(' ');
+      const [, , width, height] = paragraph.split(',').map(Number);
+      const context = `${window} ${paragraph} ${second}`;
+      assert.match(window, /^320x/, context);
+      assert.ok(width <= 300 && width > 150, context);
+      assert.ok(height >= 30, context);
+      assert.equal(Number(second.split(',')[1]), 10 + height + 8, context);
+    });
+  }
+});

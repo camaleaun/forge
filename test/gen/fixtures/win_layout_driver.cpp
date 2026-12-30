@@ -33,6 +33,9 @@ Item sized(int width, int height) {
   return item;
 }
 
+// A paragraph of 250px on one line of 15px, as a control would report it when narrowed.
+int paragraph_height(const void*, int width) { return (250 + width - 1) / width * 15; }
+
 void show(const char* name, const Item& item) { std::printf("%s %d %d %d %d\n", name, item.rect.x, item.rect.y, item.rect.w, item.rect.h); }
 
 }  // namespace
@@ -104,6 +107,21 @@ int main(int argc, char** argv) {
     root.children = {&a, &b};
     arrange(root, {0, 0, 15, 20});
     show("a", a), show("b", b);
+  } else if (name == "wrap") {  // a text that wraps takes the width there is and grows downwards
+    for (const Align align : {Align::Start, Align::Stretch}) {
+      Item root = box(false, 4, {10, 10, 10, 10}, align), text = leaf(250, 15), next = leaf(40, 10);
+      text.wrap = paragraph_height;
+      root.children = {&text, &next};
+      arrange(root, {0, 0, 120, 200});
+      show("text", text), show("next", next);
+    }
+    Item row = box(true, 10), label = leaf(60, 15), text = leaf(250, 15);
+    text.wrap = paragraph_height;
+    row.children = {&label, &text};
+    arrange(row, {0, 0, 170, 100});
+    show("label", label), show("text", text);
+    const Size size = measure(row, 170);
+    std::printf("size %d %d\n", size.w, size.h);
   } else if (name == "measure") {  // the natural size of a nested box
     Item root = box(false, 4, {1, 2, 3, 4}), row = box(true, 6), a = leaf(10, 11), b = leaf(12, 13), hidden = leaf(500, 500);
     hidden.hidden = true;

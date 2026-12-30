@@ -66,6 +66,12 @@ describe('given the layout engine of the Windows runtime', { skip: !compiler && 
   it('when the window is smaller than its content, then no size is negative', () => {
     assert.deepEqual(rects('small'), ['a 10 10 0 30', 'b 10 45 0 30']);
   });
+  it('when a text wraps, then it takes the width there is, grows downwards and pushes what follows', () => {
+    assert.deepEqual(rects('wrap'), [
+      'text 10 10 100 45', 'next 10 59 40 10', 'text 10 10 100 45', 'next 10 59 100 10',
+      'label 0 0 60 100', 'text 70 0 100 100', 'size 170 45',
+    ]);
+  });
   it('when a nested box is measured, then gaps and padding count and hidden children do not', () => {
     assert.deepEqual(rects('measure'), ['size 34 32']);
   });

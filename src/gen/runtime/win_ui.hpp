@@ -69,6 +69,7 @@ struct Widget {
   bool cancel = false;        // answers Escape
   bool custom = false;        // button: drawn with the CSS colors instead of the system's look
   bool indeterminate = false; // progress
+  bool wraps = false;         // text: white-space: normal
 #ifdef FORGE_MNEMONICS
   bool mnemonics = false;     // button: its text marks a shortcut letter with "&"
 #endif

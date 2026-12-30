@@ -41,15 +41,30 @@ struct Item {
   Size content;         // the natural size of a control, without padding (boxes measure their children)
   std::vector<Item*> children;
   Rect rect;            // the result of arrange()
+  // A text that wraps: its height when it is `width` wide (nullptr: it stays as measured).
+  int (*wrap)(const void* context, int width) = nullptr;
+  const void* wrap_context = nullptr;
 };
 
-inline Size measure(const Item& item) {
+// `available` is the width the parent has for the item (kAuto: no limit); it only matters where a text wraps.
+inline Size measure(const Item& item, int available = kAuto) {
   const Style& style = item.style;
   Size size = item.content;
+  if (item.wrap && available != kAuto && size.w > available) size = {available, item.wrap(item.wrap_context, std::max(1, available))};
+  const int limit = style.width != kAuto ? style.width : available;
+  const int room = limit == kAuto ? kAuto : std::max(0, limit - style.padding.left - style.padding.right);
   int along = 0, across = 0, count = 0;
+  int left_over = room;  // in a row, what the texts that wrap can still take
+  if (style.horizontal && room != kAuto) {
+    for (const Item* child : item.children)
+      if (!child->hidden && !child->wrap) left_over -= measure(*child).w;
+    for (const Item* child : item.children)
+      if (!child->hidden) left_over -= style.gap;
+    left_over = std::max(0, left_over + style.gap);
+  }
   for (const Item* child : item.children) {
     if (child->hidden) continue;
-    const Size inner = measure(*child);
+    const Size inner = measure(*child, !style.horizontal ? room : child->wrap ? left_over : kAuto);
     along += style.horizontal ? inner.w : inner.h;
     across = std::max(across, style.horizontal ? inner.h : inner.w);
     ++count;
@@ -75,10 +90,24 @@ inline void arrange(Item& item, const Rect& rect) {
   const int height = std::max(0, rect.h - style.padding.top - style.padding.bottom);
   const int room_along = row ? width : height, room_across = row ? height : width;
 
+  // The width each child has: all of it in a column; in a row, a text that wraps gets what the others leave.
+  int wrapping = 0, taken = 0;
+  if (row) {
+    for (const Item* child : item.children) {
+      if (child->hidden) continue;
+      if (child->wrap) ++wrapping;
+      else taken += measure(*child).w;
+      taken += style.gap;
+    }
+    taken = std::max(0, taken - style.gap);
+  }
+  const auto size_of = [&](const Item& child) {
+    return measure(child, !row ? width : child.wrap ? std::max(0, width - taken) / wrapping : kAuto);
+  };
   int used = 0, count = 0, growing = 0;
   for (const Item* child : item.children) {
     if (child->hidden) continue;
-    const Size size = measure(*child);
+    const Size size = size_of(*child);
     used += row ? size.w : size.h;
     growing += child->style.grow ? 1 : 0;
     ++count;
@@ -96,7 +125,7 @@ inline void arrange(Item& item, const Rect& rect) {
       child->rect = {};
       continue;
     }
-    const Size size = measure(*child);
+    const Size size = size_of(*child);
     int along = row ? size.w : size.h;
     if (child->style.grow) {  // shares are rounded up, so the last one gets exactly what is left
       const int share = (free + growing - 1) / growing;

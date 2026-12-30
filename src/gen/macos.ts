@@ -334,7 +334,9 @@ class Emitter {
 
   text(node: LayoutNode, parent: LayoutNode): void {
     const v = `w_${node.id}`;
-    this.emit(`NSTextField* ${v} = [NSTextField labelWithString:@""];`);
+    this.emit(`NSTextField* ${v} = [NSTextField ${node.wrap ? 'wrappingLabelWithString' : 'labelWithString'}:@""];`);
+    // It takes the width there is instead of asking for its whole line.
+    if (node.wrap) this.emit(`[${v} setSelectable:NO];`, `[${v} setContentCompressionResistancePriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];`);
     this.font(node, v);
     this.textVariants(node, v);
     const { color } = node.paint;
@@ -346,6 +348,9 @@ class Emitter {
     } else if (align !== undefined) this.emit(`[${v} setAlignment:${alignmentName(align)}];`);
     this.content(node, v, false);
     this.attach(node, v, parent, `w_${parent.id}`);
+    if (node.wrap && !parent.horizontal && node.stretchInset === undefined) {
+      this.emit(`[[[${v} widthAnchor] constraintLessThanOrEqualToAnchor:[w_${parent.id} widthAnchor] constant:${-(parent.padding[1] + parent.padding[3])}] setActive:YES];`);
+    }
   }
 
   button(node: LayoutNode, parent: LayoutNode): void {

@@ -34,3 +34,17 @@ export function alignedColumnIr(alignItems: 'end' | 'center'): Ir {
   ir.root.children = [node('text', 't0', { content: { kind: 'literal', value: 'AAAA' }, style: { width: 60, height: 20 } })];
   return ir;
 }
+
+// A narrow window with a paragraph that wraps (white-space: normal) above a second text.
+export function wrapIr(align: 'start' | 'center' | 'stretch' = 'start'): Ir {
+  const ir = helloIr();
+  ir.root.style = { width: 320, height: 200, gap: 8, padding: [10, 10, 10, 10], alignItems: align };
+  // A variant that never applies: the resize drivers expect the frame that apps with @media have around the root.
+  ir.root.variants = [{ query: { minWidth: 2000 }, style: { gap: 9 } }];
+  const long = 'This paragraph is much longer than the window is wide, so it has to continue on the lines below it.';
+  ir.root.children = [
+    node('text', 't0', { content: { kind: 'literal', value: long }, style: { whiteSpace: 'normal' } }),
+    node('text', 't1', { content: { kind: 'literal', value: 'BBBB' }, style: { width: 60, height: 20 } }),
+  ];
+  return ir;
+}
