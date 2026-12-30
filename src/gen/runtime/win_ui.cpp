@@ -106,6 +106,8 @@ static UINT literal_flag([[maybe_unused]] const Widget& widget) {
   return DT_NOPREFIX;
 }
 
+static int wrapped_height(const void* context, int width);  // below, next to natural_size
+
 int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
 
 // The size of the whole window for a content area of width x height.
