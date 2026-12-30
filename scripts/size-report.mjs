@@ -85,31 +85,37 @@ const LD_MADE = /^\.(interp|gnu\.hash|gnu\.version|dynsym|dynstr|dynamic|got|plt
 function parseGnu(text) {
   const all = lines(text);
   const parts = [];
-  let output = null; // { name, loaded }
+  let output = null; // { name, loaded, end }
   let pending = null; // a section name too long for its line
   for (let i = all.indexOf('Linker script and memory map') + 1; i < all.length; i++) {
     const line = all[i];
-    let match = /^(\.\S+)(?:\s+0x([0-9a-f]+)\s+0x[0-9a-f]+)?/.exec(line);
+    let match = /^(\.\S+)(?:\s+0x([0-9a-f]+)\s+0x([0-9a-f]+))?/.exec(line);
     if (match) {
-      const address = match[2] ?? /^\s+0x([0-9a-f]+)/.exec(all[i + 1] ?? '')?.[1] ?? '0';
-      output = { name: match[1], loaded: parseInt(address, 16) !== 0 && !/^\.t?bss/.test(match[1]) };
+      const next = /^\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)/.exec(all[i + 1] ?? '');
+      const address = parseInt(match[2] ?? next?.[1] ?? '0', 16);
+      const length = parseInt(match[3] ?? next?.[2] ?? '0', 16);
+      output = { name: match[1], loaded: address !== 0 && !/^\.t?bss/.test(match[1]), end: address + length };
       pending = null;
       continue;
     }
-    match = /^ (\*fill\*|COMMON|\.\S+)(?:\s+0x[0-9a-f]+\s+0x([0-9a-f]+)(?:\s+(.+))?)?$/.exec(line);
+    match = /^ (\*fill\*|COMMON|\.\S+)(?:\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)(?:\s+(.*))?)?$/.exec(line);
     let entry = null;
     if (match) {
       if (match[2] === undefined) pending = match[1];
-      else entry = { name: match[1], size: parseInt(match[2], 16), file: match[3] };
+      else entry = { name: match[1], at: parseInt(match[2], 16), size: parseInt(match[3], 16), file: match[4]?.trim() };
     } else if (pending) {
-      match = /^\s+0x[0-9a-f]+\s+0x([0-9a-f]+)\s+(\S.*)$/.exec(line);
-      if (match) entry = { name: pending, size: parseInt(match[1], 16), file: match[2] };
+      match = /^\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S.*)$/.exec(line);
+      if (match) entry = { name: pending, at: parseInt(match[1], 16), size: parseInt(match[2], 16), file: match[3] };
     }
     if (!entry) continue;
     pending = null;
-    if (!output?.loaded || entry.size === 0) continue;
+    if (!output?.loaded) continue;
+    // Merged strings: the first input holds the whole pool, the others sit at the end with their old sizes.
+    entry.size = Math.min(entry.size, output.end - entry.at);
+    if (entry.size <= 0) continue;
     let object = '(padding)';
-    if (entry.name !== '*fill*') {
+    if (/\.str\d+\.\d+$/.test(entry.name)) object = '(merged strings)';
+    else if (entry.name !== '*fill*') {
       const file = base(entry.file ?? '(linker)');
       // A one-step g++ build compiles to a temporary object with a random name.
       object = LD_MADE.test(entry.name) ? `(linker) ${output.name}` : /^cc\w{6}\.o$/.test(file) ? 'main.o' : file;

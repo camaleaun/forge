@@ -61,7 +61,8 @@ describe('size-report: Visual C++ map', () => {
 
 describe('size-report: GNU ld and ld64 maps', () => {
   it('reads GNU ld input sections, wrapped names and padding, without discarded or unloaded ones', () => {
-    assert.deepEqual(byObject('gnu.map'), { '(linker) .interp': 0x1c, 'main.o': 0x40, '(padding)': 6, 'ui_linux.cpp.o': 0xa });
+    // ld files the whole merged string pool under its first input and lists the others past the end of the section.
+    assert.deepEqual(byObject('gnu.map'), { '(linker) .interp': 0x1c, 'main.o': 0x40, '(merged strings)': 0x20, '(padding)': 6, 'ui_linux.cpp.o': 0xa });
   });
   it('reads ld64 symbols, without dead-stripped or zero-fill ones', () => {
     assert.deepEqual(byObject('ld64.map'), { 'main.cpp.o': 0xa0 });
