@@ -18,8 +18,13 @@ namespace {
 std::vector<std::string> g_clicks;
 std::size_t g_next = 0;
 
+// The newest window that shows: the app's, or the question it is asking.
 GtkWindow* the_window() {
   GListModel* windows = gtk_window_get_toplevels();
+  for (guint i = g_list_model_get_n_items(windows); i > 0; --i) {
+    GtkWindow* window = GTK_WINDOW(g_list_model_get_item(windows, i - 1));
+    if (gtk_widget_get_visible(GTK_WIDGET(window))) return window;
+  }
   return g_list_model_get_n_items(windows) == 0 ? nullptr : GTK_WINDOW(g_list_model_get_item(windows, 0));
 }
 

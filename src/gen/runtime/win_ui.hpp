@@ -217,6 +217,11 @@ class Window {
 #endif
   void set_size(int width, int height) { width_ = width, height_ = height; }  // initial and minimum
   void (*on_click)(int handler) = nullptr;
+  bool (*on_close)() = nullptr;  // false keeps the window open
+#ifdef FORGE_SETUP_SCREENS
+  // A question with two buttons; the second word is the default, and Escape answers it too.
+  bool confirm(const char* question, const char* yes, const char* no);
+#endif
 #if FORGE_HAS_SELECT
   void (*on_select)(Widget* widget, int index) = nullptr;
 #endif

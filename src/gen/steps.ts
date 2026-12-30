@@ -1,7 +1,10 @@
-import { cppString } from './escape.ts';
-import type { Ir, Node, TextValue } from '../ir/types.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
+import { textOf } from '../ir/text.ts';
+import { plainText } from '../i18n/mnemonic.ts';
+import { textExpr } from './text-cpp.ts';
+import { cppString } from './escape.ts';
+import type { Ir, Node, TextValue } from '../ir/types.ts';
 export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean; finish: boolean; openApp: boolean };
 
 // Whether any <step> has a title of its own: then each screen has one, its own or the window's.
@@ -194,6 +197,109 @@ export function withStepMembers(source: string, ir: Ir, flavor: 'macos' | 'linux
   return (['language-failed', 'language-downloading'] as const).reduce((ui, when) => (hasView(ir, when) ? withViews(ui, flavor, when) : ui), withButtons);
 }
 
+type Asked = NonNullable<Node['confirmClose']>;
+
+// macOS: the close button, Cmd+Q and Cancel ask first, and No is the default.
+function askingMac(source: string, asked: Asked, words: (value: TextValue) => string): string {
+  return source
+    .replace('@implementation ForgeTarget\n', `namespace {
+
+bool g_leaving = false;
+
+bool may_leave() {
+  if (g_leaving || g_answer != SetupAnswer::Cancel) return true;
+  NSAlert* alert = [[NSAlert alloc] init];
+  [alert setMessageText:[NSString stringWithUTF8String:${words(asked.text)}]];
+  [alert addButtonWithTitle:[NSString stringWithUTF8String:${words(asked.no)}]];
+  [alert addButtonWithTitle:[NSString stringWithUTF8String:${words(asked.yes)}]];
+  g_leaving = [alert runModal] == NSAlertSecondButtonReturn;
+  return g_leaving;
+}
+
+}  // namespace
+
+@implementation ForgeTarget
+- (BOOL)windowShouldClose:(NSWindow*)window {
+  return may_leave();
+}
+`)
+    .replace('    [window center];\n', '    [window center];\n    [window setDelegate:target];\n')
+    .replace('@interface ForgeTarget : NSObject <NSApplicationDelegate>', '@interface ForgeTarget : NSObject <NSApplicationDelegate, NSWindowDelegate>');
+}
+
+// GTK: closing is held while a small window of our own asks (GtkAlertDialog needs a newer GTK).
+function askingLinux(source: string, asked: Asked, words: (value: TextValue) => string): string {
+  return source
+    .replace('\nGtkSurface g_surface;\n', `\nGtkSurface g_surface;
+
+bool g_leaving = false;
+GtkWidget* g_question = nullptr;
+
+void on_leave_yes(GtkButton*, gpointer) {
+  g_leaving = true;
+  g_application_quit(g_application_get_default());
+}
+
+void on_leave_no(GtkButton*, gpointer) {
+  GtkWidget* question = g_question;
+  g_question = nullptr;  // before destroying: the window may outlive this call
+  gtk_window_destroy(GTK_WINDOW(question));
+}
+
+gboolean on_question_closed(GtkWindow*, gpointer) {
+  g_question = nullptr;
+  return FALSE;
+}
+
+gboolean on_question_key(GtkEventControllerKey*, guint keyval, guint, GdkModifierType, gpointer) {
+  if (keyval != GDK_KEY_Escape) return FALSE;
+  on_leave_no(nullptr, nullptr);
+  return TRUE;
+}
+
+gboolean may_leave(GtkWindow* window, gpointer) {
+  if (g_leaving || g_answer != SetupAnswer::Cancel) return FALSE;
+  if (g_question) return TRUE;
+  g_question = gtk_window_new();
+  g_signal_connect(g_question, "close-request", G_CALLBACK(on_question_closed), nullptr);
+  gtk_window_set_transient_for(GTK_WINDOW(g_question), window);
+  gtk_window_set_modal(GTK_WINDOW(g_question), TRUE);
+  gtk_window_set_resizable(GTK_WINDOW(g_question), FALSE);
+  gtk_window_set_title(GTK_WINDOW(g_question), gtk_window_get_title(window));
+  GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
+  gtk_widget_set_margin_top(box, 18);
+  gtk_widget_set_margin_bottom(box, 18);
+  gtk_widget_set_margin_start(box, 18);
+  gtk_widget_set_margin_end(box, 18);
+  GtkWidget* label = gtk_label_new(${words(asked.text)});
+  gtk_label_set_wrap(GTK_LABEL(label), TRUE);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), 48);
+  gtk_box_append(GTK_BOX(box), label);
+  GtkWidget* row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_halign(row, GTK_ALIGN_END);
+  GtkWidget* yes = gtk_button_new_with_label(${words(asked.yes)});
+  GtkWidget* no = gtk_button_new_with_label(${words(asked.no)});
+  g_signal_connect(yes, "clicked", G_CALLBACK(on_leave_yes), nullptr);
+  g_signal_connect(no, "clicked", G_CALLBACK(on_leave_no), nullptr);
+  gtk_box_append(GTK_BOX(row), yes);
+  gtk_box_append(GTK_BOX(row), no);
+  gtk_box_append(GTK_BOX(box), row);
+  gtk_window_set_child(GTK_WINDOW(g_question), box);
+  GtkEventController* keys = gtk_event_controller_key_new();
+  g_signal_connect(keys, "key-pressed", G_CALLBACK(on_question_key), nullptr);
+  gtk_widget_add_controller(g_question, keys);
+  gtk_window_set_default_widget(GTK_WINDOW(g_question), no);
+  gtk_window_present(GTK_WINDOW(g_question));
+  gtk_widget_grab_focus(no);
+  return TRUE;
+}
+`)
+    // Cancel and Ctrl+Q close the window, so that both ask.
+    .replace('void quit() override { g_application_quit(g_application_get_default()); }', 'void quit() override { gtk_window_close(GTK_WINDOW(window_)); }')
+    .replace('{ g_application_quit(G_APPLICATION(app)); }', '{ gtk_window_close(gtk_application_get_active_window(GTK_APPLICATION(app))); }')
+    .replace('  gtk_window_present(GTK_WINDOW(window));\n}', '  g_signal_connect(window, "close-request", G_CALLBACK(may_leave), nullptr);\n  gtk_window_present(GTK_WINDOW(window));\n}');
+}
+
 // Turns the window of an app into the one of its setup screens: run_setup_screens() in place of run_ui(), which
 // returns how the person left it. Leaving it saves no language.
 export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux', appId: string, translated: boolean): string {
@@ -209,6 +315,10 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
   if (translated) {
     ui = ui.replace('forge_app::run_setup_screens() {\n', 'forge_app::run_setup_screens() {\n  const std::string before = stored_language();\n');
   }
+  const asked = ir.setup?.confirmClose ?? ir.root.confirmClose;
+  const words = (value: TextValue): string =>
+    translated && value.kind !== 'literal' ? `render(${textExpr(ir, value)}).c_str()` : cppString(plainText(textOf(value)));
+  if (asked) ui = mac ? askingMac(ui, asked, words) : askingLinux(ui, asked, words);
   const done = `${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;\n}\n`;
   if (!mac) return ui.replace('g_application_run(G_APPLICATION(app), 1, argv);', 'g_application_run(G_APPLICATION(app), 0, nullptr);').replace('  g_object_unref(app);\n  return status;\n}\n', `  g_object_unref(app);\n  (void)status;\n${done}`);
   // The Objective-C classes of the two windows share one program: these get names of their own. Terminating (the close
@@ -216,7 +326,7 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
   return ui
     .replace(/\bForge(Target|Box)\b/g, 'ForgeSetup$1')
     .replace('@implementation ForgeSetupTarget\n', `@implementation ForgeSetupTarget
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {${asked ? '\n  if (!may_leave()) return NSTerminateCancel;' : ''}
   [app stop:nil];
   [app postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
   return NSTerminateCancel;

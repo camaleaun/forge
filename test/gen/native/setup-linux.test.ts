@@ -19,6 +19,7 @@ before(() => {
   if (!canRun) return;
   const source = join(dir, 'source');
   const ir = setupIr();
+  ir.setup!.confirmClose = { text: { kind: 'literal', value: 'Leave?' }, yes: { kind: 'literal', value: 'Yes' }, no: { kind: 'literal', value: 'No' } };
   writeProjectFiles(generateProject(ir, 'linux'), source);
   for (const file of runtimeFilesFor(undefined, 'linux', ir)) writeFileSync(join(source, file), readFileSync(join(RUNTIME_DIR, file)));
   writeFileSync(join(source, 'main.cpp'), readFileSync(new URL('../fixtures/ui_steps_driver.cpp', import.meta.url), 'utf8').replace('char* only_program[] = {argv[0], nullptr};\n  ', '').replace('return forge_app::run_ui(1, only_program);', 'if (!forge_app::first_run(argv)) { std::puts("left"); return 0; }\n  std::puts("app");\n  return 0;').replace('#include "forge_app.hpp"', '#include "forge_app.hpp"\n#include "setup_screens.hpp"'));
@@ -39,8 +40,9 @@ function launch(home: string, ...clicks: string[]): string[] {
 describe('given a generated GTK app with setup screens', { skip: !canRun && 'needs Linux with cmake, GTK 4 and xvfb-run' }, () => {
   it('when the screens are left, then the app does not open and they come back the next time', () => {
     const home = mkdtempSync(join(dir, 'home-'));
-    assert.deepEqual(launch(home, 'Cancel'), ['title=Setup', 'left']);
-    assert.deepEqual(launch(home, 'Cancel'), ['title=Setup', 'left']);
+    // Cancel asks; No stays on the screen, Yes leaves.
+    assert.deepEqual(launch(home, 'Cancel', 'No', 'Cancel', 'Yes'), ['title=Setup', 'title=Setup', 'title=Setup', 'title=Setup', 'left']);
+    assert.deepEqual(launch(home, 'Cancel', 'Yes'), ['title=Setup', 'title=Setup', 'left']);
     assert.equal(existsSync(join(home, '.config', 'local.forge.hello', 'first-run-done')), false);
   });
   it('when they are finished, then the program starts again as the app, and later runs go straight to it', () => {

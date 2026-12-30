@@ -1025,6 +1025,9 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       if (last_focus_ && IsWindowVisible(last_focus_) && IsWindowEnabled(last_focus_)) SetFocus(last_focus_);
       else focus_default();
       return 0;
+    case WM_CLOSE:
+      if (on_close && !on_close()) return 0;
+      break;
     case WM_DESTROY:
       window_ = nullptr;
       for (Widget* widget = widgets_; widget != widgets_ + count_; ++widget) widget->handle = nullptr;
@@ -1033,6 +1036,30 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
   }
   return DefWindowProcW(window, message, wparam, lparam);
 }
+
+#ifdef FORGE_SETUP_SCREENS
+bool Window::confirm(const char* question, const char* yes, const char* no) {
+  Wide text(question), accept(yes), refuse(no);
+  wchar_t title[128] = {};
+  GetWindowTextW(window_, title, 128);
+  const TASKDIALOG_BUTTON buttons[] = {{IDYES, accept.c_str()}, {IDNO, refuse.c_str()}};
+  TASKDIALOGCONFIG config = {};
+  config.cbSize = sizeof(config);
+  config.hwndParent = window_;
+  config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+#ifdef FORGE_RTL
+  if (rtl_) config.dwFlags |= TDF_RTL_LAYOUT;
+#endif
+  config.pszWindowTitle = title;
+  config.pszContent = text.c_str();
+  config.cButtons = 2;
+  config.pButtons = buttons;
+  config.nDefaultButton = IDNO;
+  int pressed = 0;
+  if (TaskDialogIndirect(&config, &pressed, nullptr, nullptr) != S_OK) return true;  // never trap anyone
+  return pressed == IDYES;
+}
+#endif
 
 int Window::run() {
   INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};

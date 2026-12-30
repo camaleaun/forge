@@ -232,6 +232,15 @@ On Windows the screens take the place of the install wizard when the downloaded 
 
 On macOS and Linux, which have no installer, the screens show on the first run: `finish` notes that they are done and starts the app; closing the window or quitting leaves them, and they come back the next time. Leaving saves no language choice. Command line options skip them.
 
+`<confirmClose>`, a direct child of that `<window>`, makes it ask before it is left: by Cancel (`quit`), Escape, the close button and Cmd+Q or Ctrl+Q. Finishing and `openWithoutInstalling` do not ask. Its content is the question and `yes` and `no` are the words of its buttons; `no` is the default.
+
+```tsx
+<window title={__('Setup')}>
+  <confirmClose yes={__('&Yes')} no={__('&No')}>{__('Leave the setup? Nothing was installed.')}</confirmClose>
+  <steps>…</steps>
+</window>
+```
+
 The preview shows them at `/?setup`; add `&theme=light` or `&theme=dark` to see one theme, `&lang=pt-BR` a language and `&all` every screen at once.
 
 ## Header, content and footer with plain views

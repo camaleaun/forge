@@ -45,6 +45,8 @@ export type Node = {
   // when="language-failed": shown only while the chosen language could not be downloaded.
   // when="language-downloading": shown only while it is being fetched.
   when?: 'language-failed' | 'language-downloading';
+  // <confirmClose> of the setup window: what it asks before it is left.
+  confirmClose?: { text: TextValue; yes: TextValue; no: TextValue };
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;

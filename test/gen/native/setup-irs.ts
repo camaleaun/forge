@@ -1,4 +1,5 @@
 // An app with its own first-run screens: a welcome and a last page that can finish or open without installing.
+import { collectMessages } from '../../../src/ir/text.ts';
 import type { Ir, Node } from '../../../src/ir/types.ts';
 import { helloI18nIr, helloIr, node } from '../helpers.ts';
 
@@ -36,5 +37,14 @@ export function translatedSetupIr(): Ir {
   screens.setup!.title = { kind: 'message', text: 'Greet' };
   ir.setup = screens.setup;
   ir.handlers.push(...screens.handlers.filter((handler) => !ir.handlers.some((other) => other.id === handler.id)));
+  return ir;
+}
+
+// ...and that asks before the screens are left.
+export function confirmSetupIr(): Ir {
+  const ir = translatedSetupIr();
+  const message = (text: string) => ({ kind: 'message' as const, text });
+  ir.setup!.confirmClose = { text: message('Leave?'), yes: message('&Yes'), no: message('&No') };
+  ir.messages = collectMessages(ir);
   return ir;
 }

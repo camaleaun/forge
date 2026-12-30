@@ -26,6 +26,7 @@ function textValuesOf(ir: Ir): TextValue[] {
   const values: TextValue[] = [];
   const visit = (node: Node) => {
     if (node.title) values.push(node.title);
+    if (node.confirmClose) values.push(node.confirmClose.text, node.confirmClose.yes, node.confirmClose.no);
     const content: Binding | undefined = node.content;
     if (content && content.kind !== 'state') values.push(content);
     node.children.forEach(visit);

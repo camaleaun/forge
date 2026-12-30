@@ -177,6 +177,10 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       children: [],
       loc,
     };
+    if (String(kind) === 'confirmClose') {
+      at(loc, '<confirmClose> is a direct child of the <window> of setup');
+      return node;
+    }
     if (!KINDS.includes(String(kind))) {
       at(loc, `unknown element <${String(kind)}> (expected ${KINDS.join(' | ')})`);
       return node;
@@ -293,6 +297,20 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     return node;
   };
 
+  const asText = (value: unknown): TextValue | undefined =>
+    typeof value === 'string' ? literalOrMessage(value) : value instanceof Message || value instanceof Raw ? toTextValue(value) : undefined;
+  const confirmClose = (asks: VNode[]): Node['confirmClose'] => {
+    const [ask, extra] = asks;
+    const where = (vnode: VNode): Loc => (vnode.props?.['forge:loc'] as Loc | undefined) ?? [0, 0];
+    if (extra) at(where(extra), 'the setup <window> can have only one <confirmClose>');
+    const yes = asText(ask.props?.yes);
+    const no = asText(ask.props?.no);
+    const text = ask.children.length === 1 ? asText(ask.children[0]) : undefined;
+    if (!yes || !no) at(where(ask), "<confirmClose> needs yes and no, the words of its two buttons, e.g. yes={__('&Yes')}");
+    if (!text) at(where(ask), "<confirmClose> needs the question as its only content, e.g. {__('Leave the setup?')}");
+    return yes && no && text ? { text, yes, no } : undefined;
+  };
+
   let rendered: unknown;
   try {
     rendered = input.App();
@@ -320,7 +338,10 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const found = expand(screens, true).filter(isVNode);
       if (found.length !== 1) errors.push(`${file}: setup() must return a single <window> element`);
       else {
-        setup = toNode(found[0], true);
+        const window = found[0];
+        const asks = window.children.filter((child): child is VNode => isVNode(child) && child.type === 'confirmClose');
+        setup = toNode({ ...window, children: window.children.filter((child) => !asks.includes(child as VNode)) }, true);
+        if (asks.length > 0) setup.confirmClose = confirmClose(asks);
         if (setup.kind !== 'window' || !setup.children.some((child) => child.kind === 'steps')) at(setup.loc, 'the <window> of setup needs <steps>');
       }
     }

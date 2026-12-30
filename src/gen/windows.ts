@@ -1,4 +1,4 @@
-import type { Ir, MediaQuery } from '../ir/types.ts';
+import type { Ir, MediaQuery, TextValue } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
@@ -198,6 +198,16 @@ AppSurface g_surface(g_window);`;
   const menu = translated && i18n.menu
     ? ['', 'g_surface.add_menu_language("", Text::tr("Auto (system language)"));', ...languageChoices(i18n).map(([value, name]) => `g_surface.add_menu_language(${cppString(value)}, Text(${cppString(name)}));`)].map((line) => (line === '' ? '\n' : `  ${line}\n`)).join('')
     : '';
+  const asked = screens ? ir.root.confirmClose : undefined;
+  const words = (value: TextValue, marked: boolean): string =>
+    translated && value.kind !== 'literal' ? `${marked ? 'render_marked' : 'render'}(${textExpr(ir, value)}).c_str()` : cppString(textOf(value));
+  const mayLeave = asked
+    ? `bool may_leave() {
+  return g_answer != SetupAnswer::Cancel || g_window.confirm(${words(asked.text, false)}, ${words(asked.yes, true)}, ${words(asked.no, true)});
+}
+
+`
+    : '';
   const language = translated
     ? `  // A cached language pack is applied before the window opens, so there is no flash of English.
   set_refresh_hook([] { g_surface.refresh_all(); });
@@ -220,7 +230,7 @@ ${answered}${surface}
 
 ${onClick}
 
-void build() {
+${mayLeave}void build() {
   ${windowTitle}
   g_window.set_size(${size[0]}, ${size[1]});
 
@@ -232,7 +242,7 @@ ${menu}}
 ${screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens() {' : 'int forge_app::run_ui(int, char**) {'}
 ${screens && translated ? '  const std::string before = stored_language();\n' : ''}  build();
   g_window.on_click = on_click;
-${language}${screens ? `  g_window.run();\n${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;` : '  return g_window.run();'}
+${asked ? '  g_window.on_close = may_leave;\n' : ''}${language}${screens ? `  g_window.run();\n${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;` : '  return g_window.run();'}
 }
 `;
 }
