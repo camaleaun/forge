@@ -51,3 +51,15 @@ describe('given the build files of an app with a right-to-left pack', () => {
     });
   }
 });
+
+describe('given a variant that sets one logical side in a GTK app with a right-to-left pack', () => {
+  it('when generating, then each direction has its own padding rule, so that the other side is not touched', () => {
+    const app = helloI18nIr();
+    app.root.style = { ...app.root.style, padding: [0, 0, 0, 4], paddingRtl: [0, 4, 0, 0] };
+    app.root.variants = [{ query: { maxWidth: 500 }, style: { gap: 2, padding: [-1, -1, -1, 2], paddingRtl: [-1, 2, -1, -1] } }];
+    const source = generateProject(app, 'linux', { i18n: helloI18nOptions({ packs: [{ tag: 'ar', file: 'x-ar.lang', sha256: 'a'.repeat(64), size: 9 }] }) }).get('ui_linux.cpp') as string;
+    assert.match(source, /#w_window_0 \{ padding: 0px 0px 0px 4px; \}\n#w_window_0:dir\(rtl\) \{ padding: 0px 4px 0px 0px; \}/);
+    assert.match(source, /#w_window_0\.m0:dir\(ltr\) \{ padding-left: 2px; \}\n#w_window_0\.m0:dir\(rtl\) \{ padding-right: 2px; \}/);
+    assert.doesNotMatch(source, /#w_window_0\.m0 \{ padding/);
+  });
+});

@@ -51,12 +51,13 @@ function styleAttr(kind: Node['kind'], style: Style): string {
 const SIDES = ['top', 'right', 'bottom', 'left'];
 // The specificity of an id alone, so that source order decides against the @media rules.
 const RTL = ':where([dir="rtl"])';
+const LTR = ':where(html:not([dir="rtl"]))';
 
 // Declarations for the entries of a style that are valid CSS; the app window's own size is dropped.
 function declarations(kind: Node['kind'], style: Style, suffix = ''): string[] {
   const out: string[] = [];
   for (const [key, value] of Object.entries(style)) {
-    if (!/^[a-zA-Z]+$/.test(key) || key === 'paddingRtl' || (kind === 'window' && WINDOW_IGNORED.has(key))) continue;
+    if (value === undefined || !/^[a-zA-Z]+$/.test(key) || key === 'paddingRtl' || (kind === 'window' && WINDOW_IGNORED.has(key))) continue;
     // A variant may set some sides of the padding only.
     if (key === 'padding' && Array.isArray(value) && value.includes(PHYSICAL_UNSET)) {
       SIDES.forEach((side, i) => {
@@ -81,11 +82,14 @@ function mediaCss(node: Node): string {
   const rtlRule = (style: Style): string =>
     mirrored && style.padding !== undefined ? `${RTL} ${selector}{${declarations(node.kind, { padding: style.paddingRtl ?? style.padding }, '!important').join(';')}}` : '';
   const own = (node.variants ?? []).flatMap((variant) => {
-    const decls = declarations(node.kind, node.kind === 'icon' ? followSides(variant.style, node.style) : variant.style, '!important');
+    const style = node.kind === 'icon' ? followSides(variant.style, node.style) : variant.style;
+    // In a box whose padding depends on the direction, each direction has its own padding rule.
+    const decls = declarations(node.kind, mirrored ? { ...style, padding: undefined } : style, '!important');
+    const ltr = mirrored && style.padding !== undefined ? `${LTR} ${selector}{${declarations(node.kind, { padding: style.padding }, '!important').join(';')}}` : '';
     const query = QUERY_FEATURES.filter(([key]) => variant.query[key] !== undefined).map(([key, name]) => `(${name}:${variant.query[key]}px)`);
     const rtl = rtlRule(variant.style);
     const block = (rule: string) => `@media ${query.join(' and ')}{${rule}}`;
-    return [decls.length === 0 ? '' : block(`${selector}{${decls.join(';')}}`), rtl === '' ? '' : block(rtl)];
+    return [decls.length === 0 ? '' : block(`${selector}{${decls.join(';')}}`), ltr === '' ? '' : block(ltr), rtl === '' ? '' : block(rtl)];
   });
   return rtlRule(node.style) + own.join('') + node.children.map(mediaCss).join('');
 }

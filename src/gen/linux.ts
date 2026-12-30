@@ -2,8 +2,9 @@ import type { Ir, Node } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
+import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, queryCondition, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
 import { stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
@@ -66,10 +67,12 @@ class Emitter {
   readonly variantLines: string[] = [];  // the body of the lambda that applies @media variants for a window of w by h
   framed = false;  // the root sits in a plain frame (there are @media variants)
   pulses = false;  // an indeterminate bar needs the pulse timer callback
+  readonly rtl: boolean;  // there is a right-to-left language: GTK mirrors the window, forge mirrors the padding
 
-  constructor(ir: Ir, i18n: boolean) {
+  constructor(ir: Ir, i18n: boolean, rtl: boolean) {
     this.ir = ir;
     this.i18n = i18n;
+    this.rtl = rtl;
   }
 
   // In i18n mode a message or a state is bound to the widget and rendered by refresh_all().
@@ -103,13 +106,23 @@ class Emitter {
   // the classes are more specific than the base rule and later ones win, which is the cascade order.
   style(node: LayoutNode, v: string): void {
     const { paint, padding } = node;
-    const props = cssProps({ ...paint, padding: padding.some((side) => side > 0) ? padding : undefined });
-    const variants = (node.variants ?? []).map((variant, index) => ({ index, props: cssProps(variant.set) })).filter((variant) => variant.props.length > 0);
+    const some = [padding, node.paddingRtl ?? padding].some((sides) => sides.some((side) => side > 0));
+    const props = cssProps({ ...paint, padding: some ? padding : undefined });
+    const mirrored = this.rtl && paddingMirrors(node);
+    // In a box whose padding depends on the direction, the variants write padding per direction (below).
+    const variants = (node.variants ?? []).map((variant, index) => ({ index, props: cssProps(variant.set, !mirrored), set: variant.set })).filter((variant) => variant.props.length > 0 || (mirrored && variant.set.padding !== undefined));
+    // CSS padding is physical in GTK too, so such a box has a rule of its own for right to left.
+    const forDirection = (selector: string, direction: 'ltr' | 'rtl', padding: number[] | undefined): void => {
+      if (mirrored && padding !== undefined) this.css.push(`${selector}:dir(${direction}) { ${paddingProps(padding).join('; ')}; }`);
+    };
     if (props.length === 0 && variants.length === 0) return;
     this.emit(`gtk_widget_set_name(${v}, "${v}");`);
     if (props.length > 0) this.css.push(`#${v} { ${props.join('; ')}; }`);
+    forDirection(`#${v}`, 'rtl', some ? node.paddingRtl ?? padding : undefined);
     for (const variant of variants) {
-      this.css.push(`#${v}.m${variant.index} { ${variant.props.join('; ')}; }`);
+      if (variant.props.length > 0) this.css.push(`#${v}.m${variant.index} { ${variant.props.join('; ')}; }`);
+      forDirection(`#${v}.m${variant.index}`, 'ltr', variant.set.padding);
+      forDirection(`#${v}.m${variant.index}`, 'rtl', variant.set.paddingRtl ?? variant.set.padding);
       const query = node.variants![variant.index].query;
       this.vary(`if (${queryCondition(query, 'w', 'h')}) gtk_widget_add_css_class(${v}, "m${variant.index}");`, `else gtk_widget_remove_css_class(${v}, "m${variant.index}");`);
     }
@@ -268,6 +281,13 @@ class Emitter {
     this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), ${XALIGN[node.paint.textAlign ?? 'start']});`);
     if (varies(node, 'textAlign')) {
       this.vary(`gtk_label_set_xalign(GTK_LABEL(${v}), ${effective(node, 'textAlign', XALIGN[node.paint.textAlign ?? 'start'], (align) => XALIGN[align])});`);
+    }
+    // GTK mirrors the xalign of a right-to-left label: left and right stay where they are in a left-to-right one.
+    if (this.rtl) {
+      const direction = (align: string) => (align === 'left' || align === 'right' ? 'GTK_TEXT_DIR_LTR' : 'GTK_TEXT_DIR_NONE');
+      const base = direction(node.paint.textAlign ?? 'start');
+      if (varies(node, 'textAlign')) this.vary(`gtk_widget_set_direction(${v}, ${effective(node, 'textAlign', base, direction)});`);
+      else if (base !== 'GTK_TEXT_DIR_NONE') this.emit(`gtk_widget_set_direction(${v}, ${base});`);
     }
     this.style(node, v);
     if (!this.bindContent(node, v, false) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, false);`);
@@ -555,6 +575,13 @@ const withMenu = (surface: string): string =>
     .replace('    const bool downloading = download_active();\n', (line) => MENU_REFRESH + line)
     .replace('  std::vector<Dropdown> dropdowns_;\n', (line) => line + MENU_FIELDS);
 
+// The direction of every widget without one of its own follows the active language. Before GTK is initialized it
+// takes the system's, and then there is no widget to mirror yet.
+const withDirection = (surface: string, rtl: boolean): string =>
+  rtl
+    ? surface.replace('    ++refreshing_;\n', (line) => `${line}    if (gtk_is_initialized()) gtk_widget_set_default_direction(active_rtl() ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);\n`)
+    : surface;
+
 // GTK does not follow the choice of the desktop by itself: the settings portal has it (1 = dark), also inside a snap.
 // FORGE_APPEARANCE=light|dark replaces it, for tests.
 const THEME = `
@@ -631,7 +658,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   const width = firstStep?.width ?? rootWidth;
   const height = firstStep?.height ?? rootHeight;
   const hasCancel = JSON.stringify(ir.root).includes('"cancel":true');
-  const emitter = new Emitter(ir, translated);
+  const emitter = new Emitter(ir, translated, hasRtlPack(i18n));
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.steps = steps;
   emitter.framed = hasVariants(layout);
@@ -673,7 +700,7 @@ using namespace forge_app;
 
 namespace {
 
-${translated ? (menu ? withMenu(I18N_SURFACE) : I18N_SURFACE) : PLAIN_SURFACE}
+${translated ? withDirection(menu ? withMenu(I18N_SURFACE) : I18N_SURFACE, emitter.rtl) : PLAIN_SURFACE}
 GtkSurface g_surface;
 
 void on_click(GtkButton*, gpointer data) {

@@ -5,6 +5,7 @@ import { helloIr } from './helpers.ts';
 
 const mediaBlock = (html: string) => html.match(/<style id="forge-media">([^<]*)<\/style>/)?.[1];
 const rtl = ':where([dir="rtl"])';
+const ltr = ':where(html:not([dir="rtl"]))';
 
 describe('given logical CSS in the preview', () => {
   it('when text-align is start or end, then it is that CSS keyword (not the flexbox one)', () => {
@@ -30,7 +31,7 @@ describe('given logical CSS in the preview', () => {
     assert.equal(
       mediaBlock(renderPage(ir)),
       `${rtl} #${id}{padding:0px 4px 0px 0px!important}` +
-        `@media (max-width:500px){#${id}{padding-left:2px!important}}` +
+        `@media (max-width:500px){${ltr} #${id}{padding-left:2px!important}}` +
         `@media (max-width:500px){${rtl} #${id}{padding-right:2px!important}}`,
     );
   });
@@ -42,8 +43,15 @@ describe('given logical CSS in the preview', () => {
     assert.equal(
       mediaBlock(renderPage(ir)),
       `${rtl} #${id}{padding:0px 4px 0px 0px!important}` +
-        `@media (max-width:500px){#${id}{padding:1px 1px 1px 1px!important}}` +
+        `@media (max-width:500px){${ltr} #${id}{padding:1px 1px 1px 1px!important}}` +
         `@media (max-width:500px){${rtl} #${id}{padding:1px 1px 1px 1px!important}}`,
     );
+  });
+  it('when such a variant also sets other properties, then those are for both directions', () => {
+    const ir = helloIr();
+    const id = ir.root.id;
+    ir.root.style = { padding: [0, 0, 0, 4], paddingRtl: [0, 4, 0, 0] };
+    ir.root.variants = [{ query: { maxWidth: 500 }, style: { gap: 2, padding: [-1, -1, -1, 2], paddingRtl: [-1, 2, -1, -1] } }];
+    assert.ok(mediaBlock(renderPage(ir))!.includes(`@media (max-width:500px){#${id}{gap:2px!important}}@media (max-width:500px){${ltr} #${id}{padding-left:2px!important}}`));
   });
 });
