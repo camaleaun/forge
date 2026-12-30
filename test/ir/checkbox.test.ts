@@ -35,7 +35,7 @@ describe('given checkboxes bound to states that are on or off', () => {
     assert.match((await build('<checkbox>Start</checkbox>')).errors.join('\n'), /<checkbox> needs checked=\{…\}/);
     assert.match((await build('<checkbox checked={true}>Start</checkbox>')).errors.join('\n'), /checked must be a state\(true\) or state\(false\)/);
     assert.match((await build('<text>{on}</text>')).errors.join('\n'), /is on or off: it cannot be shown as text/);
-    assert.match((await build('<text enabled={on}>x</text>')).errors.join('\n'), /enabled is only supported on <button> and <checkbox>/);
+    assert.match((await build('<text enabled={on}>x</text>')).errors.join('\n'), /enabled is only supported on <button>, <checkbox>, <input> and <group>/);
     assert.match((await build(BOXES, 'windows')).errors.join('\n'), /<checkbox> and enabled are not available on Windows yet/);
   });
   it('when the preview is rendered, then each box starts as its state and what depends on an off state is disabled', async () => {

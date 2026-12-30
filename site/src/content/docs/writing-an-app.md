@@ -165,6 +165,18 @@ Handlers (`onClick` functions and command `run` functions) are **executed once a
 - Reading a state's value is an error, and so are async handlers, exceptions and non-string values.
 - A handler cannot depend on runtime data, such as the current time or user input.
 
+## Groups and text fields
+
+`<group title={…}>` is a titled box around its children, laid out like a `<view>`; `enabled={…}` on it turns everything inside off. `<input value={…}>` is a one-line field bound to a text state both ways: what is typed changes the state, and every text that shows it. Windows builds refuse both for now.
+
+```tsx
+const folder = state('');
+
+<group title={__('Program folder')}>
+  <input value={folder} />
+</group>
+```
+
 ## Checkboxes
 
 `state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. Handlers cannot read or set them yet, and Windows builds refuse them for now.

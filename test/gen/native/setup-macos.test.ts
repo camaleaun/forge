@@ -8,12 +8,20 @@ import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { helloI18nOptions } from '../helpers.ts';
-import { setupIr, translatedSetupIr } from './setup-irs.ts';
+import { node } from '../helpers.ts';
+import { confirmSetupIr, setupIr, translatedSetupIr } from './setup-irs.ts';
+
+// The question before leaving and a text field both extend the window's delegate.
+function fieldIr(): Ir {
+  const ir = confirmSetupIr();
+  ir.setup!.children[0].children[0].children.push(node('input', 'typed', { value: ir.states[0].id }));
+  return ir;
+}
 
 const skip = !(process.platform === 'darwin' && spawnSync('cmake', ['--version']).status === 0) && 'needs macOS with cmake';
 
 describe('given an app with setup screens on macOS', { skip }, () => {
-  const apps: [string, Ir, I18nGenOptions | undefined][] = [['one language', setupIr(), undefined], ['language packs', translatedSetupIr(), helloI18nOptions()]];
+  const apps: [string, Ir, I18nGenOptions | undefined][] = [['one language', setupIr(), undefined], ['language packs', translatedSetupIr(), helloI18nOptions()], ['a question and a field', fieldIr(), helloI18nOptions()]];
   for (const [name, ir, i18n] of apps) {
     it(`when the app with ${name} is built, then both windows are in one program without clashes or warnings`, () => {
       const dir = mkdtempSync(join(tmpdir(), 'forge-setup-mac-'));

@@ -25,7 +25,7 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'input', 'group', 'select', 'progress', 'icon'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -229,11 +229,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const value = props[name];
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
-      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox') at(loc, 'enabled is only supported on <button> and <checkbox>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'input' && kind !== 'group') at(loc, 'enabled is only supported on <button>, <checkbox>, <input> and <group>');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'checked') node.checked = value.id;
       else node.enabledBy = value.id;
     }
+    if (kind === 'input') {
+      if (props.value instanceof State) node.value = props.value.id;
+      else at(loc, "<input> needs value={…}, a state with a text, e.g. state('')");
+      if (vnode.children.length > 0) at(loc, '<input> cannot have children');
+    }
+    if (kind === 'group' && props.title === undefined) at(loc, '<group> needs a title');
     if (kind === 'checkbox' && props.checked === undefined) at(loc, '<checkbox> needs checked={…}, a state(true) or state(false)');
     if (kind === 'icon') {
       if (props.src instanceof SvgAsset) node.icon = iconNumber(props.src);
@@ -306,6 +312,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
         if (other) at(other.loc, 'a <window> with <steps> cannot have other content: put it inside the <step>s');
       }
     }
+    // A group that is off takes everything in it along.
+    if (kind === 'group' && node.enabledBy !== undefined) {
+      const enable = (child: Node): void => {
+        if (child.kind === 'button' || child.kind === 'checkbox' || child.kind === 'input') {
+          if (child.enabledBy !== undefined) at(child.loc, 'enabled inside a <group> that has enabled is not supported yet');
+          child.enabledBy = node.enabledBy;
+        }
+        child.children.forEach(enable);
+      };
+      node.children.forEach(enable);
+    }
     return node;
   };
 
@@ -361,6 +378,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
 
   const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.enabledBy !== undefined || node.children.some(usesFlags);
   if (input.target === 'windows' && (usesFlags(root) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
+
+  const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
+  if (input.target === 'windows' && (usesFields(root) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
 
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];

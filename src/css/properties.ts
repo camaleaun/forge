@@ -1,4 +1,4 @@
-export const ELEMENT_KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'] as const;
+export const ELEMENT_KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'input', 'group', 'select', 'progress', 'icon'] as const;
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 export type StyleValue = number | string | number[];
 
@@ -70,8 +70,8 @@ const color = {
   parse: parseColor,
 };
 
-const BOX: ElementKind[] = ['window', 'view', 'step'];
-const SIZE: ElementKind[] = ['window', 'view', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'];
+const BOX: ElementKind[] = ['window', 'view', 'step', 'group'];
+const SIZE: ElementKind[] = ['window', 'view', 'group', 'input', 'text', 'button', 'checkbox', 'select', 'progress', 'icon'];
 const TEXT: ElementKind[] = ['text'];
 const TEXT_AND_BUTTON: ElementKind[] = ['text', 'button', 'checkbox', 'select'];
 

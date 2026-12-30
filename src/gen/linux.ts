@@ -246,6 +246,7 @@ class Emitter {
         'gtk_window_set_child(GTK_WINDOW(window), frame);',
       );
     } else if (parent === undefined) this.emit(`gtk_window_set_child(GTK_WINDOW(window), ${v});`);
+    else if (node.role === 'group') this.frame(node, v, parent, holder!, first);
     else this.attach(node, v, parent, holder!, first);
     // center and end sit in an inner box that takes the free space and aligns its content.
     let children = v;
@@ -346,6 +347,30 @@ class Emitter {
     this.attach(node, v, parent, holder, first);
   }
 
+  // <group title>: a titled frame around the box of its children.
+  frame(node: LayoutNode, v: string, parent: LayoutNode, holder: string, first: boolean): void {
+    const frame = `box_${node.id}`;
+    const title = node.title!;
+    const bound = this.i18n && title.kind !== 'literal';
+    this.emit(`GtkWidget* ${frame} = gtk_frame_new(${cppString(bound ? '' : textOf(title))});`);
+    if (bound) this.emit(`g_surface.bind_text(Kind::Group, ${frame}, ${textExpr(this.ir, title)});`);
+    this.emit(`gtk_frame_set_child(GTK_FRAME(${frame}), ${v});`);
+    this.attach(node, frame, parent, holder, first);
+  }
+
+  // <input>: a field with the text of its state, which follows what is typed.
+  input(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
+    this.emit(`GtkWidget* ${v} = gtk_entry_new();`);
+    this.emit(`gtk_editable_set_text(GTK_EDITABLE(${v}), ${cppString(textOf(initial))});`);
+    this.style(node, v);
+    this.emit(`g_surface.add_field(StateId::${node.value}, ${v});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.emit(`g_signal_connect(${v}, "changed", G_CALLBACK(on_typed), GINT_TO_POINTER(static_cast<int>(StateId::${node.value})));`);
+    this.attach(node, v, parent, holder, first);
+  }
+
   // A button with an icon holds the drawing and, when it has text, a label of its own: setting the button's label
   // would replace both.
   iconButton(node: LayoutNode, v: string, bound: boolean): void {
@@ -418,6 +443,7 @@ class Emitter {
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
     else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent, holder!, first);
+    else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
   }
@@ -728,6 +754,42 @@ void on_toggle(GtkCheckButton* box, gpointer data) {
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
 }
 
+// <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.
+function withFields(source: string, ir: Ir, translated: boolean): string {
+  let out = source;
+  if (out.includes('g_surface.bind_text(Kind::Group, ')) {
+    out = out
+      .replace(/(enum class Kind \{[^}]*Window[^}]*?) \};/, '$1, Group };')
+      .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Group: gtk_frame_set_label(GTK_FRAME(bound.object), value.c_str()); break;\n${line}`);
+  }
+  if (!out.includes('g_surface.add_field(')) return out;
+  const set = 'if (g_strcmp0(gtk_editable_get_text(GTK_EDITABLE(field.second)), value) != 0) gtk_editable_set_text(GTK_EDITABLE(field.second), value);';
+  out = out.replace(/class GtkSurface : public Surface \{\n public:\n/, (head) => `${head}  void add_field(StateId id, GtkWidget* field) { fields_.push_back({id, field}); }\n  std::vector<std::pair<StateId, GtkWidget*>> fields_;\n`);
+  out = translated
+    ? out.replace('    --refreshing_;\n', `    for (const auto& field : fields_) {
+      const std::size_t index = static_cast<std::size_t>(field.first);
+      if (index >= states_.size()) continue;
+      const std::string rendered = render(states_[index]);
+      const char* value = rendered.c_str();
+      ${set}
+    }
+    --refreshing_;\n`)
+    : out.replace('  void set_state(StateId id, const char* text) override {\n', (line) => `${line}    for (const auto& field : fields_) {
+      if (field.first != id) continue;
+      const char* value = text;
+      ${set}
+    }\n`);
+  const typed = translated
+    ? `  if (g_surface.refreshing()) return;
+  const int state = GPOINTER_TO_INT(data);
+  g_typed[state] = gtk_editable_get_text(field);
+  g_surface.set_state(static_cast<StateId>(state), Text(g_typed[state].c_str()));`
+    : '  g_surface.set_state(static_cast<StateId>(GPOINTER_TO_INT(data)), gtk_editable_get_text(field));';
+  return out
+    .replace('void activate(', `${translated ? `std::string g_typed[${ir.states.length}];  // a Text points at what was typed\n\n` : ''}void on_typed(GtkEditable* field, gpointer data) {\n${typed}\n}\n\nvoid activate(`)
+    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <string>\n#include <utility>\n#include <vector>\n');
+}
+
 export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false): string {
   const { root } = ir;
   if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
@@ -830,7 +892,7 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const flagged = ir.flags ? withFlags(framed, ir) : framed;
+  const flagged = withFields(ir.flags ? withFlags(framed, ir) : framed, ir, translated);
   const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
 }

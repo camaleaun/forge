@@ -28,7 +28,8 @@ export type LayoutVariant = { query: MediaQuery; set: Changes };
 
 export type LayoutNode = {
   id: string;
-  role?: 'steps' | 'step';  // <steps> has no visual of its own; each <step> is a screen
+  value?: string;
+  role?: 'steps' | 'step' | 'group';  // <steps> has no visual of its own; each <step> is a screen
   step?: Node['step'];      // the window size of a screen
   disabledDuringDownload?: boolean;
   when?: Node['when'];  // shown only while the language download has failed
@@ -36,7 +37,7 @@ export type LayoutNode = {
   link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
-  kind: 'box' | 'text' | 'button' | 'checkbox' | 'select' | 'progress' | 'icon';
+  kind: 'box' | 'text' | 'button' | 'checkbox' | 'input' | 'select' | 'progress' | 'icon';
   icon?: number;          // <icon>, or a button with an icon: which of Ir.icons
   title?: TextValue;      // the window title (root only)
   horizontal: boolean;    // main axis of the box
@@ -176,7 +177,7 @@ export function languageChoices(i18n: I18nGenOptions | undefined): [string, stri
 
 function build(node: Node, parent: LayoutNode | undefined, languages: [string, string][] | undefined): LayoutNode {
   const { style } = node;
-  const kind = node.kind === 'window' || node.kind === 'view' || node.kind === 'steps' || node.kind === 'step' ? 'box' : node.kind;
+  const kind = node.kind === 'window' || node.kind === 'view' || node.kind === 'steps' || node.kind === 'step' || node.kind === 'group' ? 'box' : node.kind;
   const align = ALIGN.find((value) => value === style.alignItems) ?? 'stretch';
   const result: LayoutNode = {
     id: node.id,
@@ -206,10 +207,11 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
     result.height = height ?? width ?? ICON_SIZE;
   }
   if (node.on?.click !== undefined) result.handler = node.on.click;
-  if (node.kind === 'steps' || node.kind === 'step') result.role = node.kind;
+  if (node.kind === 'steps' || node.kind === 'step' || node.kind === 'group') result.role = node.kind;
+  if (node.value !== undefined) result.value = node.value;
   if (node.step !== undefined) result.step = node.step;
   // The screens fill the window, so a footer (a last child after a growing one) sits at the bottom edge.
-  if (result.role !== undefined) result.grow = true;
+  if (result.role === 'steps' || result.role === 'step') result.grow = true;
   if (node.disabledDuringDownload) result.disabledDuringDownload = true;
   if (node.when) result.when = node.when;
   if (node.link !== undefined) result.link = node.link;

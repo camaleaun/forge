@@ -314,6 +314,8 @@ class Emitter {
         ),
         ']];',
       );
+    } else if (node.role === 'group') {
+      this.frame(node, v, parent);
     } else {
       this.attach(node, v, parent, `w_${parent.id}`);
     }
@@ -401,6 +403,31 @@ class Emitter {
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
+  // <group title>: a titled box around the stack of its children.
+  frame(node: LayoutNode, v: string, parent: LayoutNode): void {
+    const box = `box_${node.id}`;
+    const title = node.title!;
+    this.emit(`NSBox* ${box} = [[NSBox alloc] init];`, `[${box} setTranslatesAutoresizingMaskIntoConstraints:NO];`);
+    if (this.i18n && title.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Group, ${box}, ${textExpr(this.ir, title)});`);
+    else this.emit(`[${box} setTitle:${objcString(textOf(title))}];`);
+    this.emit(`[[${box} contentView] addSubview:${v}];`, '[NSLayoutConstraint activateConstraints:@[',
+      ...['top', 'leading', 'bottom', 'trailing'].map((side) => `  [[${v} ${side}Anchor] constraintEqualToAnchor:[[${box} contentView] ${side}Anchor]],`), ']];');
+    this.attach(node, box, parent, `w_${parent.id}`);
+  }
+
+  // <input>: a field with the text of its state, which follows what is typed.
+  input(node: LayoutNode, parent: LayoutNode): void {
+    const v = `w_${node.id}`;
+    const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
+    this.emit(`NSTextField* ${v} = [NSTextField textFieldWithString:${objcString(textOf(initial))}];`);
+    this.emit(`[${v} setTag:static_cast<NSInteger>(StateId::${node.value})];`, `[${v} setDelegate:target];`);
+    this.font(node, v);
+    this.mirror(`forge_rtl::control(${v}, rtl);`);
+    this.emit(`g_surface.add_field(StateId::${node.value}, ${v});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+  }
+
   // <select language>: a pop-up of English plus one item per language pack; it follows the active language.
   select(node: LayoutNode, parent: LayoutNode): void {
     const v = `w_${node.id}`;
@@ -451,6 +478,7 @@ class Emitter {
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
     else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent);
+    else if (node.kind === 'input' && parent) this.input(node, parent);
     else this.container(node, parent);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `[w_${node.id} setHidden:YES];`);
   }
@@ -461,7 +489,8 @@ function withFlags(source: string, ir: Ir): string {
   const globals = `namespace {
 
 bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
-std::vector<std::pair<NSButton*, int>> g_checks, g_enabled;
+std::vector<std::pair<NSButton*, int>> g_checks;
+std::vector<std::pair<NSControl*, int>> g_enabled;
 
 void sync_flags() {
   for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
@@ -481,6 +510,45 @@ void sync_flags() {
 `)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
+}
+
+// <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.
+function withFields(source: string, ir: Ir, translated: boolean): string {
+  let out = source;
+  if (out.includes('g_surface.bind_text(Kind::Group, ')) {
+    out = out
+      .replace(/(enum class Kind \{[^}]*Menu) \};/, '$1, Group };')
+      .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Group: [(NSBox*)bound.object setTitle:value]; break;\n${line}`);
+  }
+  if (!out.includes('g_surface.add_field(')) return out;
+  const value = translated ? 'render(states_[index])' : 'text';
+  const update = (list: string) => `for (const auto& field : fields_) {
+${list}      if (![[field.second stringValue] isEqualToString:value]) [field.second setStringValue:value];
+    }`;
+  out = out.replace(/class CocoaSurface : public Surface \{\n public:\n/, (head) => `${head}  void add_field(StateId id, NSTextField* field) { fields_.push_back({id, field}); }\n  std::vector<std::pair<StateId, NSTextField*>> fields_;\n`);
+  if (translated) {
+    out = out.replace('    const std::string active = active_language();', `    ${update(`      const std::size_t index = static_cast<std::size_t>(field.first);
+      if (index >= states_.size()) continue;
+      NSString* value = [NSString stringWithUTF8String:${value}.c_str()];
+`)}\n    const std::string active = active_language();`);
+  } else {
+    out = out.replace('    NSString* value = [NSString stringWithUTF8String:text];\n', (line) => `${line}    ${update(`      if (field.first != id) continue;
+`)}\n`);
+  }
+  const typed = translated ? `g_typed[sender.tag] = [[sender stringValue] UTF8String];
+  g_surface.set_state(static_cast<StateId>(sender.tag), Text(g_typed[sender.tag].c_str()));` : 'g_surface.set_state(static_cast<StateId>(sender.tag), [[sender stringValue] UTF8String]);';
+  return out
+    .replace('@interface ForgeTarget', `${translated ? `namespace {\nstd::string g_typed[${ir.states.length}];  // a Text points at what was typed\n}\n\n` : ''}@interface ForgeTarget`)
+    .replace('@implementation ForgeTarget\n', `@interface ForgeTarget () <NSTextFieldDelegate>
+@end
+
+@implementation ForgeTarget
+- (void)controlTextDidChange:(NSNotification*)note {
+  NSTextField* sender = note.object;
+  ${typed}
+}
+`)
+    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <string>\n#include <utility>\n#include <vector>\n');
 }
 
 export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: string): string {
@@ -505,7 +573,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const mirrored = emitter.rtl ? withMirroring(applied) : applied;
   const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
   const flagged = ir.flags ? withFlags(source, ir) : source;
-  const window = screensAppId === undefined ? flagged : asSetupScreens(flagged, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
+  const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
+  const window = screensAppId === undefined ? fielded : asSetupScreens(fielded, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
   return ir.icons ? window.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : window;
 }
 

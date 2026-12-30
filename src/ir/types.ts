@@ -23,7 +23,7 @@ export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'select' | 'progress' | 'icon';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'input' | 'group' | 'select' | 'progress' | 'icon';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -47,6 +47,8 @@ export type Node = {
   when?: 'language-failed' | 'language-downloading';
   // <confirmClose> of the setup window: what it asks before it is left.
   confirmClose?: { text: TextValue; yes: TextValue; no: TextValue };
+  // An <input value={…}>: the state it shows and changes.
+  value?: string;
   // A <checkbox checked={…}>: which of Ir.flags it shows and changes.
   checked?: string;
   // enabled={…} on a button or checkbox: usable only while that flag is on.

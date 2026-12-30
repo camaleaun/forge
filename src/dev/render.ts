@@ -43,7 +43,7 @@ const WINDOW_IGNORED = new Set(['width', 'height', 'flex']);
 
 function styleAttr(kind: Node['kind'], style: Style): string {
   const decls: string[] = [];
-  if (kind === 'window' || kind === 'view' || kind === 'step') {
+  if (kind === 'window' || kind === 'view' || kind === 'step' || kind === 'group') {
     decls.push('display:flex');
     if (style.flexDirection === undefined) decls.push('flex-direction:column');
   }
@@ -181,6 +181,12 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const bound = source === 'language-download' ? ' data-source="language-download" hidden' : '';
       return `<progress${attrs}${bound}${extra}${style}></progress>`;
     }
+    case 'group':
+      return `<fieldset${attrs}${style}><legend${msgKey(node.title!, texts)}>${esc(shown(node.title!))}</legend>${children}</fieldset>`;
+    case 'input': {
+      const initial = ir.states.find((s) => s.id === node.value)!.initial;
+      return `<input type="text"${attrs} data-field="${esc(node.value!)}"${enabledBy(ir, node)} value="${esc(shown(initial))}"${style}>`;
+    }
     case 'checkbox': {
       const initial = ir.flags!.find((flag) => flag.id === node.checked)!.initial;
       return `<label${attrs}${style}><input type="checkbox" data-flag="${esc(node.checked!)}"${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
@@ -250,6 +256,8 @@ function all(selector){return document.querySelectorAll(selector);}
 function renderState(id){
   var els=all('[data-state="'+id+'"]');
   for(var i=0;i<els.length;i++)els[i].textContent=tr(values[id]);
+  var fields=all('[data-field="'+id+'"]');
+  for(var j=0;j<fields.length;j++)if(fields[j].value!==tr(values[id]))fields[j].value=tr(values[id]);
 }
 // A button's text, with its shortcut letter in a <u>.
 function setText(el,t){
@@ -364,6 +372,18 @@ function flags(){
   })(boxes[i]);
 }
 flags();
+// Typing in a field changes its state.
+function fields(){
+  var inputs=all('[data-field]');
+  for(var i=0;i<inputs.length;i++)(function(input){
+    input.addEventListener('input',function(){
+      var id=input.getAttribute('data-field');
+      values[id]={kind:'literal',value:input.value};
+      renderState(id);
+    });
+  })(inputs[i]);
+}
+fields();
 showAll();
 function stored(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
