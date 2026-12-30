@@ -50,7 +50,7 @@ An app gets every feature of forge by default. Two of them cost code on some sys
 | Option | `false` means |
 |---|---|
 | `install` | The Windows `.exe` is only the program: it never offers to install, and `--forge-install` and `--forge-uninstall` are unknown options. It stays portable, and the `.msi` can still be built. macOS and Linux do not change. |
-| `darkMode` | Windows and Linux are always light: no theme code is compiled, the Linux app does not ask the desktop for its choice, and the [system colors](css-reference.md) are the light ones (a high contrast theme of Windows is still followed). macOS follows the system as before, because AppKit does it without any code in the app. |
+| `darkMode` | Windows and Linux are always light: no theme code is compiled, the Linux app does not ask the desktop for its choice, and the [system colors](../css-reference/) are the light ones (a high contrast theme of Windows is still followed). macOS follows the system as before, because AppKit does it without any code in the app. |
 
 The sources of an app that sets neither do not change. [fTorrent](https://github.com/camaleaun/ftorrent) keeps both features; [forge-hello-world](https://github.com/camaleaun/forge-hello-world) leaves both out, to be compared with the same program written by hand.
 
