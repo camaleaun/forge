@@ -23,6 +23,7 @@ jobs:
       # WiX 6 and later ask for a paid license, so it stays at 4.
       - name: Install the .msi tool
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           dotnet tool install --global wix --version 4.0.4
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/4.0.4
