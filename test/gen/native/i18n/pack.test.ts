@@ -36,6 +36,10 @@ describe('given the C++ .lang parser', { skip: skipNoCxx }, () => {
     it('then a plural-forms line without a trailing semicolon works too', () => {
       assert.match(parse(HEADER_EN + 'a\tb\n'), /formula=n != 1 nplurals=2 entries=1/);
     });
+    it('then an English text that starts with an escaped # is an entry, not a comment', () => {
+      assert.match(parse(HEADER_PT + '\\# Pieces\t# Partes\n'), /entries=1$/);
+      assert.equal(lookup(HEADER_PT + '\\# Pieces\t# Partes\n', '', '# Pieces', 0, false).trim(), '[# Partes]');
+    });
     it('then CRLF line endings are accepted', () => {
       assert.match(parse(GOOD.replaceAll('\n', '\r\n')), /^ok tag=pt-BR/);
     });

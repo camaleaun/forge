@@ -7,7 +7,8 @@
 //   @context noun                      applies until the next @context (bare = none)
 //   English text<TAB>translation       plural: more TAB columns, one per form
 //
-// Escapes in every field: \\ \t \n \r. Input is UTF-8 text that is already
+// Escapes in every field: \\ \t \n \r \#. An English text that starts with "#"
+// is written \# so that the line is not read as a comment. Input is UTF-8 text that is already
 // decoded (see decodeUtf8). A leading BOM is stripped. Errors read
 // "file:line: message"; parseLang collects up to 50 and throws a LangError.
 import { normalizeTag } from './locale.ts';
@@ -66,14 +67,20 @@ function unescape(s: string): string {
     else if (c === 't') out += '\t';
     else if (c === 'n') out += '\n';
     else if (c === 'r') out += '\r';
+    else if (c === '#') out += '#';
     else throw new Error(`bad escape "\\${c}"`);
     i++;
   }
   return out;
 }
 
-function escape(s: string): string {
+export function escapeField(s: string): string {
   return s.replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+}
+
+/** The first column of an entry: a leading "#" would make the line a comment. */
+export function escapeKey(s: string): string {
+  return escapeField(s).replace(/^#/, '\\#');
 }
 
 /** Removes one pair of parentheses that wraps the whole expression. */
@@ -192,11 +199,11 @@ export function encodeLang(file: LangFile): string {
     const c = e.context ?? '';
     if (c !== context) {
       if (c !== c.trim()) throw new Error(`invalid context "${c}" (leading or trailing whitespace)`);
-      out.push(c === '' ? '@context' : `@context ${escape(c)}`);
+      out.push(c === '' ? '@context' : `@context ${escapeField(c)}`);
       context = c;
     }
     if ([e.text, c, ...e.forms].some((s) => s.includes('\0'))) throw new Error(`NUL byte in entry "${e.text}"`);
-    out.push([e.text, ...e.forms].map(escape).join('\t'));
+    out.push([escapeKey(e.text), ...e.forms.map(escapeField)].join('\t'));
   }
   const text = out.join('\n') + '\n';
   const bytes = Buffer.byteLength(text, 'utf8');

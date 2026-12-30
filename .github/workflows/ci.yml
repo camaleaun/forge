@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [trunk]
+    branches: [trunk, i18n-formato]
   pull_request:
 
 permissions:
