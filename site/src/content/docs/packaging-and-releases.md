@@ -76,7 +76,7 @@ Settings (the chosen language and the download choice) live in `$XDG_CONFIG_HOME
 
 ### Not on Linux yet
 
-- The optional Language item in the menu bar is macOS only. The in-window language dropdown (`<select language>`) works on Linux.
+- The optional Language item in the menu bar is on macOS and Windows only. The in-window language dropdown (`<select language>`) works on Linux.
 - The Liquid Glass `icon/` folder is ignored on Linux; the classic `icon.svg` is used (installed as PNG sizes and as the scalable icon).
 - Signing and notarization are macOS only.
 
@@ -114,6 +114,17 @@ A release has, for the tag `v<version>` (the tag must equal `v` plus the version
 - `latest.json`, written by `forge manifest`, with the version and the URL, SHA-256 and size per platform (`darwin-arm64`, and `linux-x86_64` and `linux-arm64` for the `.tar.gz` archives). When the release has installers it also has an optional `packages` map per platform with the `deb`, `rpm`, `snap`, `appimage` and `dmg` files.
 
 Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The hello world repository has a complete example in its `.github/workflows/release.yml`.
+
+## Windows
+
+`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it shows a small wizard: the language (when the app has more than one), a welcome page and the install location, with the Start menu and desktop shortcuts as check boxes. **Just open** runs it without installing. Installing needs no administrator: it copies the program to `%LOCALAPPDATA%\Programs\<app>` or the folder that the user chose, adds it to the list of installed apps, and opens it in the chosen language. Windows removes it from that list; a check box also deletes its settings and downloaded languages. A newer file offers to update, and closes the open app first. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
+
+| Command | What it does |
+|---|---|
+| `<file>.exe --forge-install --quiet` | installs or updates without questions |
+| `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
+
+Without `--quiet` the first one opens the app at the end, and the second one asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled. The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer.
 
 ## Language variants
 

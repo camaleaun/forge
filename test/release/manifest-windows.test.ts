@@ -32,6 +32,13 @@ describe('given the Windows release files (.zip, .msi and .exe)', () => {
     });
   });
 
+  it('when there is no zip, then the exe, which runs without installing, is the platform file too', () => {
+    const manifest = buildManifest(rc, [asset('hello-0.5.0-rc.1-windows-arm64.msi', 'b2', 5), asset('hello-0.5.0-rc.1-windows-arm64.exe', 'b3', 6)]);
+    const exe = { url: `${base}hello-0.5.0-rc.1-windows-arm64.exe`, sha256: 'b3', size: 6 };
+    assert.deepEqual(manifest.platforms, { 'windows-arm64': exe });
+    assert.deepEqual(manifest.packages?.['windows-arm64'].exe, exe);
+  });
+
   it('when they are language variants, then variants lists the zip, the msi and the exe and the defaults stay empty', () => {
     const manifest = buildManifest(rc, [
       asset('hello-0.5.0-rc.1-windows-x86_64-pt-BR.zip', 'v1', 1),

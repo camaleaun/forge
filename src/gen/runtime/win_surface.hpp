@@ -21,6 +21,8 @@ class WinSurface : public Surface {
     if (dropdowns_.empty() || dropdowns_.back().widget != select) dropdowns_.push_back({select, {}});
     dropdowns_.back().choices.push_back({value, name});
   }
+  // An item of the Language menu; "" follows the system.
+  void add_menu_language(const char* value, const Text& name) { menu_.push_back({value, name}); }
   // A bar that shows the language download (hidden until one runs), and a button that waits for it.
   void add_download_bar(forge::win::Widget* bar) {
     bars_.push_back(bar);
@@ -49,9 +51,15 @@ class WinSurface : public Surface {
       int selected = 0;
       for (const Choice& choice : dropdown.choices) {
         if (choice.value == active) selected = static_cast<int>(names.size());
-        names.push_back(render(choice.name) + (language_offline(choice.value) ? render(Text::tr(" (offline)")) : ""));
+        names.push_back(name_of(choice));
       }
       window_.set_choices(dropdown.widget, names, selected);
+    }
+    if (!menu_.empty()) {
+      const std::string stored = stored_language();
+      std::vector<forge::win::MenuEntry> entries;
+      for (const Choice& choice : menu_) entries.push_back({name_of(choice), choice.value == stored, choice.value.empty() || !language_offline(choice.value)});
+      window_.set_menu(render(Text::tr("Language")), entries);
     }
     const bool downloading = download_active();
     for (forge::win::Widget* bar : bars_) {
@@ -60,6 +68,8 @@ class WinSurface : public Surface {
     }
     for (forge::win::Widget* button : waiting_) window_.set_enabled(button, !downloading);
   }
+
+  void menu_selected(int index) { choose_language(menu_[static_cast<std::size_t>(index)].value); }
 
   // The user picked a language: an offline one goes back to the active one.
   void language_selected(const forge::win::Widget* select, int index) {
@@ -104,7 +114,11 @@ class WinSurface : public Surface {
     forge::win::Widget* widget;
     std::vector<Choice> choices;
   };
+  static std::string name_of(const Choice& choice) {
+    return render(choice.name) + (!choice.value.empty() && language_offline(choice.value) ? render(Text::tr(" (offline)")) : "");
+  }
   std::vector<Dropdown> dropdowns_;
+  std::vector<Choice> menu_;
   std::vector<forge::win::Widget*> bars_, waiting_;
   std::vector<Text> states_;
 #else

@@ -2,13 +2,24 @@
 // Usage: win_probe PID COMMAND...  Commands, run in order, each printing its result:
 //   dump            the title, the client size in 96 DPI pixels and every visible control: type x y w h state text
 //   click TEXT      presses the visible button with that text
+//   tick TEXT       clicks the visible check box with that text
+//   type TEXT       replaces the text of the visible edit field
 //   key NAME        sends enter, escape or tab to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
 //   wait MS         waits
 //   until TEXT MS   waits until a visible control or the title has that text
+//   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
+//   choose INDEX    picks an item of that menu
+//   pixel X Y       the color at that place of the client area (96 DPI pixels), as rrggbb
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
+// win_probe PID setup COMMAND... takes the same commands to the install wizard.
+// win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
+//   dump            the title and the text of each button
+//   press ID        presses the button with that id
+//   check           ticks its check box
+//   shot FILE       saves it as a .bmp
 #include <windows.h>
 
 #include <commctrl.h>
@@ -21,8 +32,17 @@
 
 namespace {
 
+const wchar_t* g_class = L"forge-window";
+
 DWORD g_pid = 0;
 HWND g_window = nullptr;
+
+std::string utf8(const wchar_t* text) {
+  std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);
+  out.pop_back();
+  return out;
+}
 
 std::string text_of(HWND window) {
   wchar_t buffer[512] = L"";
@@ -30,9 +50,7 @@ std::string text_of(HWND window) {
   GetClassNameW(window, type, 64);
   if (lstrcmpiW(type, L"ComboBox") == 0) SendMessageW(window, CB_GETLBTEXT, static_cast<WPARAM>(SendMessageW(window, CB_GETCURSEL, 0, 0)), reinterpret_cast<LPARAM>(buffer));
   else SendMessageW(window, WM_GETTEXT, 512, reinterpret_cast<LPARAM>(buffer));
-  char out[1536] = "";
-  WideCharToMultiByte(CP_UTF8, 0, buffer, -1, out, sizeof out, nullptr, nullptr);
-  return out;
+  return utf8(buffer);
 }
 
 BOOL CALLBACK find_window(HWND window, LPARAM) {
@@ -40,7 +58,7 @@ BOOL CALLBACK find_window(HWND window, LPARAM) {
   wchar_t type[64] = L"";
   GetWindowThreadProcessId(window, &pid);
   GetClassNameW(window, type, 64);
-  if (pid != g_pid || !IsWindowVisible(window) || lstrcmpW(type, L"forge-window") != 0) return TRUE;
+  if (pid != g_pid || !IsWindowVisible(window) || lstrcmpW(type, g_class) != 0) return TRUE;
   g_window = window;
   return FALSE;
 }
@@ -86,6 +104,34 @@ bool shows(const std::string& text) {
   return false;
 }
 
+std::string menu_text(HMENU menu, UINT position) {
+  wchar_t text[256] = L"";
+  GetMenuStringW(menu, position, text, 256, MF_BYPOSITION);
+  return utf8(text);
+}
+
+void print_menu() {
+  const HMENU bar = GetMenu(g_window), menu = GetSubMenu(bar, 0);
+  if (!bar) return static_cast<void>(std::puts("no menu"));
+  std::printf("menu %s\n", menu_text(bar, 0).c_str());
+  for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+    const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
+    std::printf("%s%s\n", state & MF_CHECKED ? "* " : state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
+  }
+}
+
+void pixel(int x, int y) {
+  RECT r;
+  GetWindowRect(g_window, &r);
+  POINT at = {MulDiv(x, static_cast<int>(GetDpiForWindow(g_window)), 96), MulDiv(y, static_cast<int>(GetDpiForWindow(g_window)), 96)};
+  ClientToScreen(g_window, &at);
+  const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+  SelectObject(dc, CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top));
+  PrintWindow(g_window, dc, 2 /* PW_RENDERFULLCONTENT */);
+  const COLORREF color = GetPixel(dc, at.x - r.left, at.y - r.top);
+  std::printf("%02x%02x%02x\n", GetRValue(color), GetGValue(color), GetBValue(color));
+}
+
 void shot(const char* file) {
   RECT r;
   GetWindowRect(g_window, &r);
@@ -108,20 +154,54 @@ void shot(const char* file) {
   }
 }
 
-}  // namespace
+BOOL CALLBACK print_button(HWND window, LPARAM) {
+  char type[64] = "";
+  GetClassNameA(window, type, 64);
+  if (lstrcmpiA(type, "Button") == 0 && IsWindowVisible(window) && !text_of(window).empty()) std::printf("Button %s\n", text_of(window).c_str());
+  return TRUE;
+}
 
-int main(int argc, char** argv) {
+int drive_dialog(int argc, char** argv) {
+  Sleep(200);  // its controls appear after it
+  for (int i = 3; i < argc; ++i) {
+    const std::string command = argv[i];
+    if (command == "dump") {
+      std::printf("dialog %s\n", text_of(g_window).c_str());
+      EnumChildWindows(g_window, print_button, 0);
+    } else if (command == "press") PostMessageW(g_window, TDM_CLICK_BUTTON, static_cast<WPARAM>(std::atoi(argv[++i])), 0);
+    else if (command == "check") SendMessageW(g_window, TDM_CLICK_VERIFICATION, TRUE, FALSE);
+    else if (command == "shot") shot(argv[++i]);
+    else return std::printf("unknown command: %s\n", command.c_str()), 2;
+  }
+  return 0;
+}
+
+int drive(int argc, char** argv) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   if (argc < 3) return 2;
   g_pid = static_cast<DWORD>(std::strtoul(argv[1], nullptr, 10));
+  const bool dialog = std::strcmp(argv[2], "dialog") == 0;
+  const bool setup = std::strcmp(argv[2], "setup") == 0;
+  if (dialog) g_class = L"#32770";
+  if (setup) g_class = L"forge-setup";
   for (int tries = 0; tries < 200 && !g_window; ++tries) {
     EnumWindows(find_window, 0);
     if (!g_window) Sleep(50);
   }
   if (!g_window) return std::puts("no window"), 1;
-  for (int i = 2; i < argc; ++i) {
+  if (dialog) return drive_dialog(argc, argv);
+  for (int i = setup ? 3 : 2; i < argc; ++i) {
     const std::string command = argv[i];
     if (command == "dump") dump();
+    else if (command == "tick" || command == "type") {
+      const std::string text = argv[++i];
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (command == "tick" && text_of(child) == text) SendMessageW(child, BM_CLICK, 0, 0);
+        if (command == "type" && lstrcmpiA(type, "Edit") == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
+      }
+    }
     else if (command == "wait") Sleep(static_cast<DWORD>(std::atoi(argv[++i])));
     else if (command == "until") {
       const std::string text = argv[++i];
@@ -140,6 +220,8 @@ int main(int argc, char** argv) {
       if (IsWindowEnabled(found)) SendMessageW(g_window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(found), BN_CLICKED), reinterpret_cast<LPARAM>(found));
     } else if (command == "key") {
       const std::string name = argv[++i];
+      // Another window has the front: this one gets its focus back the way Windows gives it when the user returns.
+      if (!focus()) SendMessageW(g_window, WM_ACTIVATE, WA_ACTIVE, 0);
       const HWND target = focus() ? focus() : g_window;
       const WPARAM key = name == "enter" ? VK_RETURN : name == "escape" ? VK_ESCAPE : VK_TAB;
       PostMessageW(target, WM_KEYDOWN, key, 1);
@@ -158,12 +240,29 @@ int main(int argc, char** argv) {
       const UINT dpi = GetDpiForWindow(g_window);
       const int width = std::atoi(argv[++i]), height = std::atoi(argv[++i]);
       RECT r = {0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
-      AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), FALSE, 0, dpi);
+      AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), GetMenu(g_window) != nullptr, 0, dpi);
       SetWindowPos(g_window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     } else if (command == "shot") shot(argv[++i]);
+    else if (command == "menu") print_menu();
+    else if (command == "choose") SendMessageW(g_window, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(g_window), 0), std::atoi(argv[++i])), 0);
+    else if (command == "pixel") {
+      const int x = std::atoi(argv[++i]);
+      pixel(x, std::atoi(argv[++i]));
+    }
     else if (command == "close") PostMessageW(g_window, WM_CLOSE, 0, 0);
     else return std::printf("unknown command: %s\n", command.c_str()), 2;
     std::fflush(stdout);
   }
   return 0;
+}
+
+}  // namespace
+
+// The arguments as UTF-8, whatever the code page of the machine: texts are compared in it.
+int wmain(int argc, wchar_t** wide) {
+  std::vector<std::string> values;
+  std::vector<char*> argv;
+  for (int i = 0; i < argc; ++i) values.push_back(utf8(wide[i]));
+  for (std::string& value : values) argv.push_back(value.data());
+  return drive(argc, argv.data());
 }

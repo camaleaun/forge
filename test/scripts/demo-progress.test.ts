@@ -43,7 +43,8 @@ describe('given the slow pack server', { skip: !hasPython && 'needs python3' }, 
     writeFileSync(pack, 'x'.repeat(4000));
     const child = spawn('python3', ['-I', server, pack, portFile, '1', '20'], { stdio: 'ignore' });
     try {
-      for (let i = 0; i < 100 && !(() => { try { return readFileSync(portFile, 'utf8') !== ''; } catch { return false; } })(); i++) await new Promise((r) => setTimeout(r, 50));
+      // Up to 30 s: python3 can take several seconds to start on a busy CI runner.
+      for (let i = 0; i < 600 && !(() => { try { return readFileSync(portFile, 'utf8') !== ''; } catch { return false; } })(); i++) await new Promise((r) => setTimeout(r, 50));
       const port = readFileSync(portFile, 'utf8');
       const arrivals: { at: number; bytes: number }[] = [];
       const started = Date.now();

@@ -91,6 +91,8 @@ export function buildManifest(options: ManifestOptions, assets: Asset[]): Manife
       (packages[platform] ??= {})[kind as PackageKind] = { url, sha256: asset.sha256, size: asset.size };
     }
   }
+  // On Windows the .exe also runs without installing, so it is the platform file unless there is a .zip.
+  for (const [platform, { exe }] of Object.entries(packages)) if (platform.startsWith('windows-') && exe) platforms[platform] ??= exe;
   const result: Manifest = { version: options.version, platforms };
   if (Object.keys(languages).length > 0) result.languages = languages;
   if (Object.keys(packages).length > 0) result.packages = packages;
