@@ -24,13 +24,17 @@ describe('given the hello IR and the windows target', () => {
     assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'setup.cpp', 'ui_windows.cpp']);
   });
   it('when the runtime files are listed, then the window, the layout, the console and the setup are there, and no HTTP', () => {
-    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp']);
+    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp']);
   });
 });
 
 describe('given the hello IR with language packs and the windows target', () => {
   it('when generating the UI, then it matches golden/ir-hello-i18n-windows/ui_windows.cpp', (t) => {
     t.assert.fileSnapshot(generateWindowsUi(helloI18nIr(), helloI18nOptions()), golden('ir-hello-i18n-windows', 'ui_windows.cpp'), { serializers });
+  });
+  it('when the Language menu is off, then no menu is made', () => {
+    assert.ok(generateWindowsUi(helloI18nIr(), helloI18nOptions()).includes('g_surface.add_menu_language("pt-BR"'));
+    assert.ok(!generateWindowsUi(helloI18nIr(), helloI18nOptions({ menu: false })).includes('menu'));
   });
   it('when downloads are possible, then WinHTTP is linked and its adapter copied; a bundled language needs neither', () => {
     const bundled = helloI18nOptions({ bundle: { tag: 'pt-BR', text: 'x' } });

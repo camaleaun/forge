@@ -7,11 +7,14 @@
 #include <cstring>
 #include <memory>
 
+#include "win_theme.hpp"
+
 namespace forge::win {
 namespace {
 
 constexpr UINT kLayoutMessage = WM_APP + 1;
 constexpr int kFirstId = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
+constexpr UINT kFirstMenuItem = 0x4000;  // above the ids of the controls
 constexpr int kProgressRange = 1000;
 
 std::wstring wide(const std::string& text) {
@@ -55,6 +58,7 @@ Window::Window() { widgets_.push_back(std::make_unique<Widget>()); }
 Window::~Window() {
   for (const auto& widget : widgets_)
     if (widget->font) DeleteObject(widget->font);
+  if (menu_brush_) DeleteObject(menu_brush_);
 }
 
 Widget* Window::add(Kind kind, Widget* parent) {
@@ -76,7 +80,7 @@ int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_
 Size Window::outer_size(int width, int height) const {
   const DWORD style = steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
   RECT area = {0, 0, scaled(width), scaled(height)};
-  AdjustWindowRectExForDpi(&area, style, FALSE, 0, dpi_);
+  AdjustWindowRectExForDpi(&area, style, menu_bar_ != nullptr, 0, dpi_);
   return {area.right - area.left, area.bottom - area.top};
 }
 
@@ -85,6 +89,38 @@ Size Window::outer_size(int width, int height) const {
 void Window::set_title(const std::string& title) {
   title_ = title;
   if (window_) SetWindowTextW(window_, wide(title).c_str());
+}
+
+void Window::set_menu(const std::string& title, const std::vector<MenuEntry>& entries) {
+  if (!menu_bar_) {
+    menu_bar_ = CreateMenu();
+    menu_ = CreatePopupMenu();
+    AppendMenuW(menu_bar_, MF_POPUP, reinterpret_cast<UINT_PTR>(menu_), L"");
+  }
+  const auto put = [](HMENU menu, UINT position, const std::string& text, UINT mask, UINT state) {
+    std::wstring shown;
+    for (const wchar_t c : wide(text)) shown.append(c == L'&' ? 2 : 1, c);  // a single & underlines the next letter
+    MENUITEMINFOW info = {};
+    info.cbSize = sizeof(info);
+    info.fMask = MIIM_STRING | mask;
+    info.fState = state;
+    info.dwTypeData = shown.data();
+    SetMenuItemInfoW(menu, position, TRUE, &info);
+  };
+  if (title != menu_title_) {
+    menu_title_ = title;
+    put(menu_bar_, 0, title, 0, 0);
+    if (window_) DrawMenuBar(window_);
+  }
+  menu_entries_.resize(entries.size());
+  for (UINT i = 0; i < entries.size(); ++i) {
+    const MenuEntry& entry = entries[i];
+    const bool added = static_cast<int>(i) >= GetMenuItemCount(menu_);
+    if (added) AppendMenuW(menu_, MF_STRING, kFirstMenuItem + i, L"");
+    else if (menu_entries_[i] == entry) continue;
+    menu_entries_[i] = entry;
+    put(menu_, i, entry.text, MIIM_STATE, static_cast<UINT>((entry.checked ? MFS_CHECKED : 0) | (entry.enabled ? 0 : MFS_DISABLED)));
+  }
 }
 
 void Window::set_text(Widget* widget, const std::string& text) {
@@ -244,7 +280,7 @@ void Window::layout() {
   if (area.right <= 0 || area.bottom <= 0) return;  // minimized
   prepare(*root(), MulDiv(area.right, 96, static_cast<int>(dpi_)), MulDiv(area.bottom, 96, static_cast<int>(dpi_)));
   arrange(root()->item, {0, 0, area.right, area.bottom});
-  find_colors(*root(), GetSysColor(COLOR_3DFACE));
+  find_colors(*root(), theme::color(COLOR_3DFACE));
   place(*root(), true);
   RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
@@ -284,18 +320,72 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   if (!widget) return;
   RECT area = draw.rcItem;
   fill(draw.hDC, area, widget->behind, 0);
-  COLORREF face = widget->now.background.set ? over(widget->now.background, widget->behind) : GetSysColor(COLOR_BTNFACE);
+  COLORREF face = widget->now.background.set ? over(widget->now.background, widget->behind) : theme::color(COLOR_BTNFACE);
   if (draw.itemState & ODS_SELECTED) face = over(rgba(0x00000030), face);
   fill(draw.hDC, area, face, scaled(widget->now.radius));
   SetBkMode(draw.hDC, TRANSPARENT);
-  const COLORREF text = widget->now.color.set ? over(widget->now.color, face) : GetSysColor(COLOR_BTNTEXT);
-  SetTextColor(draw.hDC, draw.itemState & ODS_DISABLED ? GetSysColor(COLOR_GRAYTEXT) : text);
+  const COLORREF text = widget->now.color.set ? over(widget->now.color, face) : theme::color(COLOR_BTNTEXT);
+  SetTextColor(draw.hDC, draw.itemState & ODS_DISABLED ? theme::color(COLOR_GRAYTEXT) : text);
   const HGDIOBJ previous = SelectObject(draw.hDC, widget->font);
   DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));
     DrawFocusRect(draw.hDC, &area);
+  }
+}
+
+HFONT Window::menu_font() const {
+  NONCLIENTMETRICSW metrics = {};
+  metrics.cbSize = sizeof(metrics);
+  SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_);
+  return CreateFontIndirectW(&metrics.lfMenuFont);
+}
+
+// Windows draws the menu itself in dark, but not the bar with its title: forge does, only then.
+void Window::draw_menu_title(const DRAWITEMSTRUCT& draw) {
+  const bool active = (draw.itemState & (ODS_SELECTED | ODS_HOTLIGHT)) != 0;
+  fill(draw.hDC, draw.rcItem, theme::color(active ? COLOR_MENUHILIGHT : COLOR_3DFACE), 0);
+  SetBkMode(draw.hDC, TRANSPARENT);
+  SetTextColor(draw.hDC, theme::color(draw.itemState & ODS_INACTIVE ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+  const HFONT font = menu_font();
+  const HGDIOBJ previous = SelectObject(draw.hDC, font);
+  RECT area = draw.rcItem;
+  DrawTextW(draw.hDC, wide(menu_title_).c_str(), -1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  SelectObject(draw.hDC, previous);
+  DeleteObject(font);
+}
+
+// The white line that Windows leaves under the menu bar.
+void Window::draw_menu_border() {
+  RECT frame, line;
+  GetWindowRect(window_, &frame);
+  GetClientRect(window_, &line);
+  MapWindowPoints(window_, nullptr, reinterpret_cast<POINT*>(&line), 2);
+  OffsetRect(&line, -frame.left, -frame.top);
+  line.bottom = line.top;
+  line.top -= 1;
+  const HDC dc = GetWindowDC(window_);
+  fill(dc, line, theme::color(COLOR_3DFACE), 0);
+  ReleaseDC(window_, dc);
+}
+
+void Window::apply_theme() {
+  theme::apply(window_);
+  if (menu_bar_) {
+    if (menu_brush_) DeleteObject(menu_brush_);
+    menu_brush_ = theme::dark() ? CreateSolidBrush(theme::color(COLOR_3DFACE)) : nullptr;
+    MENUINFO bar = {};
+    bar.cbSize = sizeof(bar);
+    bar.fMask = MIM_BACKGROUND;
+    bar.hbrBack = menu_brush_;
+    SetMenuInfo(menu_bar_, &bar);
+    MENUITEMINFOW title = {};
+    title.cbSize = sizeof(title);
+    title.fMask = MIIM_FTYPE;
+    title.fType = theme::dark() ? MFT_OWNERDRAW : MFT_STRING;
+    SetMenuItemInfoW(menu_bar_, 0, TRUE, &title);
+    DrawMenuBar(window_);
   }
 }
 
@@ -368,7 +458,7 @@ void Window::create_controls(Widget& widget) {
   } else if (widget.kind == Kind::Progress) {
     if (widget.base.color.set) {  // the themed bar ignores colors
       SetWindowTheme(widget.handle, L"", L"");
-      SendMessageW(widget.handle, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(over(widget.base.color, GetSysColor(COLOR_3DFACE))));
+      SendMessageW(widget.handle, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(over(widget.base.color, theme::color(COLOR_3DFACE))));
     }
     SendMessageW(widget.handle, PBM_SETRANGE32, 0, kProgressRange);
     if (widget.indeterminate) SendMessageW(widget.handle, PBM_SETMARQUEE, TRUE, 30);
@@ -389,6 +479,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
     case WM_CREATE:
       window_ = window;
       create_controls(*root());
+      apply_theme();
       return 0;
     case WM_SIZE:
       if (wparam != SIZE_MINIMIZED) layout();
@@ -418,7 +509,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       GetClientRect(window, &area);
       HDC dc = nullptr;
       const HPAINTBUFFER buffer = BeginBufferedPaint(target, &area, BPBF_COMPATIBLEBITMAP, nullptr, &dc);
-      fill(buffer ? dc : target, area, GetSysColor(COLOR_3DFACE), 0);
+      fill(buffer ? dc : target, area, theme::color(COLOR_3DFACE), 0);
       paint(buffer ? dc : target, *root());
       if (buffer) EndBufferedPaint(buffer, TRUE);
       EndPaint(window, &info);
@@ -428,13 +519,53 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
     case WM_CTLCOLORBTN:
       if (const Widget* widget = widget_of(lparam)) {
         const HDC dc = reinterpret_cast<HDC>(wparam);
-        SetTextColor(dc, widget->now.color.set ? over(widget->now.color, widget->behind) : GetSysColor(COLOR_BTNTEXT));
+        SetTextColor(dc, widget->now.color.set ? over(widget->now.color, widget->behind) : theme::color(COLOR_BTNTEXT));
         SetBkColor(dc, widget->behind);
         SetDCBrushColor(dc, widget->behind);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
       }
       break;
+    case WM_MEASUREITEM: {  // the title of the menu, in dark
+      auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
+      if (item.CtlType != ODT_MENU) break;
+      const HDC dc = GetDC(window);
+      const HFONT font = menu_font();
+      const HGDIOBJ previous = SelectObject(dc, font);
+      RECT area = {};
+      DrawTextW(dc, wide(menu_title_).c_str(), -1, &area, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      SelectObject(dc, previous);
+      DeleteObject(font);
+      ReleaseDC(window, dc);
+      item.itemWidth = static_cast<UINT>(area.right);  // Windows adds the margins
+      item.itemHeight = static_cast<UINT>(area.bottom);
+      return TRUE;
+    }
+    case WM_NCPAINT:
+    case WM_NCACTIVATE: {
+      const LRESULT result = DefWindowProcW(window, message, wparam, lparam);
+      if (menu_bar_ && theme::dark()) draw_menu_border();
+      return result;
+    }
+    case WM_SETTINGCHANGE:
+    case WM_SYSCOLORCHANGE:
+    case WM_THEMECHANGED:
+      if (!theme::changes(message, lparam)) break;
+      if (theme::update()) apply_theme();
+      layout();
+      break;
+    case WM_CTLCOLORLISTBOX: {  // the open dropdown
+      if (!theme::dark()) break;
+      const HDC dc = reinterpret_cast<HDC>(wparam);
+      SetTextColor(dc, theme::color(COLOR_WINDOWTEXT));
+      SetBkColor(dc, theme::color(COLOR_WINDOW));
+      SetDCBrushColor(dc, theme::color(COLOR_WINDOW));
+      return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+    }
     case WM_DRAWITEM:
+      if (reinterpret_cast<const DRAWITEMSTRUCT*>(lparam)->CtlType == ODT_MENU) {
+        draw_menu_title(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
+        return TRUE;
+      }
       draw_button(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
       return TRUE;
     case WM_COMMAND:
@@ -442,6 +573,8 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
         if (widget->kind == Kind::Button && HIWORD(wparam) == BN_CLICKED) click(*widget);
         if (widget->kind == Kind::Select && HIWORD(wparam) == CBN_SELCHANGE && on_select)
           on_select(widget, static_cast<int>(SendMessageW(widget->handle, CB_GETCURSEL, 0, 0)));
+      } else if (!lparam && LOWORD(wparam) >= kFirstMenuItem && LOWORD(wparam) < kFirstMenuItem + menu_entries_.size() && on_menu) {
+        on_menu(LOWORD(wparam) - static_cast<int>(kFirstMenuItem));
       }
       return 0;
     case DM_GETDEFID:  // the dialog keys ask which button looks like the default one
@@ -468,6 +601,7 @@ int Window::run() {
   INITCOMMONCONTROLSEX controls = {sizeof(controls), ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS};
   InitCommonControlsEx(&controls);
   BufferedPaintInit();
+  theme::update();
   const HINSTANCE instance = GetModuleHandleW(nullptr);
   WNDCLASSEXW type = {};
   type.cbSize = sizeof(type);
@@ -484,7 +618,7 @@ int Window::run() {
   const Size size = outer_size(width_, height_);
   // Only an app without steps can be resized.
   const DWORD style = WS_CLIPCHILDREN | (steps_.empty() ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
-  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, wide(title_).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, nullptr, instance, this);
+  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, wide(title_).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, menu_bar_, instance, this);
   if (!window) return 1;
   // The monitor where Windows put the window may have another scale than the main one.
   if (const UINT dpi = GetDpiForWindow(window); dpi != dpi_) {

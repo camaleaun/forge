@@ -63,6 +63,13 @@ struct Widget {
   COLORREF behind = 0;  // the color the widget is drawn on
 };
 
+// An item of the menu of the window.
+struct MenuEntry {
+  std::string text;
+  bool checked = false, enabled = true;
+  bool operator==(const MenuEntry&) const = default;
+};
+
 class Window {
  public:
   Window();
@@ -77,9 +84,11 @@ class Window {
   void set_size(int width, int height) { width_ = width, height_ = height; }  // initial and minimum
   void (*on_click)(int handler) = nullptr;
   void (*on_select)(Widget* widget, int index) = nullptr;
+  void (*on_menu)(int index) = nullptr;
 
   // Before or while the window is open, on the UI thread.
   void set_title(const std::string& title);
+  void set_menu(const std::string& title, const std::vector<MenuEntry>& entries);  // the only menu of the menu bar
   void set_text(Widget* widget, const std::string& text);
   void set_choices(Widget* widget, const std::vector<std::string>& names, int selected);
   void set_visible(Widget* widget, bool visible);
@@ -111,6 +120,10 @@ class Window {
   void find_colors(Widget& widget, COLORREF behind);
   void paint(HDC dc, Widget& widget);
   void draw_button(const DRAWITEMSTRUCT& draw);
+  void draw_menu_title(const DRAWITEMSTRUCT& draw);
+  void draw_menu_border();
+  HFONT menu_font() const;
+  void apply_theme();
   Widget* find(Widget& from, bool Widget::*flag);
   Widget* page() { return steps_.empty() ? root() : steps_[step_].page; }
   Widget* focused() const;
@@ -128,6 +141,10 @@ class Window {
   HWND window_ = nullptr;
   HWND last_focus_ = nullptr;
   bool layout_pending_ = false;
+  HMENU menu_bar_ = nullptr, menu_ = nullptr;  // destroyed with the window
+  std::string menu_title_;
+  std::vector<MenuEntry> menu_entries_;
+  HBRUSH menu_brush_ = nullptr;
 };
 
 }  // namespace forge::win

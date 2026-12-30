@@ -4,11 +4,17 @@
 
 #include <commctrl.h>
 #include <shlobj.h>
+#include <uxtheme.h>
+#include <vssym32.h>
 
 #include <cwchar>
 
+#include "win_theme.hpp"
+
 namespace forge_app {
 namespace {
+
+namespace theme = forge::win::theme;
 
 enum class Page { Language, Welcome, Location };
 enum Id { kNext = IDOK, kCancel = IDCANCEL, kBack = 100, kOpen, kBrowse, kLanguages, kFolder, kStartMenu, kDesktop, kHeader, kOther };
@@ -57,6 +63,7 @@ class Window {
     window_ = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, wizard_.name.c_str(), kStyle, CW_USEDEFAULT, CW_USEDEFAULT, 0, 0, nullptr, nullptr, instance, this);
     if (!window_) return Wizard::Answer::Cancel;
     dpi_ = GetDpiForWindow(window_);
+    theme::update();
     show_page(page_);
     ShowWindow(window_, SW_SHOWNORMAL);
     SetForegroundWindow(window_);
@@ -101,6 +108,15 @@ class Window {
     return control;
   }
   void label(int x, int y, int w, int h, const wchar_t* text, int id = kOther, bool bold = false) { add(L"STATIC", id, x, y, w, h, text, SS_NOPREFIX, bold); }
+  void text_on_frame(int x, int y, const wchar_t* text) {
+    const HDC dc = GetDC(window_);
+    const HGDIOBJ previous = SelectObject(dc, font_);
+    RECT size = {};
+    DrawTextW(dc, text, -1, &size, DT_CALCRECT | DT_NOPREFIX);
+    SelectObject(dc, previous);
+    ReleaseDC(window_, dc);
+    label(x, y, MulDiv(size.right, 96, static_cast<int>(dpi_)) + 3, 16, text);
+  }
   void button(int id, int x, int y, int w, const wchar_t* text) {
     add(L"BUTTON", id, x, y, w, 26, text, WS_TABSTOP | (id == kNext ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON));
   }
@@ -136,6 +152,7 @@ class Window {
     resize();
     if (page == Page::Language) language_page(t);
     else wizard_page(t);
+    theme::apply(window_);
     SendMessageW(window_, WM_SETREDRAW, TRUE, 0);
     RedrawWindow(window_, nullptr, nullptr, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
     SetFocus(GetDlgItem(window_, kNext));
@@ -178,11 +195,13 @@ class Window {
       add(L"EDIT", kFolder, 44, 146, 376, 23, L"", WS_TABSTOP | ES_AUTOHSCROLL);
       SetDlgItemTextW(window_, kFolder, wizard_.folder.c_str());
       add(L"BUTTON", kBrowse, 436, 144, 96, 28, t.browse, WS_TABSTOP | BS_PUSHBUTTON);
-      add(L"BUTTON", kOther, 26, 88, 523, 98, t.location_group, BS_GROUPBOX);
+      // The dark look of a group box has black text and a white frame: its title is a text, and paint() draws the frame.
+      if (theme::dark()) text_on_frame(36, 88, t.location_group);
+      else add(L"BUTTON", kOther, 26, 88, 523, 98, t.location_group, BS_GROUPBOX);
       check(kStartMenu, 210, t.start_menu, wizard_.start_menu);
       check(kDesktop, 234, t.desktop, wizard_.desktop);
     }
-    add(L"STATIC", kOther, 0, 344, 581, 2, L"", SS_ETCHEDHORZ);
+    if (!theme::dark()) add(L"STATIC", kOther, 0, 344, 581, 2, L"", SS_ETCHEDHORZ);  // in dark, paint() draws a line
     if (welcome) button(kOpen, 14, 362, 100, t.just_open);
     if (!welcome || !wizard_.languages.empty()) button(kBack, 291, 362, 88, t.back);
     button(kNext, 378, 362, 88, welcome ? t.next : t.install);
@@ -245,12 +264,55 @@ class Window {
     }
   }
 
+  static HBRUSH brush(HDC dc, int index) {
+    SetDCBrushColor(dc, theme::color(index));
+    return static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+  }
+
+  // The dark look of a check box has black text too: this draws the same box with the text in white.
+  LRESULT draw_check(const NMCUSTOMDRAW& draw) const {
+    const HWND control = draw.hdr.hwndFrom;
+    if (!theme::dark() || draw.dwDrawStage != CDDS_PREPAINT || (GetWindowLongPtrW(control, GWL_STYLE) & BS_TYPEMASK) != BS_AUTOCHECKBOX) return CDRF_DODEFAULT;
+    RECT area = draw.rc;
+    FillRect(draw.hdc, &area, brush(draw.hdc, COLOR_3DFACE));
+    const HTHEME look = OpenThemeData(control, L"Button");
+    const int state = (SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL) +
+                      (draw.uItemState & CDIS_SELECTED ? 2 : draw.uItemState & CDIS_HOT ? 1 : 0);
+    SIZE box = {px(13), px(13)};
+    if (look) GetThemePartSize(look, draw.hdc, BP_CHECKBOX, state, nullptr, TS_DRAW, &box);
+    const int top = (area.top + area.bottom - box.cy) / 2;
+    const RECT place = {area.left, top, area.left + box.cx, top + box.cy};
+    if (look) DrawThemeBackground(look, draw.hdc, BP_CHECKBOX, state, &place, nullptr);
+    if (look) CloseThemeData(look);
+    wchar_t text[128] = L"";
+    GetWindowTextW(control, text, 128);
+    area.left += box.cx + px(3);
+    SetBkMode(draw.hdc, TRANSPARENT);
+    SetTextColor(draw.hdc, theme::color(COLOR_BTNTEXT));
+    const LRESULT hidden = SendMessageW(control, WM_QUERYUISTATE, 0, 0);
+    const UINT format = DT_SINGLELINE | DT_VCENTER | (hidden & UISF_HIDEACCEL ? DT_HIDEPREFIX : 0);
+    DrawTextW(draw.hdc, text, -1, &area, format);
+    if ((draw.uItemState & CDIS_FOCUS) && !(hidden & UISF_HIDEFOCUS)) {
+      RECT around = area;
+      DrawTextW(draw.hdc, text, -1, &around, DT_SINGLELINE | DT_CALCRECT);
+      around = {area.left - 1, (area.top + area.bottom - around.bottom + around.top) / 2, around.right + 1, (area.top + area.bottom + around.bottom - around.top) / 2};
+      DrawFocusRect(draw.hdc, &around);
+    }
+    return CDRF_SKIPDEFAULT;
+  }
+
   void paint() {
     PAINTSTRUCT info;
     const HDC dc = BeginPaint(window_, &info);
     if (page_ != Page::Language) {
       const RECT band = {0, 0, px(581), px(kBand)};
-      FillRect(dc, &band, GetSysColorBrush(COLOR_WINDOW));
+      FillRect(dc, &band, brush(dc, COLOR_WINDOW));
+      if (theme::dark()) {
+        const RECT line = {0, px(344), px(581), px(344) + 1};
+        FillRect(dc, &line, brush(dc, COLOR_BTNSHADOW));
+        const RECT frame = {px(26), px(96), px(549), px(186)};
+        if (page_ == Page::Location) FrameRect(dc, &frame, brush(dc, COLOR_BTNSHADOW));
+      }
       const HINSTANCE instance = GetModuleHandleW(nullptr);
       if (const HANDLE icon = LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, px(32), px(32), 0)) {
         DrawIconEx(dc, px(525), px(15), static_cast<HICON>(icon), px(32), px(32), 0, nullptr, DI_NORMAL);
@@ -270,9 +332,31 @@ class Window {
         case WM_PAINT: self->paint(); return 0;
         case DM_GETDEFID: return MAKELRESULT(kNext, DC_HASDEFID);
         case WM_CTLCOLORSTATIC:
-          if (GetDlgCtrlID(reinterpret_cast<HWND>(lparam)) != kHeader) break;
-          SetBkColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_WINDOW));
-          return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        case WM_CTLCOLORBTN:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORLISTBOX: {
+          const HDC dc = reinterpret_cast<HDC>(wparam);
+          const bool field = message == WM_CTLCOLOREDIT || message == WM_CTLCOLORLISTBOX || GetDlgCtrlID(reinterpret_cast<HWND>(lparam)) == kHeader;
+          if (!theme::dark() && (!field || message != WM_CTLCOLORSTATIC)) break;
+          SetTextColor(dc, theme::color(COLOR_WINDOWTEXT));
+          SetBkColor(dc, theme::color(field ? COLOR_WINDOW : COLOR_3DFACE));
+          return reinterpret_cast<LRESULT>(brush(dc, field ? COLOR_WINDOW : COLOR_3DFACE));
+        }
+        case WM_ERASEBKGND: {
+          if (!theme::dark()) break;
+          RECT area;
+          GetClientRect(window, &area);
+          FillRect(reinterpret_cast<HDC>(wparam), &area, brush(reinterpret_cast<HDC>(wparam), COLOR_3DFACE));
+          return 1;
+        }
+        case WM_NOTIFY:
+          if (reinterpret_cast<const NMHDR*>(lparam)->code == static_cast<UINT>(NM_CUSTOMDRAW)) return self->draw_check(*reinterpret_cast<const NMCUSTOMDRAW*>(lparam));
+          break;
+        case WM_SETTINGCHANGE:
+        case WM_SYSCOLORCHANGE:
+        case WM_THEMECHANGED:
+          if (theme::changes(message, lparam) && theme::update()) PostMessageW(window, kRebuild, 0, 0);
+          break;
         case WM_DPICHANGED:
           self->dpi_ = HIWORD(wparam);
           self->show_page(self->page_);
@@ -283,7 +367,7 @@ class Window {
           return 0;
         case kRebuild:
           self->show_page(self->page_);
-          SetFocus(GetDlgItem(window, kLanguages));
+          if (self->page_ == Page::Language) SetFocus(GetDlgItem(window, kLanguages));
           return 0;
         default: break;
       }

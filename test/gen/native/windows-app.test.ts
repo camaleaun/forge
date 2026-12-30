@@ -146,6 +146,17 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal(await app.exit, 0);
   });
 
+  it('when the system is dark, then the app and the install wizard are dark; when it is light, light', async () => {
+    for (const [appearance, face, band] of [['dark', '202020', '2b2b2b'], ['light', 'f0f0f0', 'ffffff']]) {
+      const app = open(hello, { FORGE_APPEARANCE: appearance });
+      assert.deepEqual(await app.drive('wait', '100', 'pixel', '5', '5'), [face], appearance);
+      app.stop();
+      const wizard = open(releaseFile(hello), { FORGE_LOCALE: 'en', FORGE_APPEARANCE: appearance });
+      assert.deepEqual(await wizard.drive('setup', 'wait', '100', 'pixel', '5', '5', 'pixel', '5', '300'), [band, face], appearance);
+      wizard.stop();
+    }
+  });
+
   it('when the hello window is made smaller than its first size, then it stays at that size; bigger is fine', async () => {
     const app = open(hello);
     assert.equal((await app.drive('resize', '100', '50', 'dump'))[0], 'window 320 120 Hello, forge');
@@ -228,12 +239,29 @@ describe('given generated Windows apps', { skip }, () => {
       assert.equal(cli(translated, ['--locale', 'en', '--greet'], { FORGE_I18N_CACHE_DIR: cache }).stdout, 'Hello, world!\n');
     });
 
+    it('when the Language menu is on, then it marks the choice, changes the language in place and leaves the size of the content alone', async () => {
+      answer = (res) => res.end(PT_PACK);
+      const app = open(translated, { FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: join(base, 'menu cache'), FORGE_LOCALE_PREFERENCE: 'en' });
+      const size = (await app.drive('dump'))[0].split(' ').slice(0, 3);
+      const menu = await app.drive('menu');
+      assert.equal(menu[0], 'menu Language');
+      assert.deepEqual(menu.slice(1).map((line) => line.replace(/^\* /, '')), ['Auto (system language)', 'English', 'Português (Brasil)']);
+      await app.drive('choose', '2', 'until', 'Cumprimentar', '5000');
+      assert.equal((await app.drive('menu'))[3], '* Português (Brasil)');
+      assert.deepEqual((await app.drive('dump'))[0].split(' ').slice(0, 3), size);
+      await app.drive('choose', '1', 'until', 'Greet', '2000');
+      assert.equal((await app.drive('menu'))[2], '* English');
+      assert.equal((await app.drive('choose', '0', 'wait', '200', 'menu'))[1], '* Auto (system language)');
+      app.stop();
+    });
+
     it('when the server cannot be reached, then the language is marked offline and English stays', async () => {
       const app = open(translated, { FORGE_LOCALE_PREFERENCE: 'en' });
       await app.drive('select', '1');
       const lines = await app.drive('wait', '3000', 'dump');
       assert.ok(lines.some((line) => /^ComboBox .* English$/.test(line)), lines.join('\n'));
       assert.ok(lines.some((line) => / on\S* Greet$/.test(line)), 'the button works again');
+      assert.equal((await app.drive('menu'))[3], '- Português (Brasil) (offline)');
       app.stop();
     });
 

@@ -9,6 +9,9 @@
 //   resize W H      gives the client area that size (96 DPI pixels)
 //   wait MS         waits
 //   until TEXT MS   waits until a visible control or the title has that text
+//   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
+//   choose INDEX    picks an item of that menu
+//   pixel X Y       the color at that place of the client area (96 DPI pixels), as rrggbb
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
@@ -99,6 +102,34 @@ bool shows(const std::string& text) {
   for (const HWND child : controls())
     if (text_of(child) == text) return true;
   return false;
+}
+
+std::string menu_text(HMENU menu, UINT position) {
+  wchar_t text[256] = L"";
+  GetMenuStringW(menu, position, text, 256, MF_BYPOSITION);
+  return utf8(text);
+}
+
+void print_menu() {
+  const HMENU bar = GetMenu(g_window), menu = GetSubMenu(bar, 0);
+  if (!bar) return static_cast<void>(std::puts("no menu"));
+  std::printf("menu %s\n", menu_text(bar, 0).c_str());
+  for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+    const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
+    std::printf("%s%s\n", state & MF_CHECKED ? "* " : state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
+  }
+}
+
+void pixel(int x, int y) {
+  RECT r;
+  GetWindowRect(g_window, &r);
+  POINT at = {MulDiv(x, static_cast<int>(GetDpiForWindow(g_window)), 96), MulDiv(y, static_cast<int>(GetDpiForWindow(g_window)), 96)};
+  ClientToScreen(g_window, &at);
+  const HDC screen = GetDC(nullptr), dc = CreateCompatibleDC(screen);
+  SelectObject(dc, CreateCompatibleBitmap(screen, r.right - r.left, r.bottom - r.top));
+  PrintWindow(g_window, dc, 2 /* PW_RENDERFULLCONTENT */);
+  const COLORREF color = GetPixel(dc, at.x - r.left, at.y - r.top);
+  std::printf("%02x%02x%02x\n", GetRValue(color), GetGValue(color), GetBValue(color));
 }
 
 void shot(const char* file) {
@@ -209,9 +240,15 @@ int drive(int argc, char** argv) {
       const UINT dpi = GetDpiForWindow(g_window);
       const int width = std::atoi(argv[++i]), height = std::atoi(argv[++i]);
       RECT r = {0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
-      AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), FALSE, 0, dpi);
+      AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), GetMenu(g_window) != nullptr, 0, dpi);
       SetWindowPos(g_window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     } else if (command == "shot") shot(argv[++i]);
+    else if (command == "menu") print_menu();
+    else if (command == "choose") SendMessageW(g_window, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(g_window), 0), std::atoi(argv[++i])), 0);
+    else if (command == "pixel") {
+      const int x = std::atoi(argv[++i]);
+      pixel(x, std::atoi(argv[++i]));
+    }
     else if (command == "close") PostMessageW(g_window, WM_CLOSE, 0, 0);
     else return std::printf("unknown command: %s\n", command.c_str()), 2;
     std::fflush(stdout);

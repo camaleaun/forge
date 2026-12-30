@@ -43,6 +43,10 @@ void build() {
   Widget* w_progress_4 = g_window.add(Kind::Progress, w_window_0);
   w_progress_4->base.layout.width = 160;
   g_surface.add_download_bar(w_progress_4);
+
+  g_surface.add_menu_language("", Text::tr("Auto (system language)"));
+  g_surface.add_menu_language("en", Text("English"));
+  g_surface.add_menu_language("pt-BR", Text("Português (Brasil)"));
 }
 
 }  // namespace
@@ -56,5 +60,6 @@ int forge_app::run_ui(int, char**) {
   g_surface.set_state(StateId::s0, Text::msg(4));
   g_surface.refresh_all();
   g_window.on_select = [](Widget* widget, int index) { g_surface.language_selected(widget, index); };
+  g_window.on_menu = [](int index) { g_surface.menu_selected(index); };
   return g_window.run();
 }

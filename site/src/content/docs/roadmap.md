@@ -11,7 +11,7 @@ order: 7
 ## Targets
 
 - **Linux:** a GTK 4 app with `.deb`, `.rpm`, `.tar.gz`, snap and AppImage packages, for x86_64 and arm64. <span class="badge">available (release candidate)</span> It builds and tests on real Linux runners; see [Packaging and releases](../packaging-and-releases/#linux). Not on Linux yet: the optional Language menu bar item (the in-window language dropdown works) and the Liquid Glass icon.
-- **Windows:** a Win32 app in a single `.exe` that runs as it is or installs, updates and removes itself for the current user, and an `.msi` for the whole machine, for x86_64 and arm64. <span class="badge">available (release candidate)</span> CI installs, updates and removes the packages on real Windows runners. Not on Windows yet: signed files, dark mode and the optional Language menu bar item (the in-window language dropdown works).
+- **Windows:** a Win32 app in a single `.exe` that runs as it is or installs, updates and removes itself for the current user, and an `.msi` for the whole machine, for x86_64 and arm64. <span class="badge">available (release candidate)</span> CI installs, updates and removes the packages on real Windows runners. The app and its install wizard follow the light or dark theme of Windows (10 1903 or later), and the optional Language menu works. Not on Windows yet: signed files.
 - **Web:** a classic web output, with an installable PWA as an option. <span class="badge">planned</span>
 - **Mobile:** Android and iOS builds. <span class="badge">planned</span> A native "Forge Preview" shell app that loads a project from your network, in the spirit of Expo Go, is an idea and not designed yet.
 

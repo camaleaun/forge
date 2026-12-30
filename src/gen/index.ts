@@ -34,7 +34,7 @@ export const TARGETS = ['macos', 'linux', 'windows'];
 // Hand-written runtime sources that the build copies next to the generated files.
 export const RUNTIME_FILES = ['main.cpp', 'cli_surface.hpp'];
 // Windows has no layout containers and no console in a window program: the runtime brings both, and the setup.
-export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
+export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
 // forge::remote (the HTTP layer) is copied only for apps that use it: today those with language packs.
 export const HTTP_RUNTIME_FILES_MACOS = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_macos.mm'];
 export const HTTP_RUNTIME_FILES_LINUX = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_linux.cpp'];
