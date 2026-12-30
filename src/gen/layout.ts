@@ -19,6 +19,9 @@ export type Paint = {
 
 // What an @media variant can change, in layout terms. A width or height of AUTO (-1) means "no fixed size".
 export const AUTO = -1;
+// The side of an <icon> without width and height, and of the icon inside a button.
+export const ICON_SIZE = 24;
+export const BUTTON_ICON_SIZE = 16;
 export type Changes = Partial<{ horizontal: boolean; gap: number; padding: Padding; width: number; height: number; grow: boolean } & Paint>;
 export type LayoutVariant = { query: MediaQuery; set: Changes };
 
@@ -29,7 +32,8 @@ export type LayoutNode = {
   disabledDuringDownload?: boolean;
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
-  kind: 'box' | 'text' | 'button' | 'select' | 'progress';
+  kind: 'box' | 'text' | 'button' | 'select' | 'progress' | 'icon';
+  icon?: number;          // <icon>, or a button with an icon: which of Ir.icons
   title?: TextValue;      // the window title (root only)
   horizontal: boolean;    // main axis of the box
   gap: number;
@@ -155,6 +159,12 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (width !== undefined) result.width = width;
   if (height !== undefined) result.height = height;
   if (node.content !== undefined) result.content = node.content;
+  if (node.icon !== undefined) result.icon = node.icon;
+  // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
+  if (kind === 'icon') {
+    result.width = width ?? height ?? ICON_SIZE;
+    result.height = height ?? width ?? ICON_SIZE;
+  }
   if (node.on?.click !== undefined) result.handler = node.on.click;
   if (node.kind === 'steps' || node.kind === 'step') result.role = node.kind;
   if (node.step !== undefined) result.step = node.step;

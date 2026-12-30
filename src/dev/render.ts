@@ -1,6 +1,8 @@
 import { languageName } from '../i18n/names.ts';
 import { textOf } from '../ir/text.ts';
 import type { Ir, Node, Style, TextValue } from '../ir/types.ts';
+import { iconSvg } from './icon-svg.ts';
+import { BUTTON_ICON_SIZE, ICON_SIZE } from '../gen/layout.ts';
 import { CLIENT_SOURCE } from './i18n-client.ts';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -85,13 +87,23 @@ function hasSelect(node: Node): boolean {
 /** Collects the message texts the script re-renders; the index in the list is the data-msg-key. */
 type Texts = TextValue[];
 
+// The size an icon has without CSS (see layoutOf): the side that is set, for both.
+function iconSize(style: Style): [number, number] {
+  const width = typeof style.width === 'number' ? style.width : undefined;
+  const height = typeof style.height === 'number' ? style.height : undefined;
+  return [width ?? height ?? ICON_SIZE, height ?? width ?? ICON_SIZE];
+}
+
 function msgKey(value: TextValue, texts: Texts): string {
   if (value.kind !== 'message') return '';
   texts.push(value);
   return ` data-msg-key="${texts.length - 1}"`;
 }
 
-function renderNode(node: Node, ir: Ir, texts: Texts, languages: string[], hiddenStep = false): string {
+type Page = { ir: Ir; texts: Texts; languages: string[]; gradients: { next: number } };
+
+function renderNode(node: Node, page: Page, hiddenStep = false): string {
+  const { ir, texts, languages } = page;
   const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '');
   let text = '';
   let bound = '';
@@ -106,8 +118,10 @@ function renderNode(node: Node, ir: Ir, texts: Texts, languages: string[], hidde
     text = esc(initial ? textOf(initial) : '');
   }
   const style = styleAttr(node.kind, node.style);
-  const children = node.children.map((child, index) => renderNode(child, ir, texts, languages, node.kind === 'steps' && index > 0)).join('');
+  const children = node.children.map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
   switch (node.kind) {
+    case 'icon':
+      return iconSvg(ir.icons![node.icon!], attrs + style, iconSize(node.style), page.gradients);
     case 'steps':
       return `<div${attrs} style="display:contents">${children}</div>`;
     case 'step':
@@ -130,7 +144,11 @@ function renderNode(node: Node, ir: Ir, texts: Texts, languages: string[], hidde
       const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : '';
       const waits = node.disabledDuringDownload ? ' data-waits-download' : '';
       const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '');
-      return `<button type="button"${attrs}${bound}${click}${waits}${marks}${style}>${text}</button>`;
+      if (node.icon === undefined) return `<button type="button"${attrs}${bound}${click}${waits}${marks}${style}>${text}</button>`;
+      // The text has an element of its own: the script replaces the content of what is bound.
+      const icon = iconSvg(ir.icons![node.icon], '', [BUTTON_ICON_SIZE, BUTTON_ICON_SIZE], page.gradients);
+      const label = text === '' && bound === '' ? '' : `<span${bound}>${text}</span>`;
+      return `<button type="button"${attrs}${click}${waits}${marks} data-icon-button${style}>${icon}${label}</button>`;
     }
     default:
       return `<div${attrs}${style}>${children}</div>`;
@@ -142,6 +160,8 @@ const RELOAD = `try{new EventSource('/events').onmessage=function(e){if(e.data==
 // Light and dark follow the system (prefers-color-scheme); the app's own CSS colours are left as authored.
 const CSS = `:root{color-scheme:light dark}
 progress[hidden]{display:none}
+button[data-icon-button]{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+svg{flex-shrink:0}
 button[data-primary]{outline:2px solid #0a84ff;outline-offset:-1px}
 [data-step][hidden]{display:none!important}
 #forge-notice{padding:8px 16px;font-size:13px;background:#fff3cd;color:#533f03}
@@ -326,7 +346,7 @@ function document_(title: string, body: string, script: string, extra = ''): str
 export function renderPage(ir: Ir, options: { languages?: string[] } = {}): string {
   const languages = options.languages ?? [];
   const texts: Texts = [];
-  const card = renderNode(ir.root, ir, texts, languages);
+  const card = renderNode(ir.root, { ir, texts, languages, gradients: { next: 0 } });
   const cli = ir.commands.length
     ? `<section id="forge-cli"><strong>CLI</strong><p>${ir.commands
         .map(
@@ -344,7 +364,7 @@ export function renderPage(ir: Ir, options: { languages?: string[] } = {}): stri
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
   const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${notice}${tools}`;
-  const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, languages, texts })}</script>`;
+  const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, icons: undefined, languages, texts })}</script>`;
   return document_(ir.root.title ? textOf(ir.root.title) : ir.app.name, body + json, APP_SCRIPT);
 }
 
