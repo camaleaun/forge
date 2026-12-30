@@ -1,3 +1,5 @@
+import type { IconData } from '../icon/vector.ts';
+
 export type MessageText = {
   kind: 'message';
   text: string;
@@ -20,11 +22,13 @@ export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'select' | 'progress';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'select' | 'progress' | 'icon';
   id: string;
   classes: string[];
   title?: TextValue;
   content?: Binding;
+  // An <icon> or a <button icon={…}>: which of Ir.icons it draws.
+  icon?: number;
   on?: { click?: string };
   // A <select language> dropdown: its options are English plus the available language packs (known at build/runtime).
   select?: { language: true };
@@ -57,4 +61,6 @@ export type Ir = {
   // Runtime libraries the app source asks for. `remote` (the HTTP library) has no source syntax yet: a future
   // remote effect sets it, and the build then carries the library even without language packs.
   uses?: { remote?: boolean };
+  // The drawings the app shows, resolved from its .svg files. Absent when it shows none.
+  icons?: IconData[];
 };

@@ -1,8 +1,10 @@
-import { existsSync, lstatSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { GLASS_FOLDER, loadGlassFolder } from '../icon/folder.ts';
 import type { GlassLayers } from '../icon/glass.ts';
 import { parseSvg } from '../icon/svg.ts';
+import { iconFromSvg } from '../icon/vector.ts';
+import type { IconData } from '../icon/vector.ts';
 import { buildIr } from '../ir/build.ts';
 import type { Ir } from '../ir/types.ts';
 import type { PackageInfo } from '../i18n/project.ts';
@@ -30,6 +32,25 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   const errors = [...built.errors, ...css.errors];
   if (!built.ir) return { errors };
   errors.push(...applyStyles(built.ir, css.rules, 'App.css', target));
+
+  // The .svg files the app imports and shows.
+  const icons: IconData[] = [];
+  for (const path of built.icons ?? []) {
+    const file = relative(realpathSync(resolve(dir)), path).replaceAll('\\', '/');
+    let source: string;
+    try {
+      source = readFileSync(path, 'utf8');
+    } catch (error) {
+      errors.push(`${file}: cannot read it (${(error as Error).message})`);
+      continue;
+    }
+    try {
+      icons.push(iconFromSvg(source, file));
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+  }
+  if (icons.length > 0) built.ir.icons = icons;
 
   // An optional icon.svg next to App.tsx becomes the app icon (AppIcon.icns).
   const iconPath = join(resolve(dir), 'icon.svg');

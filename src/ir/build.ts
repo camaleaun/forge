@@ -1,5 +1,6 @@
 import { APP_NAME_PATTERN, CPP_KEYWORDS, ID_PATTERN, RESERVED_FLAGS, RESERVED_ID_PREFIXES, SEMVER } from './names.ts';
 import { Message } from '../i18n/message.ts';
+import { SvgAsset } from './asset.ts';
 import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
@@ -22,13 +23,14 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'select', 'progress'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'select', 'progress', 'icon'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
 }
 
-export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
+// `icons` lists the .svg files the IR refers to by number (Node.icon); the caller reads them into Ir.icons.
+export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?: string[] } {
   const { file } = input;
   const errors: string[] = [];
   const at = (loc: Loc, message: string) => errors.push(`${file}:${loc[0]}:${loc[1]}: ${message}`);
@@ -36,6 +38,11 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
   const handlers: { id: string; effects: Effect[] }[] = [];
   const seenIds = new Set<string>();
   let preorder = 0;
+  const icons: string[] = [];
+  const iconNumber = (asset: SvgAsset): number => {
+    const known = icons.indexOf(asset.path);
+    return known >= 0 ? known : icons.push(asset.path) - 1;
+  };
   const target = input.target ?? DEFAULT_TARGET;
   if (!isTarget(target)) {
     return { errors: [`unknown target "${target}" (expected ${TARGET_LIST})`] };
@@ -195,6 +202,16 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
       else if (props[flag] !== true) at(loc, `${flag} is a bare attribute`);
       else node[flag] = true;
     }
+    if (kind === 'icon') {
+      if (props.src instanceof SvgAsset) node.icon = iconNumber(props.src);
+      else at(loc, "<icon> needs src={…}, an imported .svg file (import play from './play.svg')");
+      if (props.name !== undefined) at(loc, '<icon> has no "name" attribute: import the .svg file and use src={…}');
+      if (vnode.children.length > 0) at(loc, '<icon> cannot have children');
+    } else if (props.icon !== undefined) {
+      if (kind !== 'button') at(loc, 'icon is only supported on <button>');
+      else if (props.icon instanceof SvgAsset) node.icon = iconNumber(props.icon);
+      else at(loc, "icon must be an imported .svg file (import play from './play.svg')");
+    }
     if (typeof props.title === 'string') node.title = literalOrMessage(props.title);
     else if (props.title instanceof Message) node.title = toTextValue(props.title);
     if (props.onClick !== undefined) {
@@ -212,7 +229,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
     } else if (kind === 'text' || kind === 'button') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
-      if (states.length > 0 && states.length < vnode.children.length) {
+      if (vnode.children.some(isVNode)) {
+        at(loc, `<${kind}> cannot contain elements${kind === 'button' ? ' (for an icon use <button icon={…}>)' : ''}`);
+      } else if (states.length > 0 && states.length < vnode.children.length) {
         at(loc, `<${kind}> cannot mix text and state in v1`);
       } else if (states.length > 0) {
         node.content = { kind: 'state', state: states[0].id };
@@ -222,7 +241,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
       } else {
         node.content = literalOrMessage(vnode.children.map(String).join(''));
       }
-    } else {
+    } else if (kind !== 'icon') {
       if (kind === 'steps') {
         if (vnode.children.length === 0) at(loc, '<steps> needs at least one <step>');
         else if (vnode.children.some((child) => !isVNode(child) || child.type !== 'step')) {
@@ -301,5 +320,5 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[] } {
   errors.push(...messageConflicts(ir).map((message) => `${file}: ${message}`));
 
   if (errors.length > 0) return { errors };
-  return { ir, errors };
+  return { ir, errors, icons };
 }

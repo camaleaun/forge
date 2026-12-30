@@ -6,6 +6,7 @@ import { transformJsx } from '../tsx/transform.ts';
 
 const API_URL = new URL('../app/api.ts', import.meta.url).href;
 const JSX_RUNTIME_URL = new URL('../ir/runtime.ts', import.meta.url).href;
+const ASSET_URL = new URL('../ir/asset.ts', import.meta.url).href;
 
 let registered = false;
 let loadId = 0;
@@ -31,7 +32,7 @@ export function registerForgeHooks(): void {
     resolve(specifier, context, nextResolve) {
       if (specifier === 'forge') return { url: API_URL, shortCircuit: true };
       if (specifier === 'forge/jsx') return { url: JSX_RUNTIME_URL, shortCircuit: true };
-      if (specifier.endsWith('.css')) {
+      if (specifier.endsWith('.css') || specifier.endsWith('.svg')) {
         const resolved = nextResolve(specifier, context);
         return { ...resolved, url: `${resolved.url}?t=${loadId}`, shortCircuit: true };
       }
@@ -46,6 +47,10 @@ export function registerForgeHooks(): void {
       if (path.endsWith('.css')) {
         importedCss.push(path);
         return { format: 'module', source: `export default ${JSON.stringify(path)};`, shortCircuit: true };
+      }
+      if (path.endsWith('.svg')) {
+        const source = `import{SvgAsset}from${JSON.stringify(ASSET_URL)};export default new SvgAsset(${JSON.stringify(path)});`;
+        return { format: 'module', source, shortCircuit: true };
       }
       return nextLoad(url, context);
     },
