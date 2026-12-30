@@ -106,6 +106,8 @@ Text that is the same in every language (a name, a unit) is written `raw('kB/s')
 
 ### When the language download fails
 
+`when="language-downloading"` shows an element only while the pack is being fetched, for a line such as "Getting the translation...".
+
 An element with `when="language-failed"` (`<view>`, `<text>` or `<button>`) is shown only while the chosen language could not be downloaded. `retryLanguage` tries again and `useEnglish` gives up:
 
 ```tsx

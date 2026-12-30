@@ -32,7 +32,7 @@ export function translatedSetupIr(): Ir {
   const screens = setupIr();
   const [welcome] = screens.setup!.children[0].children;
   const select = ir.root.children.find((child) => child.kind === 'select')!;
-  welcome.children.unshift({ ...select, id: 'setup_language' });
+  welcome.children.unshift({ ...select, id: 'setup_language' }, node('text', 'fetching', { when: 'language-downloading', content: { kind: 'message', text: 'Greet' } }));
   screens.setup!.title = { kind: 'message', text: 'Greet' };
   ir.setup = screens.setup;
   ir.handlers.push(...screens.handlers.filter((handler) => !ir.handlers.some((other) => other.id === handler.id)));

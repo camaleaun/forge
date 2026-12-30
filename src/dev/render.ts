@@ -134,7 +134,7 @@ type Page = { ir: Ir; texts: Texts; languages: string[]; gradients: { next: numb
 function renderNode(node: Node, page: Page, hiddenStep = false): string {
   const { ir, texts, languages } = page;
   // The preview downloads nothing, so what shows only after a failure stays hidden.
-  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.when ? ' data-language-failed hidden' : '');
+  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.when ? ` data-${node.when} hidden` : '');
   let text = '';
   let bound = '';
   if (node.content && node.content.kind !== 'state') {
@@ -200,6 +200,7 @@ svg{flex-shrink:0}
 button[data-primary]{outline:2px solid #0a84ff;outline-offset:-1px}
 [data-step][hidden]{display:none!important}
 [data-language-failed][hidden]{display:none!important}
+[data-language-downloading][hidden]{display:none!important}
 #forge-notice{padding:8px 16px;font-size:13px;background:#fff3cd;color:#533f03}
 body{margin:0;padding:0;font-family:system-ui,sans-serif;background:light-dark(#f0f0f0,#202020);color:light-dark(#222,#f2f2f7)}
 h1.forge-errors{color:light-dark(#b00020,#ff6b81)}
@@ -359,6 +360,8 @@ function bars(show,value){
     if(show&&value!==null&&value!==undefined)els[i].value=value;
     else els[i].removeAttribute('value');
   }
+  var fetching=all('[data-language-downloading]');
+  for(var j=0;j<fetching.length;j++)fetching[j].hidden=!show;
   var waiting=all('[data-waits-download]');
   for(var k=0;k<waiting.length;k++)waiting[k].disabled=show;
 }

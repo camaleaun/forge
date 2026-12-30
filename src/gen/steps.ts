@@ -156,25 +156,26 @@ function withWaitingButtons(source: string, flavor: 'macos' | 'linux'): string {
     .replace(`  ${bars}`, `  ${bars}  std::vector<${button}> waiting_;\n`);
 }
 
-export function hasFailedView(ir: Ir): boolean {
-  const visit = (node: Node): boolean => node.when === 'language-failed' || node.children.some(visit);
+export function hasView(ir: Ir, when: NonNullable<Node['when']>): boolean {
+  const visit = (node: Node): boolean => node.when === when || node.children.some(visit);
   return visit(ir.root);
 }
 
-// when="language-failed": shown or hidden with the texts.
-function withFailedViews(source: string, flavor: 'macos' | 'linux'): string {
+// when="language-failed" and when="language-downloading": shown or hidden with the texts.
+function withViews(source: string, flavor: 'macos' | 'linux', when: NonNullable<Node['when']>): string {
   const mac = flavor === 'macos';
+  const [name, list, condition] = when === 'language-failed' ? ['failed', 'failed_', 'download_failed()'] : ['downloading', 'fetching_', 'download_active()'];
   const view = mac ? 'NSView*' : 'GtkWidget*';
-  const show = mac ? '[view setHidden:!failed]' : 'gtk_widget_set_visible(view, failed)';
+  const show = mac ? `[view setHidden:!shown]` : 'gtk_widget_set_visible(view, shown)';
   const anchor = mac ? '  void bind_download(NSProgressIndicator* bar) { bars_.push_back(bar); }\n' : '  void add_download_bar(GtkWidget* bar) { bars_.push_back(bar); }\n';
   const loop = mac
     ? '      if (downloading) [bar setDoubleValue:download_progress("")];\n    }\n'
     : '      if (downloading) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), download_progress(""));\n    }\n';
   const bars = mac ? '  std::vector<NSProgressIndicator*> bars_;\n' : '  std::vector<GtkWidget*> bars_;\n';
   return source
-    .replace(anchor, `${anchor}  void add_failed_view(${view} view) { failed_.push_back(view); }\n`)
-    .replace(loop, `${loop}    const bool failed = download_failed();\n    for (${view} view : failed_) ${show};\n`)
-    .replace(bars, `${bars}  std::vector<${view}> failed_;\n`);
+    .replace(anchor, `${anchor}  void add_${name}_view(${view} view) { ${list}.push_back(view); }\n`)
+    .replace(loop, `${loop}    for (${view} view : ${list}) {\n      const bool shown = ${condition};\n      ${show};\n    }\n`)
+    .replace(bars, `${bars}  std::vector<${view}> ${list};\n`);
 }
 
 // Puts the members in the Surface class: before its first private section.
@@ -190,7 +191,7 @@ export function withStepMembers(source: string, ir: Ir, flavor: 'macos' | 'linux
   const withMembers = members === '' ? source : source.replace('\n private:', `${members}\n private:`);
   const titled = hasStepTitles(ir) ? withPageTitles(withMembers, flavor) : withMembers;
   const withButtons = hasWaitingButton(ir) ? withWaitingButtons(titled, flavor) : titled;
-  return hasFailedView(ir) ? withFailedViews(withButtons, flavor) : withButtons;
+  return (['language-failed', 'language-downloading'] as const).reduce((ui, when) => (hasView(ir, when) ? withViews(ui, flavor, when) : ui), withButtons);
 }
 
 // Turns the window of an app into the one of its setup screens: run_setup_screens() in place of run_ui(), which

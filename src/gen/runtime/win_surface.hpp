@@ -43,6 +43,11 @@ class WinSurface : public Surface {
     failed_.push_back(view);
     window_.set_visible(view, false);
   }
+  // when="language-downloading": shown while a pack is being fetched.
+  void add_downloading_view(forge::win::Widget* view) {
+    fetching_.push_back(view);
+    window_.set_visible(view, false);
+  }
 
   void set_state(StateId id, const Text& text) override {
     const std::size_t index = static_cast<std::size_t>(id);
@@ -104,6 +109,7 @@ class WinSurface : public Surface {
     }
     for (forge::win::Widget* button : waiting_) window_.set_enabled(button, !downloading);
     for (forge::win::Widget* view : failed_) window_.set_visible(view, download_failed());
+    for (forge::win::Widget* view : fetching_) window_.set_visible(view, downloading);
   }
 
 #if FORGE_HAS_MENU
@@ -165,7 +171,7 @@ class WinSurface : public Surface {
 #if FORGE_HAS_MENU
   std::vector<Choice> menu_;
 #endif
-  std::vector<forge::win::Widget*> bars_, waiting_, failed_;
+  std::vector<forge::win::Widget*> bars_, waiting_, failed_, fetching_;
   std::vector<Text> states_;
   std::vector<Bound> bound_;
 #endif

@@ -43,7 +43,8 @@ export type Node = {
   // A <link href>: a button that looks like a link and opens this https address.
   link?: string;
   // when="language-failed": shown only while the chosen language could not be downloaded.
-  when?: 'language-failed';
+  // when="language-downloading": shown only while it is being fetched.
+  when?: 'language-failed' | 'language-downloading';
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;

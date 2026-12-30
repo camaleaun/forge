@@ -211,9 +211,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
     if (props.when !== undefined) {
       if (kind !== 'view' && kind !== 'text' && kind !== 'button') at(loc, 'when is only supported on <view>, <text> and <button>');
-      else if (props.when !== 'language-failed') at(loc, 'when must be "language-failed"');
-      else if (!input.translateLiterals) at(loc, 'when="language-failed" needs an languages/ folder with at least one language file');
-      else node.when = 'language-failed';
+      else if (props.when !== 'language-failed' && props.when !== 'language-downloading') at(loc, 'when must be "language-failed" or "language-downloading"');
+      else if (!input.translateLiterals) at(loc, `when="${props.when}" needs an languages/ folder with at least one language file`);
+      else node.when = props.when;
     }
     for (const flag of ['primary', 'cancel'] as const) {
       if (props[flag] === undefined) continue;

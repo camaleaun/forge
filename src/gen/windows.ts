@@ -133,7 +133,7 @@ class Emitter {
       this.emit(this.i18n && title.kind !== 'literal' ? `g_surface.bind_text(${v}, ${textExpr(this.ir, title)});` : `g_window.set_text(${v}, ${cppString(textOf(title))});`);
     }
     node.children.forEach((child) => this.node(child, node));
-    if (node.when) this.emit(this.i18n ? `g_surface.add_failed_view(${v});` : `g_window.set_visible(${v}, false);`);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${v});` : `g_window.set_visible(${v}, false);`);
   }
 
   button(node: LayoutNode, v: string): void {
