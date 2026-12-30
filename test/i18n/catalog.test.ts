@@ -105,6 +105,10 @@ describe('given the app phrases', () => {
     const c = loadCatalog([f('languages/pt-BR.lang', `Greet${T}a\nOld${T}b\n`)], { appPhrases: [{ text: 'Greet' }] });
     assert.deepEqual(c.warnings, ['languages/pt-BR.lang:2: orphan "Old" (the app no longer uses it)']);
   });
+  it('when an entry translates a text of the Language menu, which forge adds itself, then it is not an orphan', () => {
+    const c = loadCatalog([{ name: 'languages/pt-BR.lang', text: 'Language\tIdioma\nAuto (system language)\tAutomático\n (offline)\t (sem conexão)\n' }], { appPhrases: [] });
+    assert.deepEqual([c.errors, c.warnings, c.locales[0].file.entries.length], [[], [], 3]);
+  });
   it('when the same text exists only in another context then it is missing and orphan', () => {
     const c = loadCatalog([f('languages/pt-BR.lang', `@context verb\nPost${T}Postar\n`)], { appPhrases: [{ text: 'Post', context: 'noun' }] });
     assert.equal(c.warnings.length, 2);

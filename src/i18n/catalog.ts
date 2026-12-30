@@ -27,6 +27,9 @@ import { pluralFormsFor } from './plural.ts';
 export type AppPhrase = { text: string; context?: string; plural?: string };
 export type Catalog = { locales: { tag: string; file: LangFile }[]; errors: string[]; warnings: string[] };
 
+// Texts of the interface that forge adds by itself (the Language menu). forge translates them (builtin.ts); an app may do it in its own words.
+export const RUNTIME_TEXTS: ReadonlySet<string> = new Set(['Language', 'Auto (system language)', ' (offline)']);
+
 const key = (context: string | undefined, text: string): string => `${context ?? ''}\0${text}`;
 
 function placeholders(text: string): { raw: string[]; keys: string[] } {
@@ -132,7 +135,7 @@ export function loadCatalog(files: { name: string; text: string }[], opts?: { ap
         }
       }
       for (const e of file.entries) {
-        if (!phraseByKey.has(key(e.context, e.text))) {
+        if (!phraseByKey.has(key(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text)) {
           warnings.push(`${name}:${e.line}: orphan "${e.text}" (the app no longer uses it)`);
         }
       }

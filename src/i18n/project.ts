@@ -12,7 +12,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Ir } from '../ir/types.ts';
 import { builtinEntries } from './builtin.ts';
-import { loadCatalog } from './catalog.ts';
+import { RUNTIME_TEXTS, loadCatalog } from './catalog.ts';
 import type { Catalog } from './catalog.ts';
 import { MAX_LANG_BYTES, decodeUtf8, encodeLang } from './lang.ts';
 
@@ -159,7 +159,7 @@ export function checkProjectI18n(projectDir: string, ir: Ir, appPhrases: Ir['mes
       translated: appPhrases.filter((m) => translated.has(keyOf(m.context, m.text))).length,
       total: appPhrases.length,
       missing: appPhrases.filter((m) => !translated.has(keyOf(m.context, m.text))).map((m) => m.text),
-      orphans: file.entries.filter((e) => !phrases.has(keyOf(e.context, e.text))).map((e) => e.text),
+      orphans: file.entries.filter((e) => !phrases.has(keyOf(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text)).map((e) => e.text),
     };
   });
   return { locales, errors };

@@ -49,7 +49,7 @@ describe('given languages/pt-BR.lang and a GitHub repository', () => {
     assert.ok(p.text.startsWith('forge-lang 1 pt-BR hello 0.2.0\nplural-forms: nplurals=2; plural=(n > 1);\n'));
     assert.equal(p.sha256, sha(p.text));
     assert.equal(p.size, Buffer.byteLength(p.text));
-    assert.equal(parseLang(p.text, 'x').entries.length, 6);
+    assert.equal(parseLang(p.text, 'x').entries.length, 9, 'four of the app and five of forge');
     assert.equal(r.baseUrl, 'https://github.com/camaleaun/forge-hello-world/releases/download/v0.2.0/');
   });
 

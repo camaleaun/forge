@@ -1,4 +1,4 @@
-// The texts forge itself prints (the generated --help). Their translations ship with forge as
+// The texts forge itself shows (the generated --help and the Language menu). Their translations ship with forge as
 // src/i18n/builtin/<tag>.lang, so every app's language pack has them without the author writing them.
 // A language without a builtin file simply shows these in English.
 import { existsSync, readFileSync } from 'node:fs';
@@ -7,6 +7,7 @@ import type { Ir } from '../ir/types.ts';
 import { decodeUtf8, parseLang } from './lang.ts';
 import type { LangEntry } from './lang.ts';
 import { normalizeTag } from './locale.ts';
+import { RUNTIME_TEXTS } from './catalog.ts';
 
 export const BUILTIN_PHRASES = ['Print the version', 'Show this help'];
 
@@ -17,7 +18,7 @@ export function builtinEntries(tag: string): LangEntry[] {
   if (!normalized || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]+)*$/.test(normalized)) return [];
   const path = `${DIR}${normalized}.lang`;
   if (!existsSync(path)) return [];
-  return parseLang(decodeUtf8(readFileSync(path), path), path).entries.filter((e) => BUILTIN_PHRASES.includes(e.text));
+  return parseLang(decodeUtf8(readFileSync(path), path), path).entries.filter((e) => BUILTIN_PHRASES.includes(e.text) || RUNTIME_TEXTS.has(e.text));
 }
 
 const byBytes = (a: string, b: string): number => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
