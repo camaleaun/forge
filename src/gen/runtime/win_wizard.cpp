@@ -9,9 +9,21 @@
 
 #include <cwchar>
 
+#ifdef FORGE_RTL
+#include "i18n.hpp"
+#endif
 #include "win_theme.hpp"
 
 namespace forge_app {
+
+#ifdef FORGE_RTL
+bool rtl_language(const std::wstring& tag) {
+  std::string narrow;
+  for (const wchar_t c : tag) narrow += c < 128 ? static_cast<char>(c) : '?';  // a tag is ASCII
+  return forge_i18n::rtl_tag(narrow);
+}
+#endif
+
 namespace {
 
 namespace theme = forge::win::theme;
@@ -102,9 +114,25 @@ class Window {
 
   HWND add(const wchar_t* type, int id, int x, int y, int w, int h, const wchar_t* text, DWORD style, bool bold = false) {
     const DWORD edge = std::wcscmp(type, L"EDIT") == 0 ? WS_EX_CLIENTEDGE : 0;
-    const HWND control = CreateWindowExW(edge, type, filled(text).c_str(), WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), window_,
+    std::wstring shown = filled(text);
+#ifdef FORGE_RTL
+    // The setup is not translated to a right-to-left language yet: a left-to-right mark keeps the full stop or the colon
+    // of an English sentence at its end.
+    if (mirrored_) {
+      for (std::size_t at = 0; (at = shown.find(L'\n', at)) != std::wstring::npos; at += 2) shown.insert(at, 1, L'\x200E');
+      if (!shown.empty() && (shown.back() == L'.' || shown.back() == L':')) shown += L'\x200E';
+    }
+#endif
+    const HWND control = CreateWindowExW(edge, type, shown.c_str(), WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), window_,
                                          reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
     SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(bold ? bold_ : font_), FALSE);
+#ifdef FORGE_RTL
+    // A path reads from left to right in every language.
+    if (mirrored_ && edge) {
+      SetWindowLongPtrW(control, GWL_EXSTYLE, GetWindowLongPtrW(control, GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_LAYOUTRTL));
+      InvalidateRect(control, nullptr, TRUE);
+    }
+#endif
     return control;
   }
   void label(int x, int y, int w, int h, const wchar_t* text, int id = kOther, bool bold = false) { add(L"STATIC", id, x, y, w, h, text, SS_NOPREFIX, bold); }
@@ -140,6 +168,12 @@ class Window {
     SendMessageW(window_, WM_SETREDRAW, FALSE, 0);
     while (const HWND child = GetWindow(window_, GW_CHILD)) DestroyWindow(child);
     delete_fonts();
+#ifdef FORGE_RTL
+    // A mirrored window: the controls made in it from now on are placed from the right, and are mirrored too.
+    mirrored_ = rtl_language(wizard_.language);
+    const LONG_PTR extended = GetWindowLongPtrW(window_, GWL_EXSTYLE);
+    SetWindowLongPtrW(window_, GWL_EXSTYLE, mirrored_ ? extended | WS_EX_LAYOUTRTL : extended & ~static_cast<LONG_PTR>(WS_EX_LAYOUTRTL));
+#endif
     NONCLIENTMETRICSW metrics = {};
     metrics.cbSize = sizeof(metrics);
     SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0, dpi_);
@@ -314,6 +348,9 @@ class Window {
         if (page_ == Page::Location) FrameRect(dc, &frame, brush(dc, COLOR_BTNSHADOW));
       }
       const HINSTANCE instance = GetModuleHandleW(nullptr);
+#ifdef FORGE_RTL
+      if (mirrored_) SetLayout(dc, LAYOUT_RTL | LAYOUT_BITMAPORIENTATIONPRESERVED);  // the app's icon keeps its sides
+#endif
       if (const HANDLE icon = LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, px(32), px(32), 0)) {
         DrawIconEx(dc, px(525), px(15), static_cast<HICON>(icon), px(32), px(32), 0, nullptr, DI_NORMAL);
         DestroyIcon(static_cast<HICON>(icon));
@@ -384,6 +421,9 @@ class Window {
   UINT dpi_ = 96;
   HFONT font_ = nullptr;
   HFONT bold_ = nullptr;
+#ifdef FORGE_RTL
+  bool mirrored_ = false;  // the chosen language is written right to left
+#endif
 };
 
 }  // namespace

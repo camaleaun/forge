@@ -22,5 +22,8 @@ struct Wizard {
 };
 
 Wizard::Answer run_wizard(Wizard& wizard);
+#ifdef FORGE_RTL
+bool rtl_language(const std::wstring& tag);  // written right to left
+#endif
 
 }  // namespace forge_app

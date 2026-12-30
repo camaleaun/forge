@@ -2,7 +2,7 @@
 // window: the layout mirrors with the active language, and back.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
@@ -46,8 +46,8 @@ async function build(name: string, ir: Ir): Promise<string> {
   return join(out, `${ir.app.name}.exe`);
 }
 
-function open(binary: string) {
-  const env = { ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: 'ar', FORGE_APPEARANCE: 'light', FORGE_I18N_CACHE_DIR: join(base, 'no-cache'), FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/' };
+function open(binary: string, extra: Record<string, string> = {}) {
+  const env = { ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: 'ar', FORGE_APPEARANCE: 'light', FORGE_I18N_CACHE_DIR: join(base, 'no-cache'), FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/', ...extra };
   const child = spawn(binary, [], { env, stdio: 'ignore' });
   running.add(child);
   child.on('exit', () => running.delete(child));
@@ -132,5 +132,29 @@ describe('given a generated Windows app with an Arabic pack', { skip }, () => {
     await app.drive('choose', '1', 'wait', '200', 'shot', file);
     printWindow('ltr icons', file);
     app.stop();
+  });
+
+  // Under another name than the app's, the program offers to install itself (nothing is installed: Cancel).
+  it('when the setup runs in Arabic, then its windows are mirrored, and the folder stays left to right', async () => {
+    const setup = join(base, 'setup-ar.exe');
+    copyFileSync(plain, setup);
+    const app = open(setup, { FORGE_LOCALE: 'ar' });
+    const language = await app.drive('setup', 'physical', 'directions');
+    const welcome = await app.drive('setup', 'click', 'OK', 'wait', '200', 'physical');
+    const file = join(base, 'setup.bmp');
+    await app.drive('setup', 'shot', file);
+    printWindow('rtl setup welcome', file);
+    const location = await app.drive('setup', 'click', '&Next', 'wait', '200', 'physical', 'directions');
+    await app.drive('setup', 'shot', file);
+    printWindow('rtl setup location', file);
+    await app.drive('setup', 'click', 'Cancel');
+    app.stop();
+    // The OK button is 88 wide at 215 of 404 in a left-to-right window.
+    assert.ok(language.includes('Button 101 88') && language.includes('forge-setup mirrored'), language.join('\n'));
+    // Next is 88 wide at 378 of 581.
+    assert.ok(welcome.includes('Button 115 88'), welcome.join('\n'));
+    const edit = location.find((line) => line.startsWith('Edit'))!;
+    assert.equal(edit, 'Edit 161 376');
+    assert.ok(location.includes('Edit') && location.includes('forge-setup mirrored'), location.join('\n'));
   });
 });

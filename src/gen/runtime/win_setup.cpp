@@ -152,6 +152,9 @@ int ask(const Question& question, bool* checked = nullptr) {
   config.cbSize = sizeof(config);
   config.hInstance = instance;
   config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
+#ifdef FORGE_RTL
+  if (rtl_language(language())) config.dwFlags |= TDF_RTL_LAYOUT;
+#endif
   config.dwCommonButtons = question.common;
   config.pszWindowTitle = display_name().c_str();
   if (FindResourceW(instance, MAKEINTRESOURCEW(1), RT_GROUP_ICON)) config.pszMainIcon = MAKEINTRESOURCEW(1);

@@ -16,6 +16,7 @@
 //   close           closes the window
 //   directions      each visible control: type, "right" or "left" for a label, then "reading" (WS_EX_RTLREADING) and
 //                   "mirrored" (WS_EX_LAYOUTRTL); then the window itself
+//   physical        each visible control as "type x w": where it is on the screen, from the left edge of the client area
 //   menuflags       the title of the menu bar and the first item: "right" when they read from right to left
 //   isolates        the width of a letter and of the same letter between U+2068 and U+2069, in the message font
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
@@ -171,6 +172,20 @@ void directions() {
   }
 }
 
+// Unlike dump, which counts from the start of a mirrored window: from its left edge.
+void physical() {
+  RECT area;
+  GetClientRect(g_window, &area);
+  MapWindowPoints(g_window, nullptr, reinterpret_cast<POINT*>(&area), 2);
+  for (const HWND child : controls()) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    RECT r;
+    GetWindowRect(child, &r);
+    std::printf("%s %d %d\n", type, dips(r.left - area.left), dips(r.right - r.left));
+  }
+}
+
 void menu_flags() {
   const HMENU bar = GetMenu(g_window);
   const auto flag = [](HMENU menu) {
@@ -291,6 +306,7 @@ int drive(int argc, char** argv) {
     else if (command == "menu") print_menu();
     else if (command == "directions") directions();
     else if (command == "menuflags") menu_flags();
+    else if (command == "physical") physical();
     else if (command == "isolates") isolates();
     else if (command == "choose") SendMessageW(g_window, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(g_window), 0), std::atoi(argv[++i])), 0);
     else if (command == "pixel") {
