@@ -231,3 +231,12 @@ describe('given a macOS release with only the .dmg', () => {
     for (const assets of [[dmg, zip], [zip, dmg]]) assert.equal(buildManifest(options, assets).platforms['darwin-arm64'].sha256, 'z1');
   });
 });
+
+describe('given a Linux release with only .deb, .rpm and .snap', () => {
+  it('when the manifest is written, then they are listed as packages and the platform has no portable file', () => {
+    const assets = ['deb', 'rpm', 'snap'].map((kind) => ({ name: `hello-0.2.0-linux-x86_64.${kind}`, sha256: kind, size: 1 }));
+    const manifest = buildManifest({ version: '0.2.0', repo: 'o/r', tag: 'v0.2.0' }, assets);
+    assert.deepEqual(manifest.platforms, {});
+    assert.deepEqual(Object.keys(manifest.packages!['linux-x86_64']), ['deb', 'rpm', 'snap']);
+  });
+});
