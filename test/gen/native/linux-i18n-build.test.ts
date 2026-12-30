@@ -1,6 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -54,6 +54,34 @@ describe('given a generated i18n hello project on Linux', { skip: !canBuild && S
     const result = spawnSync(binary, ['--locale', 'pt-BR', '--greet'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', FORGE_I18N_CACHE_DIR: cache } });
     assert.equal(result.stdout, 'Olá, mundo!\n');
     assert.equal(result.status, 0);
+  });
+  it('when a language is chosen in the Language menu, then the menu itself changes language and marks the choice', { skip: !(has('sh', ['-c', 'command -v xvfb-run']) && has('sh', ['-c', 'command -v gdbus'])) && 'needs xvfb-run and gdbus' }, () => {
+    const home = mkdtempSync(join(tmpdir(), 'forge-gen-linux-i18n-home-'));
+    const id = /gtk_application_new\("([^"]+)"/.exec(readFileSync(join(dir, 'ui_linux.cpp'), 'utf8'))![1];
+    const path = `/${id.replaceAll('.', '/').replaceAll('-', '_')}`;
+    // GTK publishes the actions and the menu bar of an app on the session bus.
+    const script = `"$1" & app=$!
+sleep 3
+show() {
+  gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Describe language
+  gdbus call --session --dest ${id} --object-path ${path}/menus/menubar --method org.gtk.Menus.Start '[0,1,2,3]'
+}
+show
+gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Activate language "[<'pt-BR'>]" '{}'
+sleep 1
+show
+kill $app`;
+    try {
+      const env = { PATH: process.env.PATH ?? '', HOME: home, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', FORGE_LOCALE_PREFERENCE: 'en', FORGE_I18N_CACHE_DIR: cache };
+      const result = spawnSync('xvfb-run', ['-a', 'dbus-run-session', '--', 'bash', '-c', script, 'bash', binary], { encoding: 'utf8', env, timeout: 60000 });
+      const lines = result.stdout.trim().split('\n');
+      assert.equal(lines.length, 5, result.stdout + result.stderr);
+      assert.match(lines[1], /'Language'.*'Auto \(system language\)'.*'English'.*'Português \(Brasil\)'/);
+      assert.match(lines[3], /'pt-BR'/, 'the marked item');
+      assert.match(lines[4], /'Português \(Brasil\)'/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
   it('when run with --greet in English, then it prints the greeting', () => {
     const result = spawnSync(binary, ['--greet'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', LANG: 'en_US.UTF-8' } });

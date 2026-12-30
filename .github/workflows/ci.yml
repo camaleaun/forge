@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [trunk]
+    branches: [trunk, linux-idioma-tema]
   pull_request:
 
 permissions:
