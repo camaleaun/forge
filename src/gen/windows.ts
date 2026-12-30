@@ -6,7 +6,7 @@ import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { checkProgressSources, languageChoices, layoutOf } from './layout.ts';
 import type { Changes, LayoutNode, Padding } from './layout.ts';
-import { navigationUsed } from './steps.ts';
+import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
 import { isCustomButton } from './windows-features.ts';
 
@@ -128,6 +128,10 @@ class Emitter {
     if (node.icon !== undefined) this.emit(`${v}->icon = &forge_icons::icon_${node.icon};`);
     if (node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '') this.emit(`${v}->icon_only = true;`);
     if (node.role === 'step') this.emit(`g_window.add_step(${v}, ${node.step?.width ?? this.size[0]}, ${node.step?.height ?? this.size[1]});`);
+    if (node.role === 'step' && hasStepTitles(this.ir)) {
+      const title = screenTitle(this.ir, node);
+      this.emit(this.i18n && title.kind !== 'literal' ? `g_surface.bind_text(${v}, ${textExpr(this.ir, title)});` : `g_window.set_text(${v}, ${cppString(textOf(title))});`);
+    }
     node.children.forEach((child) => this.node(child, node));
     if (node.when) this.emit(this.i18n ? `g_surface.add_failed_view(${v});` : `g_window.set_visible(${v}, false);`);
   }
@@ -171,7 +175,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions): string {
   const emitter = new Emitter(ir, translated, size, hasRtlPack(i18n));
   emitter.node(layout);
   const { title } = ir.root;
-  const windowTitle = translated && title !== undefined && title.kind !== 'literal'
+  const windowTitle = translated && title !== undefined && title.kind !== 'literal' && !hasStepTitles(ir)
     ? `g_surface.bind_text(nullptr, ${textExpr(ir, title)});`
     : `g_window.set_title(${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
   const cases = emitter.handlers.map((handler, tag) => `    case ${tag}: action_${handler}(g_surface); break;\n`).join('');

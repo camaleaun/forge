@@ -241,6 +241,7 @@ class Window {
   void set_fraction(Widget* widget, double fraction);
 #endif
 #if FORGE_HAS_STEPS
+  const Widget* shown_step() const;  // its text, if any, is the title of the window
   void show_step(std::size_t index);
   std::size_t step() const { return step_; }
   std::size_t step_count() const { return step_count_; }

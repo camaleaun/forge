@@ -238,7 +238,11 @@ void Window::set_menu(const char* title, const MenuEntry* entries, int count) {
 #endif
 
 void Window::set_text(Widget* widget, const char* text) {
-  if (!widget->text.set(text) || !widget->handle) return;
+  const bool changed = widget->text.set(text);
+#if FORGE_HAS_STEPS
+  if (changed && widget == shown_step()) set_title(text);  // the title of the screen
+#endif
+  if (!changed || !widget->handle) return;
   SetWindowTextW(widget->handle, Wide(text).c_str());
   layout_soon();
 }
@@ -295,11 +299,18 @@ void Window::set_fraction(Widget* widget, double fraction) {
 #endif
 
 #if FORGE_HAS_STEPS
+const Widget* Window::shown_step() const {
+  const Widget* page = steps_;
+  for (std::size_t i = 0; page && i < step_; ++i) page = page->next_step;
+  return page;
+}
+
 void Window::show_step(std::size_t index) {
   if (index >= step_count_) return;
   step_ = index;
   std::size_t i = 0;
   for (Widget* each = steps_; each; each = each->next_step) each->item.hidden = i++ != index;
+  if (const Widget* page = shown_step(); page && !page->text.empty()) set_title(page->text.get());
   if (!window_) return;
   resize_to_step();
   layout();

@@ -61,3 +61,11 @@ export function footerIr(): Ir {
   ir.commands = [];
   return ir;
 }
+
+// The same two screens with titles: the first has its own, the second takes the window's.
+export function titledStepsIr(): Ir {
+  const ir = stepsIr();
+  ir.root.title = { kind: 'literal', value: 'Setup' };
+  ir.root.children[0].children[0].title = { kind: 'literal', value: 'Language' };
+  return ir;
+}

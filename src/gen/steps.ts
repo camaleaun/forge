@@ -1,7 +1,17 @@
-import type { Ir, Node } from '../ir/types.ts';
+import type { Ir, Node, TextValue } from '../ir/types.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
 export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean };
+
+// Whether any <step> has a title of its own: then each screen has one, its own or the window's.
+export function hasStepTitles(ir: Ir): boolean {
+  const titled = (node: Ir['root']): boolean => (node.kind === 'step' && node.title !== undefined) || node.children.some(titled);
+  return titled(ir.root);
+}
+
+export function screenTitle(ir: Ir, step: { title?: TextValue }): TextValue {
+  return step.title ?? ir.root.title ?? { kind: 'literal', value: ir.app.displayName ?? ir.app.name };
+}
 
 export function stepIds(ir: Ir): string[] {
   const ids: string[] = [];
@@ -56,6 +66,8 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
     gtk_widget_set_size_request(gtk_window_get_child(GTK_WINDOW(window_)), steps_[index].width, steps_[index].height);
     gtk_window_set_default_widget(GTK_WINDOW(window_), steps_[index].primary);
     if (steps_[index].primary) gtk_widget_grab_focus(steps_[index].primary);  // a focused button would take Enter itself${hasCancel ? '\n    cancel_ = steps_[index].cancel;' : ''}`;
+  const titled = hasStepTitles(ir);
+  const retitle = mac ? '[window_ setTitle:[NSString stringWithUTF8String:steps_[current_].title.c_str()]];' : 'gtk_window_set_title(GTK_WINDOW(window_), steps_[current_].title.c_str());';
   const members: string[] = [];
   if (hasSteps) {
     members.push(`  // <steps>: one page per screen; showing one hides the others and sizes the window to it.
@@ -63,6 +75,16 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
   void start_steps(${window} window) {
     window_ = window;
     show(0);
+  }`);
+  }
+  if (titled) {
+    members.push(`  // The title of a screen, which the window takes while it shows that screen.
+  void page_title(${view} page, const std::string& title) {
+    for (std::size_t i = 0; i < steps_.size(); ++i) {
+      if (steps_[i].view != page) continue;
+      steps_[i].title = title;
+      if (window_ && i == current_) ${retitle}
+    }
   }`);
   }
   if (!mac && hasCancel) {
@@ -90,7 +112,7 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
     int width;
     int height;
     ${button} primary;
-    ${button} cancel;
+    ${button} cancel;${titled ? '\n    std::string title{};' : ''}
   };
   void show(std::size_t index) {
     if (index >= steps_.size()) return;
@@ -98,7 +120,7 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
     for (std::size_t i = 0; i < steps_.size(); ++i) {
       ${hide}${keys ? `\n      ${keys}` : ''}
     }
-    ${resize}
+    ${resize}${titled ? `\n    ${retitle}` : ''}
   }
   std::vector<Step> steps_;
   std::size_t current_ = 0;
@@ -151,9 +173,17 @@ function withFailedViews(source: string, flavor: 'macos' | 'linux'): string {
 }
 
 // Puts the members in the Surface class: before its first private section.
+// In an app with language packs the title of a screen is a bound text like any other.
+function withPageTitles(source: string, flavor: 'macos' | 'linux'): string {
+  const show = flavor === 'macos' ? 'page_title((NSView*)bound.object, value.UTF8String);' : 'page_title(bound.object, value);';
+  // An app with one language includes nothing that brings std::string in.
+  return source.replace('#include "forge_app.hpp"\n', '#include <string>\n\n#include "forge_app.hpp"\n').replace('enum class Kind { ', 'enum class Kind { Page, ').replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Page: ${show} break;\n${line}`);
+}
+
 export function withStepMembers(source: string, ir: Ir, flavor: 'macos' | 'linux'): string {
   const members = stepMembers(ir, flavor);
   const withMembers = members === '' ? source : source.replace('\n private:', `${members}\n private:`);
-  const withButtons = hasWaitingButton(ir) ? withWaitingButtons(withMembers, flavor) : withMembers;
+  const titled = hasStepTitles(ir) ? withPageTitles(withMembers, flavor) : withMembers;
+  const withButtons = hasWaitingButton(ir) ? withWaitingButtons(titled, flavor) : titled;
   return hasFailedView(ir) ? withFailedViews(withButtons, flavor) : withButtons;
 }

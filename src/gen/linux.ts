@@ -7,7 +7,7 @@ import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
-import { stepIds, withStepMembers } from './steps.ts';
+import { hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -277,6 +277,10 @@ class Emitter {
         return found ? `w_${found.id}` : 'nullptr';
       };
       this.emit('', `g_surface.add_step(${v}, ${size[0]}, ${size[1]}, ${marked('primary')}, ${marked('cancel')});`);
+      if (hasStepTitles(this.ir)) {
+        const title = screenTitle(this.ir, node);
+        this.emit(this.i18n && title.kind !== 'literal' ? `g_surface.bind_text(Kind::Page, ${v}, ${textExpr(this.ir, title)});` : `g_surface.page_title(${v}, ${cppString(textOf(title))});`);
+      }
     }
   }
 
@@ -706,7 +710,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   g_surface.show_menu(app, window);`;
   const title = root.title;
   const windowTitle =
-    translated && title !== undefined && title.kind !== 'literal'
+    translated && title !== undefined && title.kind !== 'literal' && !hasStepTitles(ir)
       ? `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`
       : `gtk_window_set_title(GTK_WINDOW(window), ${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
   const initialStates = translated ? ir.states.map((state) => `  g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('') : '';

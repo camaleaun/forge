@@ -14,7 +14,7 @@ import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
 import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr, failedIr, systemColorIr } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
-import { footerIr, stepsIr } from './steps-irs.ts';
+import { footerIr, titledStepsIr } from './steps-irs.ts';
 import { everythingIr } from './all-features-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
@@ -111,7 +111,7 @@ describe('given generated Windows apps', { skip }, () => {
     waiting.root.children[1].disabledDuringDownload = true;
     [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked] = await Promise.all([
       build('hello', helloIr(), {}, []),
-      build('steps', stepsIr()),
+      build('steps', titledStepsIr()),
       build('footer', footerIr()),
       build('translated', waiting, { i18n: optionsFor({ appId: APP_ID }) }),
       build('bundled', helloI18nIr(), { i18n: optionsFor({ appId: APP_ID, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
@@ -241,11 +241,11 @@ describe('given generated Windows apps', { skip }, () => {
   it('when the app has steps, then Enter and Escape press the primary and cancel buttons and the window takes the size of each page', async () => {
     const app = open(steps);
     const first = await app.drive('dump');
-    assert.match(first[0], /^window 420 180 /);
+    assert.equal(first[0], 'window 420 180 Language');
     assert.deepEqual(first.slice(1).map((line) => line.split(' ').at(-1)), ['Next', 'Back']);
     assert.match(first[1], /on\+focus Next$/, 'the primary button has the focus');
     const second = await app.drive('key', 'enter', 'dump');
-    assert.match(second[0], /^window 600 200 /, 'no height of its own: the root one');
+    assert.equal(second[0], 'window 600 200 Setup', 'no height or title of its own: the root ones');
     assert.deepEqual(second.slice(1).map((line) => line.split(' ').at(-1)), ['Back', 'Again', 'Next', 'Quit']);
     assert.match((await app.drive('key', 'escape', 'dump'))[0], /^window 420 180 /);
     assert.match((await app.drive('click', 'Next', 'wait', '50', 'click', 'Again', 'wait', '50', 'dump'))[0], /^window 420 180 /, 'go to a step by name');

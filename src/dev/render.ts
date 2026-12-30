@@ -238,7 +238,12 @@ function render(){
   var els=all('[data-msg-key]');
   for(var i=0;i<els.length;i++){var t=texts[Number(els[i].getAttribute('data-msg-key'))];if(t)els[i].textContent=tr(t);}
   for(var id in values)renderState(id);
-  if(data.root.title)document.title=tr(data.root.title);
+  renderTitle();
+}
+function renderTitle(){
+  var steps=data.root.children.filter(function(c){return c.kind==='steps';})[0];
+  var title=(steps&&steps.children[current]&&steps.children[current].title)||data.root.title;
+  if(title)document.title=tr(title);
 }
 // <steps>: only the current step shows; next, back, goTo and quit move between them (the preview ignores step sizes).
 var current=0;
@@ -252,6 +257,7 @@ function showStep(to){
   else if(to===0)at=0;
   current=at;
   for(var j=0;j<steps.length;j++)steps[j].hidden=j!==current;
+  renderTitle();
 }
 // Enter fires the primary button and Escape the cancel button of the visible step (a disabled button does nothing).
 function pressKey(name){
@@ -400,7 +406,8 @@ export function renderPage(ir: Ir, options: { languages?: string[] } = {}): stri
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
   const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${notice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, icons: undefined, languages, texts })}</script>`;
-  return document_(ir.root.title ? textOf(ir.root.title) : ir.app.name, body + json, APP_SCRIPT);
+  const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
+  return document_(first ? textOf(first) : ir.app.name, body + json, APP_SCRIPT);
 }
 
 export function renderErrorPage(errors: string[]): string {

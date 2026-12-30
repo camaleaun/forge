@@ -5,7 +5,7 @@ import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, paddingSide, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
-import { stepIds, withStepMembers } from './steps.ts';
+import { hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -330,6 +330,10 @@ class Emitter {
       return found ? `w_${found.id}` : 'nil';
     };
     this.emit(`g_surface.add_step(${v}, ${width}, ${height}, ${marked('primary')}, ${marked('cancel')});`);
+    if (hasStepTitles(this.ir)) {
+      const title = screenTitle(this.ir, node);
+      this.emit(this.i18n && title.kind !== 'literal' ? `g_surface.bind_text(Kind::Page, ${v}, ${textExpr(this.ir, title)});` : `g_surface.page_title(${v}, ${cppString(textOf(title))});`);
+    }
   }
 
   text(node: LayoutNode, parent: LayoutNode): void {

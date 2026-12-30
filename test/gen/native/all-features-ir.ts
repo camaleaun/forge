@@ -15,6 +15,7 @@ export function everythingIr(): Ir {
     node('steps', 'steps_1', {
       children: [
         node('step', 'first', {
+          title: { kind: 'message', text: 'Greet' },
           style: { gap: 8, padding: [10, 10, 10, 10] },
           children: [
             { ...text, style: { ...text.style, whiteSpace: 'normal' } },

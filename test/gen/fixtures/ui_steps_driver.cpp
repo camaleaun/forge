@@ -92,6 +92,8 @@ void report() {
   gboolean dark = FALSE;
   g_object_get(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", &dark, nullptr);
   std::printf("dark=%d\n", dark ? 1 : 0);
+  const char* title = gtk_window_get_title(the_window());
+  std::printf("title=%s\n", title ? title : "");
   GtkWidget* content = gtk_window_get_child(the_window());
   // The size of the whole content widget, padding included (gtk_widget_get_width leaves the CSS padding out).
   graphene_rect_t box;

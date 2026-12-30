@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { ROOT } from '../helpers.ts';
 import type { Ir } from '../../../src/ir/types.ts';
-import { footerIr, stepsIr } from './steps-irs.ts';
+import { footerIr, stepsIr, titledStepsIr } from './steps-irs.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', '--libs', 'gtk4'], { encoding: 'utf8' });
@@ -20,6 +20,7 @@ const binary = join(dir, 'app');
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 const footerBinary = join(dir, 'footer');
+const titledBinary = join(dir, 'titled');
 
 function compile(ir: Ir, out: string): void {
   const sub = mkdtempSync(join(dir, 'p-'));
@@ -35,6 +36,7 @@ before(() => {
   if (!canRun) return;
   compile(stepsIr(), binary);
   compile(footerIr(), footerBinary);
+  compile(titledStepsIr(), titledBinary);
 });
 
 function output(program: string, args: string[], extra: Record<string, string> = {}): string[] {
@@ -73,6 +75,10 @@ describe('given a generated GTK app with two screens, running in a real window',
     assert.deepEqual(dark({ FORGE_PORTAL: '1' }, 'portal:2', 'portal:1'), ['dark=1', 'dark=0', 'dark=1']);
     assert.deepEqual(dark({ FORGE_PORTAL: '0' }), ['dark=0'], 'no preference');
     assert.deepEqual(dark({ FORGE_APPEARANCE: 'dark' }), ['dark=1']);
+  });
+  it('when the screens have titles, then the window takes the title of the screen it shows', () => {
+    const titles = output(titledBinary, ['Next', 'Back']).filter((line) => line.startsWith('title='));
+    assert.deepEqual(titles, ['title=Language', 'title=Setup', 'title=Language']);
   });
   it('when Quit is clicked, then the app ends by itself (no further report)', () => {
     assert.equal(lines('Next', 'Quit').length, 2);

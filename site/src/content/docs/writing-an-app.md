@@ -187,6 +187,7 @@ A window can hold several screens, like an installer or a dialog flow. Put one `
 ```
 
 - The first `<step>` is shown first. Every `<step>` needs a unique `id` and at least one child element; `width` and `height` are optional numbers in px: the window size of that screen on native targets. A step without them keeps the window size from `App.css`.
+- `<step title="...">` is the title of the window while that screen shows. When at least one step has a title, a step without one takes the title of the `<window>`.
 - Style a screen with the `step` selector in CSS (same layout properties as `view`, except `width` and `height`, which come from the attributes).
 - `next` and `back` stop at the last and first screen. `goTo('id')` names a step: an unknown id is a build error at the button. `quit` closes the app (in the preview it returns to the first step and shows a notice).
 - A handler can combine them with state: `function confirm() { message.set('Done'); next(); }` runs the effects in order.
