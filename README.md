@@ -73,6 +73,15 @@ Layout follows the CSS logical properties, so that one style sheet serves langua
 `padding-block` (one or two values) and `padding-inline-start/end`, `padding-block-start/end`. The `padding`
 shorthand with four values stays physical, as in CSS, and logical and physical declarations compete in one cascade.
 
+## Right to left
+
+An app with a language pack for a language written from right to left (`ar.po`, `he.po`, ...) follows the direction
+of the language in use, also when it is changed in the Language menu: rows, start and end, logical padding, progress
+bars and the menus mirror, in the preview and on macOS, Linux and Windows. `left`, `right` and the four values of
+`padding` stay where they are, and icons and pictures are not flipped. Arguments inserted in a text (`%s`, `%d`) are
+isolated, so that a number or a name in another script stays in its place. An app without such a pack carries none of
+this code. The Windows setup window is mirrored too, but its own texts exist in English and Portuguese only.
+
 ## App icon
 
 - `icon.svg` next to `App.tsx`: a classic `AppIcon.icns`, rendered by forge's own SVG rasterizer.
