@@ -93,6 +93,11 @@ const std::wstring& name() {
   static const std::wstring value = wide(SETUP.name);
   return value;
 }
+
+const std::wstring& display_name() {
+  static const std::wstring value = SETUP.display_name != nullptr ? wide(SETUP.display_name) : name();
+  return value;
+}
 std::wstring settings_key() { return L"Software\\" + wide(SETUP.app_id); }
 std::wstring uninstall_key() { return kUninstallKey + wide(SETUP.app_id); }
 std::wstring programs() { return variable(L"LOCALAPPDATA") + L"\\Programs"; }
@@ -112,11 +117,11 @@ const std::wstring& folder() {
   return g_folder;
 }
 std::wstring program() { return folder() + L"\\" + name() + L".exe"; }
-std::wstring shortcut() { return variable(L"APPDATA") + L"\\Microsoft\\Windows\\Start Menu\\Programs\\" + name() + L".lnk"; }
+std::wstring shortcut() { return variable(L"APPDATA") + L"\\Microsoft\\Windows\\Start Menu\\Programs\\" + display_name() + L".lnk"; }
 std::wstring desktop_shortcut() {
   wchar_t path[MAX_PATH] = L"";
   SHGetFolderPathW(nullptr, CSIDL_DESKTOPDIRECTORY, nullptr, SHGFP_TYPE_CURRENT, path);
-  return std::wstring(path) + L"\\" + name() + L".lnk";
+  return std::wstring(path) + L"\\" + display_name() + L".lnk";
 }
 
 bool same_path(const std::wstring& a, const std::wstring& b) { return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL; }
@@ -126,7 +131,7 @@ std::wstring filled(std::wstring text, const std::wstring& old_version = L"") {
     const std::size_t at = text.find(mark);
     if (at != std::wstring::npos) text.replace(at, std::wcslen(mark), value);
   };
-  put(L"{}", name());
+  put(L"{}", display_name());
   put(L"{old}", old_version);
   put(L"{new}", wide(SETUP.version));
   return text;
@@ -148,7 +153,7 @@ int ask(const Question& question, bool* checked = nullptr) {
   config.hInstance = instance;
   config.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT;
   config.dwCommonButtons = question.common;
-  config.pszWindowTitle = name().c_str();
+  config.pszWindowTitle = display_name().c_str();
   if (FindResourceW(instance, MAKEINTRESOURCEW(1), RT_GROUP_ICON)) config.pszMainIcon = MAKEINTRESOURCEW(1);
   config.pszMainInstruction = question.title.c_str();
   config.pszContent = question.note.c_str();
@@ -275,7 +280,7 @@ bool register_program() {
   number(L"NoModify", 1);
   number(L"NoRepair", 1);
   RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"ForgeVersion", REG_QWORD, &SETUP.number, sizeof SETUP.number);
-  return text(L"DisplayName", name()) && text(L"DisplayVersion", wide(SETUP.version)) && text(L"Publisher", name()) && text(L"DisplayIcon", program()) &&
+  return text(L"DisplayName", display_name()) && text(L"DisplayVersion", wide(SETUP.version)) && text(L"Publisher", display_name()) && text(L"DisplayIcon", program()) &&
          text(L"InstallLocation", folder()) && text(L"UninstallString", quoted + L" --forge-uninstall") &&
          text(L"QuietUninstallString", quoted + L" --forge-uninstall --quiet");
 }
@@ -374,7 +379,8 @@ int uninstall(bool quiet) {
 // The first install: the wizard. The language chosen there is the language of the app, installed or not.
 int ask_wizard() {
   Wizard wizard;
-  wizard.name = name();
+  wizard.name = display_name();
+  wizard.folder_name = name();
   wizard.version = wide(SETUP.version);
   wizard.folder = folder();
   wizard.language = language();

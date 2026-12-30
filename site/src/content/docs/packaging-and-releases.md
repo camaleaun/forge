@@ -66,7 +66,7 @@ The snap uses core24, strict confinement and the GNOME extension (which provides
 
 ### App id, settings and cache
 
-The reverse-DNS app id names the `.desktop` file, the icons, the AppStream metadata and the GTK application id. The default is `local.forge.<name>` with `-` turned into `_` (`my-app` becomes `local.forge.my_app`). Set your own in `package.json`:
+The reverse-DNS app id names the `.desktop` file, the icons, the AppStream metadata and the GTK application id. The default is `local.forge.<name>` with `-` turned into `_` (`my-app` becomes `local.forge.my_app`). Set your own in `package.json`; it then also is the macOS bundle id (`_` becomes `-` there) and the Windows app id, so choose it before the first release and never change it:
 
 ```json
 { "name": "my-app", "version": "1.0.0", "forge": { "appId": "org.example.my_app" } }

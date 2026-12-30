@@ -15,6 +15,7 @@ struct SetupInfo {
   const SetupLanguage* languages;
   int language_count;
   const char* bundled;  // the language that the program carries, or ""
+  const char* display_name;  // what people read, or null for the name (which names the files and folders)
 };
 extern const SetupInfo SETUP;  // the generated setup.cpp
 

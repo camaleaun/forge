@@ -646,7 +646,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): s
   const windowTitle =
     translated && title !== undefined && title.kind !== 'literal'
       ? `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`
-      : `gtk_window_set_title(GTK_WINDOW(window), ${cppString(title ? textOf(title) : ir.app.name)});`;
+      : `gtk_window_set_title(GTK_WINDOW(window), ${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
   const initialStates = translated ? ir.states.map((state) => `  g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('') : '';
   const css = emitter.css.length === 0 ? '' : `
   static const char* const css = R"css(

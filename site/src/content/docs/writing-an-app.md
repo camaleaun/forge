@@ -31,6 +31,14 @@ An app is a folder with four files:
 
 The paths are relative to the folder of `package.json`, must exist and cannot be symbolic links. `forge i18n extract` writes `template.lang` into the configured folder and never creates it, and `forge start` also reloads when a file in it changes.
 
+`name` in `package.json` is lowercase and names the program, its files and folders. To show another spelling to people, set `displayName`:
+
+```json
+"forge": { "displayName": "fTorrent" }
+```
+
+It is used for the macOS `.app`, its menu and the `.dmg` window, the Windows file properties, installer, shortcuts and `.msi`, the Linux launcher and store pages, and as the window title when `<window>` has none.
+
 ## App.tsx
 
 `App.tsx` imports `state` from `forge`, imports its stylesheet, and default-exports a component that returns a single `<window>`:

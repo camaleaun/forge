@@ -9,7 +9,8 @@ import { buildIr } from '../ir/build.ts';
 import type { Ir } from '../ir/types.ts';
 import type { PackageInfo } from '../i18n/project.ts';
 import { loadProject } from './load.ts';
-import { projectPaths } from './paths.ts';
+import { forgeSettings, projectPaths } from './paths.ts';
+import { DISPLAY_NAME_PATTERN } from '../ir/names.ts';
 import { applyStyles, parseStyles } from './styles.ts';
 
 // Loads the app in `dir` for `target` (default: the web preview; see src/ir/targets.ts) and returns its IR (with resolved styles) or every error found.
@@ -35,6 +36,11 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   const errors = [...built.errors, ...css.errors];
   if (!built.ir) return { errors };
   errors.push(...applyStyles(built.ir, css.rules, 'App.css', target));
+  const { displayName } = forgeSettings(dir);
+  if (displayName !== undefined) {
+    if (typeof displayName === 'string' && DISPLAY_NAME_PATTERN.test(displayName)) built.ir.app.displayName = displayName;
+    else errors.push(`package.json: forge.displayName must be 1 to 64 letters, digits, spaces or . _ + ( ) ' & -, starting with a letter or digit, got ${JSON.stringify(displayName)}`);
+  }
 
   // The .svg files the app imports and shows.
   const icons: IconData[] = [];

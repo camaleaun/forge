@@ -51,7 +51,8 @@ export type Node = {
 
 export type Ir = {
   irVersion: 2;
-  app: { name: string; version: string; icon?: string };
+  // displayName is what people read ("fTorrent"); name stays the technical one (program, files, folders).
+  app: { name: string; version: string; icon?: string; displayName?: string };
   root: Node;
   states: { id: string; initial: TextValue }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.

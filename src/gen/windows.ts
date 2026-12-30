@@ -143,7 +143,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions): string {
   const { title } = ir.root;
   const windowTitle = translated && title !== undefined && title.kind !== 'literal'
     ? `g_surface.bind_text(nullptr, ${textExpr(ir, title)});`
-    : `g_window.set_title(${cppString(title ? textOf(title) : ir.app.name)});`;
+    : `g_window.set_title(${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
   const cases = emitter.handlers.map((handler, tag) => `    case ${tag}: action_${handler}(g_surface); break;\n`).join('');
   const goStep = navigationUsed(ir).step
     ? `class AppSurface : public WinSurface {

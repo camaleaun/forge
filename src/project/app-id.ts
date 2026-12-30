@@ -12,9 +12,11 @@ function customId(forge: unknown): string | undefined {
   return value;
 }
 
-// local.forge.<name> by default (never changes, so saved preferences survive); forge.appId overrides it on Linux.
-// D-Bus names do not allow "-", so Linux ids use "_" instead.
+// local.forge.<name> by default (never changes, so saved preferences survive); forge.appId overrides it everywhere.
+// D-Bus names do not allow "-", so Linux ids use "_" instead; macOS bundle ids do not allow "_".
 export function appIdFor(pkg: AppIdSource, target: string): string {
-  if (target !== 'linux') return `local.forge.${pkg.name}`;
-  return (customId(pkg.forge) ?? `local.forge.${pkg.name}`).replaceAll('-', '_');
+  const custom = customId(pkg.forge);
+  if (target === 'linux') return (custom ?? `local.forge.${pkg.name}`).replaceAll('-', '_');
+  if (custom === undefined) return `local.forge.${pkg.name}`;
+  return target === 'macos' ? custom.replaceAll('_', '-') : custom;
 }

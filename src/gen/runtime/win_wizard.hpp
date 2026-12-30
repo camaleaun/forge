@@ -10,7 +10,8 @@ namespace forge_app {
 struct Wizard {
   enum class Answer { Cancel, JustOpen, Install };
 
-  std::wstring name;
+  std::wstring name;         // what people read
+  std::wstring folder_name;  // what a chosen folder gets appended
   std::wstring version;
   std::vector<std::pair<std::wstring, std::wstring>> languages;  // tag and name; empty: the language is not asked
   // The answers; what is here before is what the windows show first.

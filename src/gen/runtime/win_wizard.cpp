@@ -239,7 +239,7 @@ class Window {
           std::wstring folder = path;
           CoTaskMemFree(path);
           if (folder.back() != L'\\') folder += L'\\';
-          SetDlgItemTextW(window_, kFolder, (folder + wizard_.name).c_str());
+          SetDlgItemTextW(window_, kFolder, (folder + wizard_.folder_name).c_str());
         }
         item->Release();
       }

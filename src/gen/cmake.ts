@@ -12,6 +12,8 @@ export interface CmakeOptions {
   rtl?: boolean;
   // Compile the HTTP library (default: when i18n is on). See needsHttp in index.ts.
   http?: boolean;
+  // The bundle identifier (default: local.forge.<name>).
+  appId?: string;
 }
 
 // Configure-time lookup of actool and its version (short-bundle-version follows the Xcode version, e.g. 26.6).
@@ -69,6 +71,13 @@ ${icon ? `else()\n  ${iconFile}\n` : ''}endif()
 
 export function generateCmake(ir: Ir, i18n = false, options: CmakeOptions = {}): string {
   const { name, version } = ir.app;
+  const shown = ir.app.displayName ?? name;
+  // With a display name the installed bundle is renamed (the program inside keeps the technical name), and the release
+  // file keeps <name>-<version>-Darwin, which the manifest looks for.
+  const install = shown === name
+    ? `install(TARGETS ${name} BUNDLE DESTINATION .)`
+    : `install(DIRECTORY "$<TARGET_BUNDLE_DIR:${name}>/" DESTINATION ${q(`${shown}.app`)} USE_SOURCE_PERMISSIONS)`;
+  const packageFile = shown === name ? '' : `set(CPACK_PACKAGE_FILE_NAME ${q(`${name}-${version}-Darwin`)})\n`;
   // CMake's project(VERSION) only accepts numeric x.y.z.w: keep the prerelease suffix elsewhere.
   const numericVersion = version.replace(/[-+].*$/, '');
   const icon = ir.app.icon;
@@ -115,18 +124,18 @@ target_link_options(${name} PRIVATE ${linkFlags})
 target_link_libraries(${name} PRIVATE "-framework Cocoa")
 
 set_target_properties(${name} PROPERTIES${iconProperty}
-  MACOSX_BUNDLE_BUNDLE_NAME ${q(name)}
-  MACOSX_BUNDLE_GUI_IDENTIFIER ${q(`local.forge.${name}`)}
+  MACOSX_BUNDLE_BUNDLE_NAME ${q(shown)}
+  MACOSX_BUNDLE_GUI_IDENTIFIER ${q(options.appId ?? `local.forge.${name}`)}
   MACOSX_BUNDLE_BUNDLE_VERSION ${q(version)}
   MACOSX_BUNDLE_SHORT_VERSION_STRING ${q(version)})
 
-${glass ? glassTarget(name, icon) : ''}install(TARGETS ${name} BUNDLE DESTINATION .)
+${glass ? glassTarget(name, icon) : ''}${install}
 
 set(CPACK_GENERATOR DragNDrop)
 set(CPACK_PACKAGE_NAME ${q(name)})
 set(CPACK_PACKAGE_VERSION ${q(version)})
-set(CPACK_DMG_VOLUME_NAME ${q(name)})
-
+set(CPACK_DMG_VOLUME_NAME ${q(shown)})
+${packageFile}
 set(FORGE_VARIANT "" CACHE STRING "Language variant: a locale tag appended to the package file names (for example pt-BR)")
 if(FORGE_VARIANT)
   set(CPACK_PACKAGE_FILE_NAME "${name}-${version}-Darwin-\${FORGE_VARIANT}")

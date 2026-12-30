@@ -7,7 +7,7 @@ const WINDOW_TOP = 120;
 // AppleScript that CPack runs against the mounted image: it lays the Finder window out
 // (fixed size, no toolbar, background picture, app icon left, Applications right).
 export function generateDmgSetupScript(ir: Ir): string {
-  const name = ir.app.name;
+  const name = ir.app.displayName ?? ir.app.name;
   const right = WINDOW_LEFT + DMG_WINDOW.width;
   const bottom = WINDOW_TOP + DMG_WINDOW.height + DMG_TITLE_BAR;
   const [appX, appY] = DMG_ICON_CENTERS.app;

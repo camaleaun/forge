@@ -11,7 +11,8 @@ export type ProjectPaths = {
   errors: string[];
 };
 
-function forgeSettings(root: string): Record<string, unknown> {
+/** The "forge" object of package.json, or an empty one. */
+export function forgeSettings(root: string): Record<string, unknown> {
   try {
     const forge = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).forge;
     return typeof forge === 'object' && forge !== null ? forge : {};

@@ -498,7 +498,7 @@ int forge_app::run_ui(int argc, char** argv) {
     NSMenuItem* appItem = [[NSMenuItem alloc] init];
     [menubar addItem:appItem];
     NSMenu* appMenu = [[NSMenu alloc] init];
-    [appMenu addItemWithTitle:${objcString(`Quit ${ir.app.name}`)} action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:${objcString(`Quit ${ir.app.displayName ?? ir.app.name}`)} action:@selector(terminate:) keyEquivalent:@"q"];
     [appItem setSubmenu:appMenu];
     [app setMainMenu:menubar];
 
@@ -507,7 +507,7 @@ int forge_app::run_ui(int argc, char** argv) {
                   styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable${mask})
                     backing:NSBackingStoreBuffered
                       defer:NO];
-    [window setTitle:${objcString(root.title ? textOf(root.title) : ir.app.name)}];
+    [window setTitle:${objcString(root.title ? textOf(root.title) : (ir.app.displayName ?? ir.app.name))}];
     ${steps ? '' : `[window setContentMinSize:NSMakeSize(${width}, ${height})];`}
     [window center];
     NSView* content = [window contentView];
@@ -657,7 +657,7 @@ function i18nUi(ir: Ir, i18n: I18nGenOptions, emitter: Emitter, width: number, h
   const { steps, mask, startSteps } = windowParts(ir);
   const windowTitle =
     title === undefined
-      ? `[window setTitle:${objcString(ir.app.name)}];`
+      ? `[window setTitle:${objcString(ir.app.displayName ?? ir.app.name)}];`
       : title.kind === 'literal'
         ? `[window setTitle:${objcString(title.value)}];`
         : `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`;
@@ -698,7 +698,7 @@ ${initialStates}
     [menubar addItem:appItem];
     NSMenu* appMenu = [[NSMenu alloc] init];
     NSMenuItem* quitItem = [appMenu addItemWithTitle:@"" action:@selector(terminate:) keyEquivalent:@"q"];
-    g_surface.bind_text(Kind::MenuItem, quitItem, Text::tr(${cppString(`Quit ${ir.app.name}`)}));
+    g_surface.bind_text(Kind::MenuItem, quitItem, Text::tr(${cppString(`Quit ${ir.app.displayName ?? ir.app.name}`)}));
     [appItem setSubmenu:appMenu];
 ${i18n.menu ? languageMenu(i18n) : ''}    [app setMainMenu:menubar];
 

@@ -15,6 +15,7 @@ export function generateCmakeWindows(ir: Ir, i18n = false, options: CmakeWindows
   const meta = options.meta ?? {};
   const appId = options.appId ?? appIdFor(ir.app, 'windows');
   const { name, version } = ir.app;
+  const shown = ir.app.displayName ?? name;
   // project(VERSION) and the installers only accept numbers; the file names and --version carry the full version.
   const numericVersion = version.replace(/[-+].*$/, '');
   const sources = [
@@ -76,15 +77,15 @@ add_custom_command(TARGET ${name} POST_BUILD VERBATIM
   COMMAND "\${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:${name}>" "\${CMAKE_BINARY_DIR}/${name}-${version}-windows-\${FORGE_ARCH}\${FORGE_VARIANT_SUFFIX}.exe")
 
 set(CPACK_GENERATOR "WIX")
-set(CPACK_PACKAGE_NAME ${q(name)})
-set(CPACK_PACKAGE_VENDOR ${q(name)})
+set(CPACK_PACKAGE_NAME ${q(shown)})
+set(CPACK_PACKAGE_VENDOR ${q(shown)})
 set(CPACK_PACKAGE_VERSION ${q(numericVersion)})
 set(CPACK_PACKAGE_FILE_NAME "${name}-${version}-windows-\${FORGE_ARCH}\${FORGE_VARIANT_SUFFIX}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY ${q(meta.description ?? name)})
 ${meta.homepage ? `set(CPACK_PACKAGE_HOMEPAGE_URL ${q(meta.homepage)})\n` : ''}set(CPACK_VERBATIM_VARIABLES ON)
 set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
 set(CPACK_PACKAGE_INSTALL_DIRECTORY ${q(name)})
-set(CPACK_PACKAGE_EXECUTABLES ${name} ${q(name)})
+set(CPACK_PACKAGE_EXECUTABLES ${name} ${q(shown)})
 # What identifies the installed app from one version to the next. Never change it for a published app.
 set(CPACK_PACKAGE_INSTALL_REGISTRY_KEY ${q(appId)})
 set(CPACK_WIX_UPGRADE_GUID "${upgradeCode(appId)}")
