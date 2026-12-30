@@ -3,6 +3,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace forge::win {
@@ -120,6 +121,20 @@ inline void arrange(Item& item, const Rect& rect) {
       --gaps;
     }
   }
+}
+
+// A right-to-left window is the mirror image of a left-to-right one in which every padding has its left and right
+// swapped: swap them, arrange as usual, then reflect the rectangles across the window.
+inline void mirror_padding(Item& item) {
+  std::swap(item.style.padding.left, item.style.padding.right);
+  for (Item* child : item.children) mirror_padding(*child);
+}
+
+// Reflects the arranged rectangles across a window `width` wide, and gives the paddings their sides back.
+inline void mirror(Item& item, int width) {
+  if (!item.hidden) item.rect.x = width - item.rect.x - item.rect.w;
+  std::swap(item.style.padding.left, item.style.padding.right);
+  for (Item* child : item.children) mirror(*child, width);
 }
 
 }  // namespace forge::win

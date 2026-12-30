@@ -54,6 +54,10 @@ describe('given the layout engine of the Windows runtime', { skip: !compiler && 
   it('when two children grow, then they share the free space to the last pixel', () => {
     assert.deepEqual(rects('grow'), ['a 0 0 81 50', 'b 86 0 80 50', 'c 171 0 30 50']);
   });
+  it('when the window is right to left, then lines start at the right and the paddings stay where they are written', () => {
+    // Root padding: 30px on the right (where a line starts) and 5px on the left, so the caller passes {left 5, right 30}.
+    assert.deepEqual(rects('rtl'), ['child 170 10 100 10', 'a 210 20 60 20', 'b 142 20 60 20', 'end 5 40 40 10', 'padding 5 30']);
+  });
   it('when the window is smaller than its content, then no size is negative', () => {
     assert.deepEqual(rects('small'), ['a 10 10 0 30', 'b 10 45 0 30']);
   });

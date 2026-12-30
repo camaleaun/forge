@@ -14,6 +14,10 @@
 //   pixel X Y       the color at that place of the client area (96 DPI pixels), as rrggbb
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
+//   directions      each visible control: type, "right" or "left" for a label, then "reading" (WS_EX_RTLREADING) and
+//                   "mirrored" (WS_EX_LAYOUTRTL); then the window itself
+//   menuflags       the title of the menu bar and the first item: "right" when they read from right to left
+//   isolates        the width of a letter and of the same letter between U+2068 and U+2069, in the message font
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
 // win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
 //   dump            the title and the text of each button
@@ -154,6 +158,47 @@ void shot(const char* file) {
   }
 }
 
+void directions() {
+  std::vector<HWND> all = controls();
+  all.push_back(g_window);
+  for (const HWND child : all) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    const LONG_PTR extra = GetWindowLongPtrW(child, GWL_EXSTYLE);
+    std::printf("%s", type);
+    if (lstrcmpiA(type, "Static") == 0) std::printf(" %s", (GetWindowLongPtrW(child, GWL_STYLE) & SS_TYPEMASK) == SS_RIGHT ? "right" : "left");
+    std::printf("%s%s\n", extra & WS_EX_RTLREADING ? " reading" : "", extra & WS_EX_LAYOUTRTL ? " mirrored" : "");
+  }
+}
+
+void menu_flags() {
+  const HMENU bar = GetMenu(g_window);
+  const auto flag = [](HMENU menu) {
+    MENUITEMINFOW item = {};
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_FTYPE;
+    GetMenuItemInfoW(menu, 0, TRUE, &item);
+    return item.fType & MFT_RIGHTORDER ? "right" : "left";
+  };
+  std::printf("menuflags %s %s\n", flag(bar), flag(GetSubMenu(bar, 0)));
+}
+
+void isolates() {
+  NONCLIENTMETRICSW metrics = {};
+  metrics.cbSize = sizeof(metrics);
+  SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
+  const HDC screen = GetDC(nullptr);
+  const HGDIOBJ previous = SelectObject(screen, CreateFontIndirectW(&metrics.lfMessageFont));
+  const auto width = [screen](const wchar_t* text) {
+    RECT area = {};
+    DrawTextW(screen, text, -1, &area, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    return static_cast<int>(area.right);
+  };
+  std::printf("isolates %d %d\n", width(L"a"), width(L"\x2068" L"a" L"\x2069"));
+  DeleteObject(SelectObject(screen, previous));
+  ReleaseDC(nullptr, screen);
+}
+
 BOOL CALLBACK print_button(HWND window, LPARAM) {
   char type[64] = "";
   GetClassNameA(window, type, 64);
@@ -244,6 +289,9 @@ int drive(int argc, char** argv) {
       SetWindowPos(g_window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     } else if (command == "shot") shot(argv[++i]);
     else if (command == "menu") print_menu();
+    else if (command == "directions") directions();
+    else if (command == "menuflags") menu_flags();
+    else if (command == "isolates") isolates();
     else if (command == "choose") SendMessageW(g_window, WM_COMMAND, GetMenuItemID(GetSubMenu(GetMenu(g_window), 0), std::atoi(argv[++i])), 0);
     else if (command == "pixel") {
       const int x = std::atoi(argv[++i]);

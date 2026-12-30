@@ -63,3 +63,21 @@ describe('given a variant that sets one logical side in a GTK app with a right-t
     assert.doesNotMatch(source, /#w_window_0\.m0 \{ padding/);
   });
 });
+
+describe('given logical values in a Windows app with a right-to-left pack', () => {
+  const windows = () => {
+    const app = helloI18nIr();
+    app.root.style = { padding: [0, 0, 0, 4], paddingRtl: [0, 4, 0, 0] };
+    app.root.children[0].style = { textAlign: 'left' };
+    app.root.variants = [{ query: { maxWidth: 500 }, style: { padding: [-1, -1, -1, 2], paddingRtl: [-1, 2, -1, -1] } }];
+    return generateProject(app, 'windows', { i18n: helloI18nOptions({ packs: [{ tag: 'ar', file: 'x-ar.lang', sha256: 'a'.repeat(64), size: 9 }] }) }).get('ui_windows.cpp') as string;
+  };
+
+  it('when generating, then an unconditional rule gives the right-to-left padding and keeps left at the left', () => {
+    assert.ok(windows().includes('w_window_0->variants.push_back({kAuto, kAuto, kAuto, kAuto, [](Props& p) { if (p.rtl) p.layout.padding = {0, 4, 0, 0}; }});'));
+    assert.ok(windows().includes('w_text_1->variants.push_back({kAuto, kAuto, kAuto, kAuto, [](Props& p) { p.text_align = p.rtl ? Align::End : Align::Start; }});'));
+  });
+  it('when a variant sets a logical side, then it sets the physical one of the direction', () => {
+    assert.ok(windows().includes('[](Props& p) { if (p.rtl) { p.layout.padding.right = 2; } else { p.layout.padding.left = 2; } }});'));
+  });
+});

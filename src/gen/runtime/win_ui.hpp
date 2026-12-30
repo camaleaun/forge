@@ -3,6 +3,10 @@
 #pragma once
 #include <windows.h>
 
+#if defined(FORGE_RTL) && defined(FORGE_ICONS)
+#include <commctrl.h>
+#endif
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -42,6 +46,9 @@ struct Props {
   int font_size = 0;    // 0: the system's
   int font_weight = 0;  // 0: the system's
   Align text_align = Align::Start;
+#ifdef FORGE_RTL
+  bool rtl = false;  // the direction of the window, for the rules that depend on it
+#endif
 };
 
 // @media: kAuto means "no limit". Later variants win.
@@ -80,6 +87,9 @@ struct Widget {
   double fraction = 0;
   bool enabled = true;
   COLORREF behind = 0;  // the color the widget is drawn on
+#if defined(FORGE_RTL) && defined(FORGE_ICONS)
+  HIMAGELIST images = nullptr;  // button with a text: its icon, when it has to sit at the right
+#endif
 };
 
 // An item of the menu of the window.
@@ -117,6 +127,9 @@ class Window {
   std::size_t step() const { return step_; }
   std::size_t step_count() const { return steps_.size(); }
   void close();
+#ifdef FORGE_RTL
+  void set_rtl(bool rtl);  // the direction of the active language: the window is mirrored
+#endif
 
   int run();  // opens the window and returns the exit code when it closes
 
@@ -167,6 +180,12 @@ class Window {
   std::string menu_title_;
   std::vector<MenuEntry> menu_entries_;
   HBRUSH menu_brush_ = nullptr;
+#ifdef FORGE_RTL
+  void direct(Widget& widget);
+  void mirror_window();
+  void mirror_menu();
+  bool rtl_ = false;
+#endif
 };
 
 }  // namespace forge::win

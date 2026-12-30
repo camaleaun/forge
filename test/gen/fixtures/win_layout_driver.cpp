@@ -64,6 +64,18 @@ int main(int argc, char** argv) {
       arrange(root, {0, 0, 420, 180});
       show("prompt", prompt), show("select", select), show("bar", bar), show("ok", ok), show("cancel", cancel);
     }
+  } else if (name == "rtl") {  // a right-to-left window: left and right of the paddings swapped, arranged, then reflected
+    Item root = box(false, 0, {10, 30, 10, 5}), child = leaf(40, 10), end = leaf(40, 10), row = box(true, 8), a = leaf(60, 20), b = leaf(60, 20);
+    Item ends = box(false, 0, {}, Align::End);
+    ends.children = {&end};
+    row.children = {&a, &b};
+    child.style.width = 100;
+    root.children = {&child, &row, &ends};
+    mirror_padding(root);
+    arrange(root, {0, 0, 300, 200});
+    mirror(root, 300);
+    show("child", child), show("a", a), show("b", b), show("end", end);
+    std::printf("padding %d %d\n", root.style.padding.left, root.style.padding.right);
   } else if (name == "align") {
     for (const Align align : {Align::Start, Align::Center, Align::End, Align::Stretch}) {
       Item root = box(false, 0, {}, align), child = leaf(40, 10);

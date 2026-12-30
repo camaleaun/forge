@@ -39,6 +39,9 @@ class WinSurface : public Surface {
 
   // Renders every text again: before the window opens, when a state changes and when the language changes.
   void refresh_all() {
+#ifdef FORGE_RTL
+    window_.set_rtl(active_rtl());
+#endif
     for (const Bound& bound : bound_) {
       const std::size_t state = static_cast<std::size_t>(bound.state);
       const std::string value = render(bound.state < 0 ? bound.text : state < states_.size() ? states_[state] : Text());

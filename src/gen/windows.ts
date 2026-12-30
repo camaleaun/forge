@@ -2,6 +2,7 @@ import type { Ir, MediaQuery } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
+import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { checkProgressSources, languageChoices, layoutOf } from './layout.ts';
 import type { Changes, LayoutNode, Padding } from './layout.ts';
@@ -18,15 +19,28 @@ const JUSTIFY: Record<LayoutNode['justify'], string> = { start: 'Start', center:
 const rgba = (hex: string): string => `rgba(0x${hex.slice(1)})`;
 const sides = (padding: Padding): string => `{${padding.join(', ')}}`;
 
+function paddingAssignments(padding: Padding, p: string): string[] {
+  if (!padding.includes(PHYSICAL_UNSET)) return [`${p}.layout.padding = ${sides(padding)};`];
+  return padding.flatMap((value, i) => (value === PHYSICAL_UNSET ? [] : [`${p}.layout.padding.${SIDES[i]} = ${value};`]));
+}
+
+// In an app with a right-to-left language: what depends on the direction of the window (p.rtl). `left` and `right` are
+// named by the side of the line in use, since the runtime mirrors Start and End.
+function directed(set: Changes, p: string): string[] {
+  const out: string[] = [];
+  if (set.textAlign === 'left') out.push(`${p}.text_align = ${p}.rtl ? Align::End : Align::Start;`);
+  if (set.textAlign === 'right') out.push(`${p}.text_align = ${p}.rtl ? Align::Start : Align::End;`);
+  return out;
+}
+
 // The assignments that give a Props (named `p`) the values of `set`.
-function assignments(set: Changes, p: string): string[] {
+function assignments(set: Changes, p: string, mirrored = false): string[] {
   const out: string[] = [];
   if (set.horizontal !== undefined) out.push(`${p}.layout.horizontal = ${set.horizontal};`);
   if (set.gap !== undefined) out.push(`${p}.layout.gap = ${set.gap};`);
-  if (set.padding !== undefined && !set.padding.includes(PHYSICAL_UNSET)) out.push(`${p}.layout.padding = ${sides(set.padding)};`);
-  else set.padding?.forEach((value, i) => {
-    if (value !== PHYSICAL_UNSET) out.push(`${p}.layout.padding.${SIDES[i]} = ${value};`);
-  });
+  if (mirrored && set.paddingRtl !== undefined) {
+    out.push(`if (${p}.rtl) { ${paddingAssignments(set.paddingRtl, p).join(' ')} } else { ${paddingAssignments(set.padding!, p).join(' ')} }`);
+  } else if (set.padding !== undefined) out.push(...paddingAssignments(set.padding, p));
   if (set.width !== undefined) out.push(`${p}.layout.width = ${set.width < 0 ? 'kAuto' : Math.round(set.width)};`);
   if (set.height !== undefined) out.push(`${p}.layout.height = ${set.height < 0 ? 'kAuto' : Math.round(set.height)};`);
   if (set.grow !== undefined) out.push(`${p}.layout.grow = ${set.grow};`);
@@ -35,7 +49,8 @@ function assignments(set: Changes, p: string): string[] {
   if (set.radius !== undefined) out.push(`${p}.radius = ${Math.round(set.radius)};`);
   if (set.fontSize !== undefined) out.push(`${p}.font_size = ${Math.round(set.fontSize)};`);
   if (set.fontWeight !== undefined) out.push(`${p}.font_weight = ${set.fontWeight === 700 ? 700 : 400};`);
-  if (set.textAlign !== undefined) out.push(`${p}.text_align = Align::${ALIGN[set.textAlign] ?? 'Start'};`);
+  if (mirrored && (set.textAlign === 'left' || set.textAlign === 'right')) out.push(...directed(set, p));
+  else if (set.textAlign !== undefined) out.push(`${p}.text_align = Align::${ALIGN[set.textAlign] ?? 'Start'};`);
   return out;
 }
 
@@ -53,10 +68,12 @@ class Emitter {
   readonly ir: Ir;
   readonly i18n: boolean;
   readonly size: [number, number];
+  readonly rtl: boolean;
   readonly lines: string[] = [];
   readonly handlers: string[] = [];
 
-  constructor(ir: Ir, i18n: boolean, size: [number, number]) {
+  constructor(ir: Ir, i18n: boolean, size: [number, number], rtl: boolean) {
+    this.rtl = rtl;
     this.ir = ir;
     this.i18n = i18n;
     this.size = size;
@@ -94,8 +111,16 @@ class Emitter {
     }, `${v}->base`));
     if (node.align !== 'stretch') this.emit(`${v}->base.layout.align = Align::${ALIGN[node.align]};`);
     if (node.justify !== 'start') this.emit(`${v}->base.layout.justify = Justify::${JUSTIFY[node.justify]};`);
+    if (this.rtl) {
+      // Applied before the @media variants.
+      const base = [
+        ...(node.paddingRtl ? [`if (p.rtl) p.layout.padding = ${sides(node.paddingRtl)};`] : []),
+        ...directed(node.paint, 'p'),
+      ];
+      if (base.length > 0) this.emit(`${v}->variants.push_back({kAuto, kAuto, kAuto, kAuto, [](Props& p) { ${base.join(' ')} }});`);
+    }
     for (const variant of node.variants ?? []) {
-      this.emit(`${v}->variants.push_back({${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p').join(' ')} }});`);
+      this.emit(`${v}->variants.push_back({${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p', this.rtl).join(' ')} }});`);
     }
     if (node.kind === 'button') this.button(node, v);
     if (node.kind === 'text' || node.kind === 'button') this.content(node, v);
@@ -138,7 +163,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions): string {
   if (hasSelect && !translated) throw new Error('<select language> needs at least one language pack');
   checkProgressSources(ir.root, translated);
   const size: [number, number] = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
-  const emitter = new Emitter(ir, translated, size);
+  const emitter = new Emitter(ir, translated, size, hasRtlPack(i18n));
   emitter.node(layout);
   const { title } = ir.root;
   const windowTitle = translated && title !== undefined && title.kind !== 'literal'

@@ -72,6 +72,9 @@ Window::~Window() {
     if (widget->font) DeleteObject(widget->font);
 #ifdef FORGE_ICONS
     if (widget->image) DestroyIcon(widget->image);
+#ifdef FORGE_RTL
+    if (widget->images) ImageList_Destroy(widget->images);
+#endif
 #endif
   }
   if (menu_brush_) DeleteObject(menu_brush_);
@@ -137,6 +140,9 @@ void Window::set_menu(const std::string& title, const std::vector<MenuEntry>& en
     menu_entries_[i] = entry;
     put(menu_, i, entry.text, MIIM_STATE, static_cast<UINT>((entry.checked ? MFS_CHECKED : 0) | (entry.enabled ? 0 : MFS_DISABLED)));
   }
+#ifdef FORGE_RTL
+  mirror_menu();  // new items have no direction yet
+#endif
 }
 
 void Window::set_text(Widget* widget, const std::string& text) {
@@ -206,6 +212,9 @@ void Window::layout_soon() {
 // Applies the @media variants for a window of width x height (96 DPI pixels) and measures the controls.
 void Window::prepare(Widget& widget, int width, int height) {
   widget.now = widget.base;
+#ifdef FORGE_RTL
+  widget.now.rtl = rtl_;
+#endif
   for (const Variant& variant : widget.variants)
     if (matches(variant, width, height)) variant.apply(widget.now);
   Style style = widget.now.layout;
@@ -288,7 +297,12 @@ void Window::place(Widget& widget, bool visible) {
       const int room = std::max(0, rect.h - padding.top - padding.bottom), line = std::min(room, widget.item.content.h);
       rect.y += padding.top + (room - line) / 2;
       rect.h = line;
-      const LONG_PTR align = widget.now.text_align == Align::Center ? SS_CENTER : widget.now.text_align == Align::End ? SS_RIGHT : SS_LEFT;
+#ifdef FORGE_RTL
+      const bool right = (widget.now.text_align == Align::End) != rtl_;  // start and end follow the direction
+#else
+      const bool right = widget.now.text_align == Align::End;
+#endif
+      const LONG_PTR align = widget.now.text_align == Align::Center ? SS_CENTER : right ? SS_RIGHT : SS_LEFT;
       const LONG_PTR style = GetWindowLongPtrW(widget.handle, GWL_STYLE);
       if ((style & SS_TYPEMASK) != align) SetWindowLongPtrW(widget.handle, GWL_STYLE, (style & ~static_cast<LONG_PTR>(SS_TYPEMASK)) | align);
     }
@@ -306,7 +320,13 @@ void Window::layout() {
   GetClientRect(window_, &area);
   if (area.right <= 0 || area.bottom <= 0) return;  // minimized
   prepare(*root(), MulDiv(area.right, 96, static_cast<int>(dpi_)), MulDiv(area.bottom, 96, static_cast<int>(dpi_)));
+#ifdef FORGE_RTL
+  if (rtl_) mirror_padding(root()->item);
   arrange(root()->item, {0, 0, area.right, area.bottom});
+  if (rtl_) mirror(root()->item, area.right);
+#else
+  arrange(root()->item, {0, 0, area.right, area.bottom});
+#endif
   find_colors(*root(), theme::color(COLOR_3DFACE));
   place(*root(), true);
   RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
@@ -324,6 +344,54 @@ void Window::resize_to_step() {
   const int y = std::max(static_cast<int>(monitor.rcWork.top), std::min(static_cast<int>(now.top), static_cast<int>(monitor.rcWork.bottom) - size.h));
   SetWindowPos(window_, nullptr, x, y, size.w, size.h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
+
+#ifdef FORGE_RTL
+// --- Right to left --------------------------------------------------------------------------------
+// The layout is mirrored by layout() itself, so that the window and what forge paints stay as they are: an app's icon
+// is never flipped. Each control then gets the direction of its own.
+
+void Window::set_rtl(bool rtl) {
+  if (rtl_ == rtl) return;
+  rtl_ = rtl;
+  if (!window_) return;  // create_controls() does it
+  for (const auto& widget : widgets_) direct(*widget);
+  mirror_window();
+  layout();
+}
+
+// A dropdown and a progress bar are mirrored as a whole (the arrow, the side the bar fills from); labels and buttons
+// only read from right to left, which leaves their images alone.
+void Window::direct(Widget& widget) {
+  if (!widget.handle) return;
+  const LONG_PTR flag = widget.kind == Kind::Select || widget.kind == Kind::Progress ? WS_EX_LAYOUTRTL : WS_EX_RTLREADING;
+  const LONG_PTR style = GetWindowLongPtrW(widget.handle, GWL_EXSTYLE);
+  SetWindowLongPtrW(widget.handle, GWL_EXSTYLE, rtl_ ? style | flag : style & ~flag);
+  SetWindowPos(widget.handle, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  InvalidateRect(widget.handle, nullptr, TRUE);
+}
+
+void Window::mirror_window() {
+  const LONG_PTR style = GetWindowLongPtrW(window_, GWL_EXSTYLE);
+  SetWindowLongPtrW(window_, GWL_EXSTYLE, rtl_ ? style | WS_EX_RTLREADING : style & ~static_cast<LONG_PTR>(WS_EX_RTLREADING));
+  mirror_menu();
+}
+
+// The title of the menu goes to the right end of the bar, and it and its items read from right to left.
+void Window::mirror_menu() {
+  if (!menu_bar_) return;
+  const auto set = [this](HMENU menu, UINT position, UINT flags) {
+    MENUITEMINFOW item = {};
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_FTYPE;
+    GetMenuItemInfoW(menu, position, TRUE, &item);
+    item.fType = rtl_ ? item.fType | flags : item.fType & ~flags;
+    SetMenuItemInfoW(menu, position, TRUE, &item);
+  };
+  set(menu_bar_, 0, MFT_RIGHTJUSTIFY | MFT_RIGHTORDER);
+  for (int i = 0; i < GetMenuItemCount(menu_); ++i) set(menu_, static_cast<UINT>(i), MFT_RIGHTORDER);
+  if (window_) DrawMenuBar(window_);
+}
+#endif
 
 // --- Painting -------------------------------------------------------------------------------------
 
@@ -368,15 +436,28 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
     const int image = scaled(kButtonIcon), words = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
     const int left = area.left + (area.right - area.left - image - words) / 2, top = area.top + (area.bottom - area.top - image) / 2;
     const COLORREF tint = GetTextColor(draw.hDC);
-    draw_icon(draw.hDC, {left, top, left + image, top + image}, *widget->icon, opaque(tint));
+#ifdef FORGE_RTL
+    const int icon_left = rtl_ ? left + words : left;  // the icon starts the line, unmirrored
+#else
+    const int icon_left = left;
+#endif
+    draw_icon(draw.hDC, {icon_left, top, icon_left + image, top + image}, *widget->icon, opaque(tint));
     label.left = left + image + (words > 0 ? scaled(kButtonIconGap) : 0);
     label.right = left + image + words;
+#ifdef FORGE_RTL
+    if (rtl_) label.left = left, label.right = left + words - (words > 0 ? scaled(kButtonIconGap) : 0);
+#endif
   }
   const UINT align = widget->icon ? DT_LEFT | DT_NOCLIP : DT_CENTER;
 #else
   const UINT align = DT_CENTER;
 #endif
-  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+#ifdef FORGE_RTL
+  const UINT reading = rtl_ ? DT_RTLREADING : 0;
+#else
+  const UINT reading = 0;
+#endif
+  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));
@@ -400,7 +481,12 @@ void Window::draw_menu_title(const DRAWITEMSTRUCT& draw) {
   const HFONT font = menu_font();
   const HGDIOBJ previous = SelectObject(draw.hDC, font);
   RECT area = draw.rcItem;
-  DrawTextW(draw.hDC, wide(menu_title_).c_str(), -1, &area, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+#ifdef FORGE_RTL
+  const UINT reading = rtl_ ? DT_RTLREADING : 0;
+#else
+  const UINT reading = 0;
+#endif
+  DrawTextW(draw.hDC, wide(menu_title_).c_str(), -1, &area, reading | DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(draw.hDC, previous);
   DeleteObject(font);
 }
@@ -434,6 +520,9 @@ void Window::apply_theme() {
     title.fMask = MIIM_FTYPE;
     title.fType = theme::dark() ? MFT_OWNERDRAW : MFT_STRING;
     SetMenuItemInfoW(menu_bar_, 0, TRUE, &title);
+#ifdef FORGE_RTL
+    mirror_menu();
+#endif
     DrawMenuBar(window_);
   }
 }
@@ -445,12 +534,29 @@ void Window::update_image(Widget& widget) {
   if (widget.custom) return;
   const int size = scaled(kButtonIcon);
   const std::uint32_t current = opaque(theme::color(COLOR_BTNTEXT));
+#ifdef FORGE_RTL
+  // Beside a text the system puts BM_SETIMAGE at the left: right to left it takes an image list aligned to the right.
+  const bool at_right = rtl_ && !widget.icon_only;
+  if (widget.image && widget.image_size == size && widget.image_color == current && at_right == (widget.images != nullptr)) return;
+#else
   if (widget.image && widget.image_size == size && widget.image_color == current) return;
+#endif
   const HICON previous = widget.image;
   widget.image = make_icon(*widget.icon, size, size, current);
   widget.image_size = size;
   widget.image_color = current;
+#ifdef FORGE_RTL
+  const HIMAGELIST list = widget.images;
+  widget.images = at_right ? ImageList_Create(size, size, ILC_COLOR32, 1, 0) : nullptr;
+  if (at_right) ImageList_ReplaceIcon(widget.images, -1, widget.image);
+  BUTTON_IMAGELIST beside = {at_right ? widget.images : BCCL_NOGLYPH, {scaled(kButtonIconGap), 0, scaled(kButtonIconGap), 0}, BUTTON_IMAGELIST_ALIGN_RIGHT};
+  if (at_right) SendMessageW(widget.handle, BM_SETIMAGE, IMAGE_ICON, 0);
+  if (at_right || list) SendMessageW(widget.handle, BCM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(&beside));
+  if (!at_right) SendMessageW(widget.handle, BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(widget.image));
+  if (list) ImageList_Destroy(list);
+#else
   SendMessageW(widget.handle, BM_SETIMAGE, IMAGE_ICON, reinterpret_cast<LPARAM>(widget.image));
+#endif
   if (previous) DestroyIcon(previous);
 }
 #endif
@@ -523,6 +629,9 @@ void Window::create_controls(Widget& widget) {
     widget.handle = CreateWindowExW(0, type, text.c_str(), style, 0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kFirstId + index)),
                                     GetModuleHandleW(nullptr), nullptr);
     SetWindowLongPtrW(widget.handle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&widget));
+#ifdef FORGE_RTL
+    if (rtl_) direct(widget);
+#endif
   }
   if (widget.kind == Kind::Select) {
     for (const std::string& name : widget.choices) SendMessageW(widget.handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(name).c_str()));
@@ -552,6 +661,9 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       window_ = window;
       create_controls(*root());
       apply_theme();
+#ifdef FORGE_RTL
+      if (rtl_) mirror_window();
+#endif
       return 0;
     case WM_SIZE:
       if (wparam != SIZE_MINIMIZED) layout();
