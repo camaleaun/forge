@@ -43,8 +43,11 @@ describe('given the hello app linked with a stub UI', { skip: skipNoCxx }, () =>
   it('when run with no arguments, then the UI entry point runs', () => {
     assert.equal(run().stdout, 'ui\n');
   });
-  it('when run with only the -psn_ argument that Finder passes, then the UI entry point runs', () => {
-    assert.equal(run('-psn_0_12345').stdout, 'ui\n');
+  it('when run with only a -psn_ argument, then macOS opens the UI, as Finder asks, and the others do not know it', () => {
+    const result = run('-psn_0_12345');
+    if (process.platform === 'darwin') return assert.equal(result.stdout, 'ui\n');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /unknown option: -psn_0_12345/);
   });
   it('when run with an unknown option, then the exit code is 2 and stderr points to --help', () => {
     const result = run('--nope');
