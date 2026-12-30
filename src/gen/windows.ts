@@ -230,9 +230,9 @@ ${menu}}
 }  // namespace
 
 ${screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens() {' : 'int forge_app::run_ui(int, char**) {'}
-  build();
+${screens && translated ? '  const std::string before = stored_language();\n' : ''}  build();
   g_window.on_click = on_click;
-${language}${screens ? '  g_window.run();\n  return g_answer;' : '  return g_window.run();'}
+${language}${screens ? `  g_window.run();\n${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;` : '  return g_window.run();'}
 }
 `;
 }

@@ -12,6 +12,18 @@ void use_parent_console();  // win_console.cpp
 #include "win_setup.hpp"
 #endif
 
+#if defined(FORGE_SETUP_SCREENS) && !defined(_WIN32)
+#include "setup_screens.hpp"
+#endif
+
+// Opens the app. Without an installer (macOS, Linux), the app's setup screens come first, on the first run.
+static int open_ui(int argc, char** argv) {
+#if defined(FORGE_SETUP_SCREENS) && !defined(_WIN32)
+  if (!forge_app::first_run(argv)) return 0;
+#endif
+  return forge_app::run_ui(argc, argv);
+}
+
 #ifdef FORGE_I18N
 #include <vector>
 
@@ -39,7 +51,7 @@ static int run_cli_with_language(int argc, char** argv) {
       return forge_app::run_fetch_lang(has_tag ? args[i + 1] : lang);
     }
   }
-  if (args.size() < 2) return forge_app::run_ui(argc, argv);
+  if (args.size() < 2) return open_ui(argc, argv);
   forge_app::load_cli_language(lang);
   args.push_back(nullptr);
   forge_app::CliSurface surface;
@@ -64,5 +76,5 @@ int main(int argc, char** argv) {
     return forge_app::run_cli(argc, argv, surface);
 #endif
   }
-  return forge_app::run_ui(argc, argv);
+  return open_ui(argc, argv);
 }

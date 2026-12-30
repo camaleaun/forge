@@ -41,6 +41,8 @@ export const TARGETS = ['macos', 'linux', 'windows'];
 export const RUNTIME_FILES = ['main.cpp', 'cli_surface.hpp'];
 // Windows has no layout containers and no console in a window program: the runtime brings both, and the setup.
 export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
+// The app's own first-run screens. Windows runs them from its installer; the others on the first run.
+export const SETUP_SCREENS_RUNTIME_FILES = ['setup_screens.hpp', 'setup_screens.cpp'];
 // forge::remote (the HTTP layer) is copied only for apps that use it: today those with language packs.
 export const HTTP_RUNTIME_FILES_MACOS = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_macos.mm'];
 export const HTTP_RUNTIME_FILES_LINUX = ['http.hpp', 'http_adapter.hpp', 'http_common.cpp', 'http_linux.cpp'];
@@ -74,7 +76,8 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   const icons = hasIcons(ir) ? ICON_RUNTIME_FILES[target as keyof typeof ICON_RUNTIME_FILES] ?? [] : [];
   const mirroring = hasRtlPack(i18n) ? RTL_RUNTIME_FILES[target as keyof typeof RTL_RUNTIME_FILES] ?? [] : [];
   const omitted = leftOut(ir);
-  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...icons];
+  const screens = ir?.setup === undefined || (target === 'windows' && !hasSetupScreens(ir)) ? [] : SETUP_SCREENS_RUNTIME_FILES.filter((name) => target !== 'windows' || name.endsWith('.hpp'));
+  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
 }
 // What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
 const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
@@ -108,11 +111,12 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_macos.mm', generateMacosUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, mnemonics: !!i18n && mnemonics, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos') })],
+    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, mnemonics: !!i18n && mnemonics, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos'), setupScreens: ir.setup !== undefined })],
     ['dmg/setup.applescript', generateDmgSetupScript(ir)],
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
   ]);
+  if (ir.setup) files.set('ui_setup.mm', generateMacosUi(screensOf(ir), i18n && { ...i18n, menu: false }, options.appId ?? appIdFor(ir.app, 'macos')));
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (options.glassLayers) for (const [name, content] of buildGlassIcon(options.glassLayers)) files.set(name, content);
@@ -126,11 +130,12 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_linux.cpp', generateLinuxUi(ir, appId, i18n)],
-    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages) })],
+    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: ir.setup !== undefined })],
     [`${appId}.desktop`, generateDesktopEntry(ir, appId, meta)],
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
   ]);
+  if (ir.setup) files.set('ui_setup.cpp', generateLinuxUi(screensOf(ir), appId, i18n && { ...i18n, menu: false }, true));
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (ir.app.icon && iconSvg !== undefined) {
@@ -142,6 +147,9 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   }
   return files;
 }
+
+// The screens of setup are generated like the app, from their own window.
+const screensOf = (ir: Ir): Ir => ({ ...ir, root: ir.setup!, setup: undefined });
 
 // Windows shows them in place of forge's install wizard, so only in an app that installs itself.
 function hasSetupScreens(ir: Ir): boolean {
@@ -162,7 +170,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
   ]);
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
   // The app's own screens are one more window, without the Language menu.
-  if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi({ ...ir, root: ir.setup!, setup: undefined }, i18n && { ...i18n, menu: false }, true));
+  if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi(screensOf(ir), i18n && { ...i18n, menu: false }, true));
   if (ir.app.darkMode === false) files.set('win_theme.hpp', LIGHT_THEME_HPP);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));

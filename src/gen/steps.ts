@@ -1,3 +1,4 @@
+import { cppString } from './escape.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
@@ -99,9 +100,10 @@ export function stepMembers(ir: Ir, flavor: 'macos' | 'linux'): string {
     return true;
   }`);
   }
-  if (used.next) members.push('  void go_next() override { show(current_ + 1 < steps_.size() ? current_ + 1 : current_); }');
-  if (used.back) members.push('  void go_back() override { show(current_ > 0 ? current_ - 1 : 0); }');
-  if (used.step) members.push('  void go_step(StepId id) override { show(static_cast<std::size_t>(id)); }');
+  // The handlers are shared by the app's windows: one without <steps> has nothing to move between.
+  if (hasSteps && used.next) members.push('  void go_next() override { show(current_ + 1 < steps_.size() ? current_ + 1 : current_); }');
+  if (hasSteps && used.back) members.push('  void go_back() override { show(current_ > 0 ? current_ - 1 : 0); }');
+  if (hasSteps && used.step) members.push('  void go_step(StepId id) override { show(static_cast<std::size_t>(id)); }');
   if (used.quit) members.push(`  void quit() override { ${quit} }`);
   if (used.open) {
     const open = mac ? '[[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:[NSString stringWithUTF8String:url]]];' : 'g_app_info_launch_default_for_uri(url, nullptr, nullptr);';
@@ -189,4 +191,35 @@ export function withStepMembers(source: string, ir: Ir, flavor: 'macos' | 'linux
   const titled = hasStepTitles(ir) ? withPageTitles(withMembers, flavor) : withMembers;
   const withButtons = hasWaitingButton(ir) ? withWaitingButtons(titled, flavor) : titled;
   return hasFailedView(ir) ? withFailedViews(withButtons, flavor) : withButtons;
+}
+
+// Turns the window of an app into the one of its setup screens: run_setup_screens() in place of run_ui(), which
+// returns how the person left it. Leaving it saves no language.
+export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux', appId: string, translated: boolean): string {
+  const mac = flavor === 'macos';
+  const used = navigationUsed(ir);
+  const leave = mac ? '[NSApp terminate:nil];' : 'g_application_quit(g_application_get_default());';
+  const answer = (name: string): string => `  void ${name}() override { g_answer = SetupAnswer::Finish; ${leave} }\n`;
+  let ui = source
+    .replace('\n private:', `${used.finish ? answer('finish') : ''}${used.openApp ? answer('open_app') : ''}\n private:`)
+    .replace(/\nclass (Cocoa|Gtk)Surface /, (line) => `\nSetupAnswer g_answer = SetupAnswer::Cancel;  // closing the window leaves it\n${line}`)
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n#include "setup_screens.hpp"\n\nconst char* const forge_app::kSetupAppId = ${cppString(appId)};\n`)
+    .replace(/int forge_app::run_ui\(int(?: argc)?, char\*\*(?: argv)?\) \{\n(?:  \(void\)argc;\n)?(?:  \(void\)argv;\n)?/, 'forge_app::SetupAnswer forge_app::run_setup_screens() {\n');
+  if (translated) {
+    ui = ui.replace('forge_app::run_setup_screens() {\n', 'forge_app::run_setup_screens() {\n  const std::string before = stored_language();\n');
+  }
+  const done = `${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;\n}\n`;
+  if (!mac) return ui.replace('g_application_run(G_APPLICATION(app), 1, argv);', 'g_application_run(G_APPLICATION(app), 0, nullptr);').replace('  g_object_unref(app);\n  return status;\n}\n', `  g_object_unref(app);\n  (void)status;\n${done}`);
+  // The Objective-C classes of the two windows share one program: these get names of their own. Terminating (the close
+  // button, Cmd+Q, quit) only ends the run of this window.
+  return ui
+    .replace(/\bForge(Target|Box)\b/g, 'ForgeSetup$1')
+    .replace('@implementation ForgeSetupTarget\n', `@implementation ForgeSetupTarget
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {
+  [app stop:nil];
+  [app postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:YES];
+  return NSTerminateCancel;
+}
+`)
+    .replace(/  return 0;\n\}\n(?![\s\S]*  return 0;\n\}\n)/, done);
 }

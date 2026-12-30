@@ -7,7 +7,7 @@ import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
-import { hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
+import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -682,7 +682,7 @@ gboolean pulse_bar(gpointer bar) {
 }
 `;
 
-export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions): string {
+export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false): string {
   const { root } = ir;
   if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   const translated = i18n !== undefined && i18n.packs.length > 0;
@@ -783,7 +783,8 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
   return status;
 }
 `, ir, 'linux');
-  const source = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
+  const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
+  const source = screens ? asSetupScreens(framed, ir, 'linux', appId, translated) : framed;
   return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
 }
 

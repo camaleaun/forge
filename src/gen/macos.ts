@@ -5,7 +5,7 @@ import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, paddingSide, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
-import { hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
+import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -438,7 +438,7 @@ class Emitter {
   }
 }
 
-export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions): string {
+export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: string): string {
   const { root } = ir;
   if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   checkProgressSources(root, i18n !== undefined);
@@ -459,7 +459,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions): string {
   const applied = emitter.variantLines.length === 0 && !emitter.rtl ? ui : withVariants(ui, emitter);
   const mirrored = emitter.rtl ? withMirroring(applied) : applied;
   const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
-  return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : source;
+  const window = screensAppId === undefined ? source : asSetupScreens(source, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
+  return ir.icons ? window.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : window;
 }
 
 // @media variants: a block with the code that applies them runs at start and whenever the window is resized.

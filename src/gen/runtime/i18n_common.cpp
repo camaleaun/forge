@@ -471,6 +471,8 @@ std::string render_marked(const Text& text) { return render_as(text, true); }
 
 void set_refresh_hook(void (*hook)()) { g_hook = hook; }
 
+void restore_language(const std::string& value) { store_language(value); }
+
 std::string stored_language() {
   std::string value;
   return platform::read_setting("language", value) ? value : "";

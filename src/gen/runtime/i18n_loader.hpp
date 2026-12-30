@@ -74,6 +74,7 @@ void set_refresh_hook(void (*hook)());
 void start_gui_language();
 // value: "" = Auto (system language), "en" = English, or a pack tag.
 void choose_language(const std::string& value);
+void restore_language(const std::string& value);    // put back what stored_language() gave
 std::string stored_language();                    // "" = Auto
 std::string active_language();                    // "en" or the tag of the pack in use
 #ifdef FORGE_RTL

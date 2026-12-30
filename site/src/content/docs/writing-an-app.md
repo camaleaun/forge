@@ -226,7 +226,11 @@ Errors (with `App.tsx:line:column`): `<steps>` outside the window, a child of `<
 
 `export const setup = Setup` in `App.tsx` gives the app screens of its own for the first run: a component that returns a `<window>` with `<steps>`, styled by the same CSS. Its last screen uses `finish` and, if it likes, `openWithoutInstalling`.
 
-On Windows the screens take the place of the install wizard when the downloaded release file is opened: `finish` installs the app for the current user, with the Start menu and desktop shortcuts; `openWithoutInstalling` runs it as it is; closing the window does nothing. macOS and Linux do not show them yet. The preview shows them at `/?setup`.
+On Windows the screens take the place of the install wizard when the downloaded release file is opened: `finish` installs the app for the current user, with the Start menu and desktop shortcuts; `openWithoutInstalling` runs it as it is; closing the window does nothing.
+
+On macOS and Linux, which have no installer, the screens show on the first run: `finish` notes that they are done and starts the app; closing the window or quitting leaves them, and they come back the next time. Leaving saves no language choice. Command line options skip them.
+
+The preview shows them at `/?setup`.
 
 ## Header, content and footer with plain views
 
