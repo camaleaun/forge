@@ -38,7 +38,8 @@ function lines(binary: string, ...steps: string[]): Record<string, string>[] {
   const command = has('dbus-run-session', ['--version']) ? ['dbus-run-session', '--', binary, ...steps] : [binary, ...steps];
   const result = spawnSync('xvfb-run', ['-a', '-s', '-screen 0 1280x800x24', ...command], { encoding: 'utf8', env, timeout: 60000 });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  return result.stdout.trim().split('\n').filter((line) => line.includes('=')).map((line) => Object.fromEntries(line.trim().split(' ').map((entry) => entry.split('='))));
+  // The session bus may write to the same output: only the lines of the driver count.
+  return result.stdout.trim().split('\n').filter((line) => /^\S+=\d+,\d+/.test(line)).map((line) => Object.fromEntries(line.trim().split(' ').map((entry) => entry.split('='))));
 }
 
 // Content 300 wide; 30px of padding where the line starts and 5px where it ends. The bar is a quarter full.
