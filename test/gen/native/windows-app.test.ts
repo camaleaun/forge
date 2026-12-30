@@ -55,6 +55,7 @@ const cleanEnv = (env: Record<string, string>) => ({ ...process.env, LANG: '', L
 function tallIconIr(): Ir {
   const ir = iconIr();
   ir.root.style = { ...ir.root.style, height: 200 };
+  delete ir.root.children[1].style.width;  // the button takes the width that its icon and text need
   return ir;
 }
 
@@ -156,6 +157,20 @@ describe('given generated Windows apps', { skip }, () => {
     assert.ok(only[2] < 75, `a button with only an icon is narrow, not ${only[2]}`);
     const [center] = await app.drive('pixel', String(only[0] + Math.floor(only[2] / 2)), String(only[1] + Math.floor(only[3] / 2)));
     assert.ok([0, 2, 4].every((i) => parseInt(center.slice(i, i + 2), 16) < 0x60), `the icon of the button: ${center}`);
+    // Icon and text: the button is wide enough for both, and a new text keeps the icon.
+    const buttonLine = (dump: string[]) => dump.filter((line) => line.startsWith('Button'))[0];
+    assert.ok(Number(buttonLine(lines).split(' ')[3]) > 100, buttonLine(lines));
+    const after = await app.drive('click', 'Press the button', 'wait', '100', 'dump');
+    assert.match(buttonLine(after), /Hello, world!$/);
+    const [x, y, width, height] = buttonLine(after).split(' ').slice(1, 5).map(Number);
+    const row = await app.drive(...Array.from({ length: Math.min(40, width) }, (_, i) => ['pixel', String(x + i), String(y + Math.floor(height / 2) - 3)]).flat());
+    const colored = (hex: string) => {
+      const channels = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return Math.max(...channels) - Math.min(...channels) > 0x60;
+    };
+    assert.ok(row.some(colored), `no color of the icon in the button: ${row.join(' ')}`);
+    await app.drive('shot', file);
+    printWindow(file);
     app.stop();
   });
 

@@ -56,7 +56,7 @@ carry the drawing code (Core Graphics on macOS, Cairo on Linux, Direct2D on Wind
 
 - `<icon>` takes `width`, `height` (24px when neither is set) and `color` from CSS. A button's icon is 16px.
 - `fill="currentColor"` and `stroke="currentColor"` follow the color of the text there; a button icon that only uses
-  `currentColor` also follows the disabled state.
+  `currentColor` also follows the disabled state on macOS and Linux.
 - Read: `g`, `path` (every command), `rect`, `circle`, `ellipse`, `polygon`, transforms, `fill-rule`, strokes (caps,
   joins, miter limit), opacities and linear gradients (including `gradientTransform`).
 - Not read, and reported with `file:line:column`: text, images, filters, masks, clipping, radial gradients, dashes,
