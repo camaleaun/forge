@@ -6,8 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from '../../../src/gen/index.ts';
-import { helloIr } from '../helpers.ts';
-import { msvcEnvironment, skipNoMsvc } from './msvc.ts';
+import { FEATURES, featureDefines, type Feature, type WindowsFeatures } from '../../../src/gen/windows-features.ts';
+import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
+import type { Ir } from '../../../src/ir/types.ts';
+import { helloI18nOptions, helloIr } from '../helpers.ts';
+import { bareTranslatedIr } from './all-features-ir.ts';
+import { compileObject, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 
 describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
   const base = skipNoMsvc ? '' : mkdtempSync(join(tmpdir(), 'forge options '));
@@ -17,13 +21,12 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
     const result = spawnSync(command, args, { encoding: 'utf8', env: { ...msvcEnvironment(), ...env } });
     assert.equal(result.status, 0, `${command} ${args.join(' ')}\n${result.stdout}${result.stderr}`);
   };
-  const build = (folder: string, options: { install?: false; darkMode?: false }) => {
-    const ir = helloIr();
+  const build = (folder: string, options: { install?: false; darkMode?: false }, ir: Ir = helloIr(), i18n?: I18nGenOptions) => {
     Object.assign(ir.app, options);
     const source = join(base, `${folder} source`);
     const out = join(base, `${folder} build`);
-    writeProjectFiles(generateProject(ir, 'windows'), source);
-    for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
+    writeProjectFiles(generateProject(ir, 'windows', i18n ? { i18n } : {}), source);
+    for (const name of runtimeFilesFor(i18n, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
     run('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles']);
     run('cmake', ['--build', out], { _LINK_: '/MAP' }); // the linker map, beside the program
     return join(out, `${ir.app.name}.exe`);
@@ -42,8 +45,24 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
   // What the C++ library brings with its containers: operator new, the exceptions it throws and their machinery.
   it('when the app has no language packs and no setup, then no operator new or exception code is linked', () => {
     const map = readFileSync(build('small', { install: false, darkMode: false }).replace(/\.exe$/, '.map'), 'latin1');
-    assert.match(map, /win_ui\.obj/);
+    assert.match(map, /win_ui(\.cpp)?\.obj/);
     assert.deepEqual([...new Set(map.match(/\?\?2@\w+|\w*(?:_Xlength|throw_bad_|_CxxThrowException|__std_exception)\w*/g))], []);
+  });
+
+  it('when a translated app has no dropdown, menu or progress bar, then it builds without them', () => {
+    build('bare', { install: false }, bareTranslatedIr(), helloI18nOptions({ menu: false }));
+  });
+
+  // Every feature on by itself, and off by itself: none may depend on another being there.
+  it('when each feature of the window is compiled alone and left out alone, then the runtime compiles without warnings', () => {
+    const set = (on: (feature: Feature) => boolean) => Object.fromEntries(FEATURES.map((feature) => [feature, on(feature)])) as WindowsFeatures;
+    for (const one of FEATURES) {
+      for (const features of [set((feature) => feature === one), set((feature) => feature !== one)]) {
+        for (const extra of [[], ['/DFORGE_ICONS', '/DFORGE_RTL', '/DFORGE_MNEMONICS']]) {
+          compileObject(base, join(RUNTIME_DIR, 'win_ui.cpp'), [...featureDefines(features).map((define) => `/D${define}`), ...extra]);
+        }
+      }
+    }
   });
 
   it('when it installs itself without dark mode, then the setup compiles against the light header', () => {

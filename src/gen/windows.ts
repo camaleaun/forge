@@ -8,6 +8,7 @@ import { checkProgressSources, languageChoices, layoutOf } from './layout.ts';
 import type { Changes, LayoutNode, Padding } from './layout.ts';
 import { navigationUsed } from './steps.ts';
 import { textExpr } from './text-cpp.ts';
+import { isCustomButton } from './windows-features.ts';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
@@ -57,12 +58,6 @@ function assignments(set: Changes, p: string, mirrored = false): string[] {
 
 function limits(query: MediaQuery): string {
   return [query.minWidth, query.maxWidth, query.minHeight, query.maxHeight].map((value) => (value === undefined ? 'kAuto' : String(value))).join(', ');
-}
-
-// The system draws a button; one with colors or a radius of its own is drawn by forge.
-function isCustomButton(node: LayoutNode): boolean {
-  const colored = (set: Changes): boolean => set.color !== undefined || set.background !== undefined || set.radius !== undefined;
-  return node.kind === 'button' && (colored(node.paint) || (node.variants ?? []).some((variant) => colored(variant.set)));
 }
 
 class Emitter {

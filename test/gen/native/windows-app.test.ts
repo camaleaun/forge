@@ -15,6 +15,7 @@ import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
 import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr, failedIr, systemColorIr } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, stepsIr } from './steps-irs.ts';
+import { everythingIr } from './all-features-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -99,13 +100,14 @@ describe('given generated Windows apps', { skip }, () => {
   let failed = '';
   let colored = '';
   let wrapped = '';
+  let everything = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
@@ -116,6 +118,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('failed', failedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('colored', systemColorIr()),
       build('wrapped', wrapIr()),
+      build('everything', everythingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
     ]);
   });
   after(() => {
@@ -272,6 +275,26 @@ describe('given generated Windows apps', { skip }, () => {
     const [[, top, width, height], [, next]] = texts;
     assert.ok(width <= 300 && width > 150 && height >= 26, JSON.stringify(texts));
     assert.ok(Math.abs(next - (top + height + 8)) <= 2, JSON.stringify(texts));
+    app.stop();
+    await app.exit;
+  });
+
+  it('when an app uses everything the window can do, then its two pages, its menu and its controls work', async () => {
+    console.log(`Windows app with everything: ${statSync(everything).size} bytes`);
+    const app = open(everything, { FORGE_LOCALE_PREFERENCE: 'en' });
+    const first = await app.drive('wait', '200', 'dump');
+    const all = first.join('\n');
+    assert.match(first[0], /^window 420 440 /);
+    assert.ok(first.some((line) => /^ComboBox .* English$/.test(line)), all);
+    assert.equal(first.filter((line) => line.startsWith('msctls_progress32')).length, 1, all);
+    assert.equal((await app.drive('menu'))[0], 'menu Language');
+    const greeted = await app.drive('click', 'Greet', 'wait', '100', 'dump');
+    assert.ok(greeted.some((line) => line.endsWith('Hello, world!')), greeted.join('\n'));
+    const second = await app.drive('click', 'Next', 'wait', '100', 'dump');
+    const back = second.find((line) => /^Button .* Back$/.test(line))!;
+    // 80 wide, at the end of a row with 10px of padding.
+    assert.match(back, /^Button 330 \d+ 80 /, second.join('\n'));
+    assert.match((await app.drive('key', 'escape', 'wait', '100', 'dump'))[0], /^window 420 440 /);
     app.stop();
     await app.exit;
   });

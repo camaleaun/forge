@@ -7,6 +7,17 @@
 #include <string>  // shown_isolates(), for right-to-left apps
 #include <utility>
 
+// What the app uses of the layout; compiled without the definitions of CMakeLists.txt, everything.
+#ifndef FORGE_HAS_JUSTIFY
+#define FORGE_HAS_JUSTIFY 1
+#endif
+#ifndef FORGE_HAS_GROW
+#define FORGE_HAS_GROW 1
+#endif
+#ifndef FORGE_HAS_WRAP
+#define FORGE_HAS_WRAP 1
+#endif
+
 namespace forge::win {
 
 enum class Align { Start, Center, End, Stretch };
@@ -30,9 +41,13 @@ struct Style {
   Sides padding;
   int width = kAuto;  // fixed size
   int height = kAuto;
+#if FORGE_HAS_GROW
   bool grow = false;  // takes a share of the free space of the parent's main axis
+#endif
   Align align = Align::Stretch;  // of the children, across
+#if FORGE_HAS_JUSTIFY
   Justify justify = Justify::Start;  // of the children, along
+#endif
 };
 
 // A list linked through the `next` of its members: no container and nothing allocated. A member is in one list only.
@@ -72,19 +87,24 @@ struct Item {
   Chain<Item> children;
   Item* next = nullptr;  // in the children of its parent
   Rect rect;            // the result of arrange()
+#if FORGE_HAS_WRAP
   // A text that wraps: its height when it is `width` wide (nullptr: it stays as measured).
   int (*wrap)(const void* context, int width) = nullptr;
   const void* wrap_context = nullptr;
+#endif
 };
 
 // `available` is the width the parent has for the item (kAuto: no limit); it only matters where a text wraps.
 inline Size measure(const Item& item, int available = kAuto) {
   const Style& style = item.style;
   Size size = item.content;
+#if FORGE_HAS_WRAP
   if (item.wrap && available != kAuto && size.w > available) size = {available, item.wrap(item.wrap_context, std::max(1, available))};
+#endif
   const int limit = style.width != kAuto ? style.width : available;
   const int room = limit == kAuto ? kAuto : std::max(0, limit - style.padding.left - style.padding.right);
   int along = 0, across = 0, count = 0;
+#if FORGE_HAS_WRAP
   int left_over = room;  // in a row, what the texts that wrap can still take
   if (style.horizontal && room != kAuto) {
     for (const Item* child : item.children)
@@ -93,9 +113,14 @@ inline Size measure(const Item& item, int available = kAuto) {
       if (!child->hidden) left_over -= style.gap;
     left_over = std::max(0, left_over + style.gap);
   }
+#endif
   for (const Item* child : item.children) {
     if (child->hidden) continue;
+#if FORGE_HAS_WRAP
     const Size inner = measure(*child, !style.horizontal ? room : child->wrap ? left_over : kAuto);
+#else
+    const Size inner = measure(*child, style.horizontal ? kAuto : room);
+#endif
     along += style.horizontal ? inner.w : inner.h;
     across = std::max(across, style.horizontal ? inner.h : inner.w);
     ++count;
@@ -121,6 +146,7 @@ inline void arrange(Item& item, const Rect& rect) {
   const int height = std::max(0, rect.h - style.padding.top - style.padding.bottom);
   const int room_along = row ? width : height, room_across = row ? height : width;
 
+#if FORGE_HAS_WRAP
   // The width each child has: all of it in a column; in a row, a text that wraps gets what the others leave.
   int wrapping = 0, taken = 0;
   if (row) {
@@ -135,21 +161,39 @@ inline void arrange(Item& item, const Rect& rect) {
   const auto size_of = [&](const Item& child) {
     return measure(child, !row ? width : child.wrap ? std::max(0, width - taken) / wrapping : kAuto);
   };
-  int used = 0, count = 0, growing = 0;
+#else
+  const auto size_of = [&](const Item& child) { return measure(child, row ? kAuto : width); };
+#endif
+  int used = 0, count = 0;
+#if FORGE_HAS_GROW
+  int growing = 0;
+#endif
   for (const Item* child : item.children) {
     if (child->hidden) continue;
     const Size size = size_of(*child);
     used += row ? size.w : size.h;
+#if FORGE_HAS_GROW
     growing += child->style.grow ? 1 : 0;
+#endif
     ++count;
   }
   if (count > 1) used += style.gap * (count - 1);
+#if FORGE_HAS_GROW || FORGE_HAS_JUSTIFY
   int free = std::max(0, room_along - used);
+#else
+  (void)room_along;
+#endif
 
   int position = 0;
-  if (growing == 0 && style.justify == Justify::Center) position = free / 2;
-  if (growing == 0 && style.justify == Justify::End) position = free;
-  int gaps = growing == 0 && style.justify == Justify::Between ? count - 1 : 0;
+#if FORGE_HAS_JUSTIFY
+  int spare = free, gaps = 0;
+#if FORGE_HAS_GROW
+  if (growing > 0) spare = 0;  // what grows leaves nothing to place
+#endif
+  if (style.justify == Justify::Center) position = spare / 2;
+  if (style.justify == Justify::End) position = spare;
+  if (style.justify == Justify::Between && spare > 0) gaps = count - 1;
+#endif
 
   for (Item* child : item.children) {
     if (child->hidden) {
@@ -158,12 +202,14 @@ inline void arrange(Item& item, const Rect& rect) {
     }
     const Size size = size_of(*child);
     int along = row ? size.w : size.h;
+#if FORGE_HAS_GROW
     if (child->style.grow) {  // shares are rounded up, so the last one gets exactly what is left
       const int share = (free + growing - 1) / growing;
       along += share;
       free -= share;
       --growing;
     }
+#endif
     int across = row ? size.h : size.w;
     int offset = 0;
     if (style.align == Align::Stretch) {
@@ -175,12 +221,14 @@ inline void arrange(Item& item, const Rect& rect) {
     }
     arrange(*child, row ? Rect{left + position, top + offset, along, across} : Rect{left + offset, top + position, across, along});
     position += along + style.gap;
+#if FORGE_HAS_JUSTIFY
     if (gaps > 0) {
       const int share = (free + gaps - 1) / gaps;
       position += share;
       free -= share;
       --gaps;
     }
+#endif
   }
 }
 

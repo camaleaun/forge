@@ -39,6 +39,12 @@ export function compile(dir: string, name: string, sources: string[], options: {
   return out;
 }
 
+// Compiles one source, without linking; throws with the compiler output.
+export function compileObject(dir: string, source: string, flags: string[] = []): void {
+  const result = spawnSync('cl.exe', [...FLAGS, '/c', ...flags, source], { encoding: 'utf8', cwd: dir, env: environment() });
+  if (result.status !== 0) throw new Error(`cl failed: ${flags.join(' ')}\n${result.error ?? ''}${result.stdout}${result.stderr}`);
+}
+
 export function msvcEnvironment(): Record<string, string> {
   return environment();
 }

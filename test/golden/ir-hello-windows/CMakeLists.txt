@@ -30,7 +30,7 @@ add_executable(hello WIN32
   setup.cpp
   app.rc)
 
-target_compile_definitions(hello PRIVATE FORGE_SETUP UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(hello PRIVATE FORGE_SETUP UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS FORGE_HAS_SELECT=0 FORGE_HAS_PROGRESS=0 FORGE_HAS_STEPS=0 FORGE_HAS_MENU=0 FORGE_HAS_CUSTOM_BUTTON=0 FORGE_HAS_VARIANTS=0 FORGE_HAS_BACKGROUND=0 FORGE_HAS_JUSTIFY=0 FORGE_HAS_GROW=0 FORGE_HAS_WRAP=0)
 target_compile_options(hello PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR- /Gy /Gw /utf-8 /W4 /wd4100>)
 # A window program with a main(): the command line and the window live in the same .exe. app.rc carries the manifest.
 target_link_options(hello PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib)

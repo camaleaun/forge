@@ -33,6 +33,7 @@ import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
 import { generateSetupInfo } from './windows-setup.ts';
 import { LIGHT_THEME_HPP } from './windows-light.ts';
+import { windowsFeatures } from './windows-features.ts';
 import { generateWindowsUi } from './windows.ts';
 
 export const TARGETS = ['macos', 'linux', 'windows'];
@@ -149,7 +150,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), features: windowsFeatures(ir, i18n) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],

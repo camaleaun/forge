@@ -19,12 +19,16 @@ class WinSurface : public Surface {
   // A widget whose text is a fixed message, or follows a state. Without a widget: the window title.
   void bind_text(forge::win::Widget* widget, const Text& text) { bound_.push_back({widget, -1, text}); }
   void bind_state(StateId state, forge::win::Widget* widget) { bound_.push_back({widget, static_cast<int>(state), Text()}); }
+#if FORGE_HAS_SELECT
   void add_language(forge::win::Widget* select, const char* value, const Text& name) {
     if (dropdowns_.empty() || dropdowns_.back().widget != select) dropdowns_.push_back({select, {}});
     dropdowns_.back().choices.push_back({value, name});
   }
+#endif
+#if FORGE_HAS_MENU
   // An item of the Language menu; "" follows the system.
   void add_menu_language(const char* value, const Text& name) { menu_.push_back({value, name}); }
+#endif
   // A bar that shows the language download (hidden until one runs), and a button that waits for it.
   void add_download_bar(forge::win::Widget* bar) {
     bars_.push_back(bar);
@@ -63,6 +67,7 @@ class WinSurface : public Surface {
       if (bound.widget) window_.set_text(bound.widget, value.c_str());
       else window_.set_title(value.c_str());
     }
+#if FORGE_HAS_SELECT
     const std::string active = active_language();
     for (const Dropdown& dropdown : dropdowns_) {
       std::vector<std::string> names;
@@ -75,6 +80,8 @@ class WinSurface : public Surface {
       for (const std::string& name : names) shown.push_back(name.c_str());
       window_.set_choices(dropdown.widget, shown.data(), static_cast<int>(shown.size()), selected);
     }
+#endif
+#if FORGE_HAS_MENU
     if (!menu_.empty()) {
       const std::string stored = stored_language();
       std::vector<std::string> names;
@@ -84,17 +91,23 @@ class WinSurface : public Surface {
         entries.push_back({names[i].c_str(), menu_[i].value == stored, menu_[i].value.empty() || !language_offline(menu_[i].value)});
       window_.set_menu(render(Text::tr("Language")).c_str(), entries.data(), static_cast<int>(entries.size()));
     }
+#endif
     const bool downloading = download_active();
     for (forge::win::Widget* bar : bars_) {
       window_.set_visible(bar, downloading);
+#if FORGE_HAS_PROGRESS
       if (downloading) window_.set_fraction(bar, download_progress(""));
+#endif
     }
     for (forge::win::Widget* button : waiting_) window_.set_enabled(button, !downloading);
     for (forge::win::Widget* view : failed_) window_.set_visible(view, download_failed());
   }
 
+#if FORGE_HAS_MENU
   void menu_selected(int index) { choose_language(menu_[static_cast<std::size_t>(index)].value); }
+#endif
 
+#if FORGE_HAS_SELECT
   // The user picked a language: an offline one goes back to the active one.
   void language_selected(const forge::win::Widget* select, int index) {
     for (const Dropdown& dropdown : dropdowns_) {
@@ -105,6 +118,7 @@ class WinSurface : public Surface {
       return;
     }
   }
+#endif
 #else
   void bind_state(StateId state, forge::win::Widget* widget) { widget->state = static_cast<int>(state); }
   void set_state(StateId id, const char* text) override { window_.set_state_text(static_cast<int>(id), text); }
@@ -135,11 +149,15 @@ class WinSurface : public Surface {
     forge::win::Widget* widget;
     std::vector<Choice> choices;
   };
-  static std::string name_of(const Choice& choice) {
+  [[maybe_unused]] static std::string name_of(const Choice& choice) {
     return render(choice.name) + (!choice.value.empty() && language_offline(choice.value) ? render(Text::tr(" (offline)")) : "");
   }
+#if FORGE_HAS_SELECT
   std::vector<Dropdown> dropdowns_;
+#endif
+#if FORGE_HAS_MENU
   std::vector<Choice> menu_;
+#endif
   std::vector<forge::win::Widget*> bars_, waiting_, failed_;
   std::vector<Text> states_;
   std::vector<Bound> bound_;

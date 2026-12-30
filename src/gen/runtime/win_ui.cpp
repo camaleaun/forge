@@ -17,8 +17,12 @@ namespace {
 
 constexpr UINT kLayoutMessage = WM_APP + 1;
 constexpr int kFirstId = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
+#if FORGE_HAS_MENU
 constexpr UINT kFirstMenuItem = 0x4000;  // above the ids of the controls
+#endif
+#if FORGE_HAS_PROGRESS
 constexpr int kProgressRange = 1000;
+#endif
 
 // UTF-8 as UTF-16, for one call into Windows. Without std::wstring, which brings the exceptions of the C++ library.
 class Wide {
@@ -64,17 +68,21 @@ COLORREF over(Color color, COLORREF behind) {
 
 void fill(HDC dc, const RECT& area, COLORREF color, int radius) {
   SetDCBrushColor(dc, color);
-  if (radius <= 0) {
-    FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+#if FORGE_HAS_BACKGROUND || FORGE_HAS_CUSTOM_BUTTON
+  if (radius > 0) {  // the only shapes with rounded corners
+    const HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH)), pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    RoundRect(dc, area.left, area.top, area.right + 1, area.bottom + 1, 2 * radius, 2 * radius);
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
     return;
   }
-  const HGDIOBJ brush = SelectObject(dc, GetStockObject(DC_BRUSH)), pen = SelectObject(dc, GetStockObject(NULL_PEN));
-  RoundRect(dc, area.left, area.top, area.right + 1, area.bottom + 1, 2 * radius, 2 * radius);
-  SelectObject(dc, pen);
-  SelectObject(dc, brush);
+#endif
+  FillRect(dc, &area, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
 }
 
+#if FORGE_HAS_BACKGROUND || defined(FORGE_ICONS)
 RECT to_rect(const Rect& rect) { return {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h}; }
+#endif
 
 #ifdef FORGE_ICONS
 constexpr int kButtonIcon = 16, kButtonIconGap = 6;
@@ -85,10 +93,12 @@ std::uint32_t opaque(COLORREF color) {
 }
 #endif
 
+#if FORGE_HAS_VARIANTS
 bool matches(const Variant& variant, int width, int height) {
   return (variant.min_width == kAuto || width >= variant.min_width) && (variant.max_width == kAuto || width <= variant.max_width) &&
          (variant.min_height == kAuto || height >= variant.min_height) && (variant.max_height == kAuto || height <= variant.max_height);
 }
+#endif
 
 }  // namespace
 
@@ -104,7 +114,9 @@ Window::~Window() {
 #endif
 #endif
   }
+#if FORGE_HAS_MENU
   if (menu_brush_) DeleteObject(menu_brush_);
+#endif
 }
 
 Widget* Window::add(Kind kind, Widget* parent) {
@@ -114,6 +126,7 @@ Widget* Window::add(Kind kind, Widget* parent) {
   return widget;
 }
 
+#if FORGE_HAS_STEPS
 void Window::add_step(Widget* page, int width, int height) {
   page->item.hidden = step_count_ > 0;
   page->step_width = width;
@@ -129,6 +142,7 @@ Widget* Window::step_page(std::size_t index) const {
   while (index-- > 0) page = page->next_step;
   return page;
 }
+#endif
 
 // DT_NOPREFIX, except for a text that marks a shortcut letter.
 static UINT literal_flag([[maybe_unused]] const Widget& widget) {
@@ -138,15 +152,26 @@ static UINT literal_flag([[maybe_unused]] const Widget& widget) {
   return DT_NOPREFIX;
 }
 
+#if FORGE_HAS_WRAP
 static int wrapped_height(const void* context, int width);  // below, next to natural_size
+#endif
 
 int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
 
 // The size of the whole window for a content area of width x height.
 Size Window::outer_size(int width, int height) const {
+#if FORGE_HAS_STEPS
   const DWORD style = step_count_ == 0 ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+#else
+  const DWORD style = WS_OVERLAPPEDWINDOW;
+#endif
+#if FORGE_HAS_MENU
+  const BOOL menu = menu_bar_ != nullptr;
+#else
+  const BOOL menu = FALSE;
+#endif
   RECT area = {0, 0, scaled(width), scaled(height)};
-  AdjustWindowRectExForDpi(&area, style, menu_bar_ != nullptr, 0, dpi_);
+  AdjustWindowRectExForDpi(&area, style, menu, 0, dpi_);
   return {area.right - area.left, area.bottom - area.top};
 }
 
@@ -157,6 +182,7 @@ void Window::set_title(const char* title) {
   if (window_) SetWindowTextW(window_, Wide(title).c_str());
 }
 
+#if FORGE_HAS_MENU
 void Window::set_menu(const char* title, const MenuEntry* entries, int count) {
   if (!menu_bar_) {
     menu_bar_ = CreateMenu();
@@ -209,6 +235,7 @@ void Window::set_menu(const char* title, const MenuEntry* entries, int count) {
   mirror_menu();  // new items have no direction yet
 #endif
 }
+#endif
 
 void Window::set_text(Widget* widget, const char* text) {
   if (!widget->text.set(text) || !widget->handle) return;
@@ -221,6 +248,7 @@ void Window::set_state_text(int state, const char* text) {
     if (widget->state == state) set_text(widget, text);
 }
 
+#if FORGE_HAS_SELECT
 void Window::set_choices(Widget* widget, const char* const* names, int count, int selected) {
   bool changed = count != widget->choice_count;
   if (changed) {
@@ -241,6 +269,7 @@ void Window::set_choices(Widget* widget, const char* const* names, int count, in
   }
   SendMessageW(widget->handle, CB_SETCURSEL, static_cast<WPARAM>(selected), 0);
 }
+#endif
 
 void Window::set_visible(Widget* widget, bool visible) {
   if (widget->item.hidden == !visible) return;
@@ -258,11 +287,14 @@ void Window::set_enabled(Widget* widget, bool enabled) {
   if (enabled && GetFocus() == window_) focus_default();
 }
 
+#if FORGE_HAS_PROGRESS
 void Window::set_fraction(Widget* widget, double fraction) {
   widget->fraction = fraction;
   if (widget->handle) SendMessageW(widget->handle, PBM_SETPOS, static_cast<WPARAM>(fraction * kProgressRange + 0.5), 0);
 }
+#endif
 
+#if FORGE_HAS_STEPS
 void Window::show_step(std::size_t index) {
   if (index >= step_count_) return;
   step_ = index;
@@ -273,6 +305,7 @@ void Window::show_step(std::size_t index) {
   layout();
   focus_default();
 }
+#endif
 
 void Window::close() {
   if (window_) PostMessageW(window_, WM_CLOSE, 0, 0);
@@ -292,8 +325,10 @@ void Window::prepare(Widget& widget, int width, int height) {
 #ifdef FORGE_RTL
   widget.now.rtl = rtl_;
 #endif
+#if FORGE_HAS_VARIANTS
   for (const Variant& variant : widget.variants)
     if (matches(variant, width, height)) variant.apply(widget.now);
+#endif
   Style style = widget.now.layout;
   const auto fixed = [this](int value) { return value == kAuto ? kAuto : std::max(value > 0 ? 1 : 0, scaled(value)); };
   style.gap = scaled(style.gap);
@@ -305,10 +340,12 @@ void Window::prepare(Widget& widget, int width, int height) {
   if (widget.handle) {
     update_font(widget);
     widget.item.content = natural_size(widget);
+#if FORGE_HAS_WRAP
     if (widget.wraps) {
       widget.item.wrap = wrapped_height;
       widget.item.wrap_context = &widget;
     }
+#endif
   }
 #ifdef FORGE_ICONS
   if (widget.kind == Kind::Icon) widget.item.content = {scaled(24), scaled(24)};  // without CSS both sides are set
@@ -336,6 +373,7 @@ void Window::update_font(Widget& widget) {
   if (previous) DeleteObject(previous);
 }
 
+#if FORGE_HAS_WRAP
 // The height of a text that wraps, `width` pixels wide.
 static int wrapped_height(const void* context, int width) {
   const Widget& widget = *static_cast<const Widget*>(context);
@@ -349,9 +387,12 @@ static int wrapped_height(const void* context, int width) {
   ReleaseDC(widget.handle, dc);
   return static_cast<int>(area.bottom);
 }
+#endif
 
 Size Window::natural_size(const Widget& widget) const {
+#if FORGE_HAS_PROGRESS
   if (widget.kind == Kind::Progress) return {scaled(150), scaled(15)};
+#endif
   const HDC dc = GetDC(widget.handle);
   const HGDIOBJ previous = SelectObject(dc, widget.font);
   Size size;
@@ -362,10 +403,13 @@ Size Window::natural_size(const Widget& widget) const {
     size.w = std::max(size.w, static_cast<int>(line.empty() ? 0 : area.right));
     size.h = std::max(size.h, static_cast<int>(area.bottom));
   };
+#if FORGE_HAS_SELECT
   if (widget.kind == Kind::Select) {
     for (int i = 0; i < widget.choice_count; ++i) grow_to(widget.choices[i]);
     size = {size.w + scaled(34), std::max(size.h + scaled(8), scaled(23))};
-  } else {
+  } else
+#endif
+  {
     grow_to(widget.text);
     if (widget.kind == Kind::Button) size = {std::max(size.w + scaled(24), scaled(75)), std::max(size.h + scaled(8), scaled(23))};
 #ifdef FORGE_ICONS
@@ -390,7 +434,12 @@ void Window::place(Widget& widget, bool visible) {
       rect.x += padding.left;
       rect.w = std::max(0, rect.w - padding.left - padding.right);
       // A text that wraps has as many lines as the layout gave it room for.
-      const int room = std::max(0, rect.h - padding.top - padding.bottom), line = widget.wraps ? room : std::min(room, widget.item.content.h);
+      const int room = std::max(0, rect.h - padding.top - padding.bottom);
+#if FORGE_HAS_WRAP
+      const int line = widget.wraps ? room : std::min(room, widget.item.content.h);
+#else
+      const int line = std::min(room, widget.item.content.h);
+#endif
       rect.y += padding.top + (room - line) / 2;
       rect.h = line;
 #ifdef FORGE_RTL
@@ -402,8 +451,10 @@ void Window::place(Widget& widget, bool visible) {
       const LONG_PTR style = GetWindowLongPtrW(widget.handle, GWL_STYLE);
       if ((style & SS_TYPEMASK) != align) SetWindowLongPtrW(widget.handle, GWL_STYLE, (style & ~static_cast<LONG_PTR>(SS_TYPEMASK)) | align);
     }
+#if FORGE_HAS_SELECT
     // The closed height of a dropdown is its selection field plus the frame.
     if (widget.kind == Kind::Select) SendMessageW(widget.handle, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), std::max(1, rect.h - 6));
+#endif
     SetWindowPos(widget.handle, nullptr, rect.x, rect.y, rect.w, rect.h, SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(widget.handle, visible ? SW_SHOWNA : SW_HIDE);
   }
@@ -423,11 +474,14 @@ void Window::layout() {
 #else
   arrange(root()->item, {0, 0, area.right, area.bottom});
 #endif
+#if FORGE_HAS_BACKGROUND
   find_colors(*root(), theme::color(COLOR_3DFACE));
+#endif
   place(*root(), true);
   RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
+#if FORGE_HAS_STEPS
 // Sizes the window to the current page, and moves it only as much as needed to keep it on the screen.
 void Window::resize_to_step() {
   const Widget& page_now = *step_page(step_);
@@ -441,6 +495,7 @@ void Window::resize_to_step() {
   const int y = std::max(static_cast<int>(monitor.rcWork.top), std::min(static_cast<int>(now.top), static_cast<int>(monitor.rcWork.bottom) - size.h));
   SetWindowPos(window_, nullptr, x, y, size.w, size.h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
+#endif
 
 #ifdef FORGE_RTL
 // --- Right to left --------------------------------------------------------------------------------
@@ -460,7 +515,14 @@ void Window::set_rtl(bool rtl) {
 // only read from right to left, which leaves their images alone.
 void Window::direct(Widget& widget) {
   if (!widget.handle) return;
-  const LONG_PTR flag = widget.kind == Kind::Select || widget.kind == Kind::Progress ? WS_EX_LAYOUTRTL : WS_EX_RTLREADING;
+  bool whole = false;
+#if FORGE_HAS_SELECT
+  whole = widget.kind == Kind::Select;
+#endif
+#if FORGE_HAS_PROGRESS
+  whole = whole || widget.kind == Kind::Progress;
+#endif
+  const LONG_PTR flag = whole ? WS_EX_LAYOUTRTL : WS_EX_RTLREADING;
   const LONG_PTR style = GetWindowLongPtrW(widget.handle, GWL_EXSTYLE);
   SetWindowLongPtrW(widget.handle, GWL_EXSTYLE, rtl_ ? style | flag : style & ~flag);
   SetWindowPos(widget.handle, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -470,9 +532,12 @@ void Window::direct(Widget& widget) {
 void Window::mirror_window() {
   const LONG_PTR style = GetWindowLongPtrW(window_, GWL_EXSTYLE);
   SetWindowLongPtrW(window_, GWL_EXSTYLE, rtl_ ? style | WS_EX_RTLREADING : style & ~static_cast<LONG_PTR>(WS_EX_RTLREADING));
+#if FORGE_HAS_MENU
   mirror_menu();
+#endif
 }
 
+#if FORGE_HAS_MENU
 // The title of the menu goes to the right end of the bar, and it and its items read from right to left.
 void Window::mirror_menu() {
   if (!menu_bar_) return;
@@ -489,9 +554,11 @@ void Window::mirror_menu() {
   if (window_) DrawMenuBar(window_);
 }
 #endif
+#endif
 
 // --- Painting -------------------------------------------------------------------------------------
 
+#if FORGE_HAS_BACKGROUND
 // What each widget is drawn on, worked out by layout(): a control may paint before the window does.
 void Window::find_colors(Widget& widget, COLORREF behind) {
   const bool painted = widget.kind == Kind::Box || widget.kind == Kind::Text;
@@ -500,25 +567,38 @@ void Window::find_colors(Widget& widget, COLORREF behind) {
   for (Widget* child : widget.children) find_colors(*child, behind);
 }
 
+COLORREF Window::behind_of(const Widget& widget) const { return widget.behind; }
+#else
+COLORREF Window::behind_of(const Widget&) const { return theme::color(COLOR_3DFACE); }
+#endif
+
 // Boxes and the background of texts have no window of their own.
 void Window::paint(HDC dc, Widget& widget) {
   if (widget.item.hidden) return;
+#if FORGE_HAS_BACKGROUND
   const bool painted = widget.kind == Kind::Box || widget.kind == Kind::Text;
   if (painted && widget.now.background.set) fill(dc, to_rect(widget.item.rect), widget.behind, scaled(widget.now.radius));
+#endif
 #ifdef FORGE_ICONS
   if (widget.kind == Kind::Icon && widget.icon) {
-    const std::uint32_t current = opaque(widget.now.color.set ? over(widget.now.color, widget.behind) : theme::color(COLOR_BTNTEXT));
+    const std::uint32_t current = opaque(widget.now.color.set ? over(widget.now.color, behind_of(widget)) : theme::color(COLOR_BTNTEXT));
     draw_icon(dc, to_rect(widget.item.rect), *widget.icon, current);
   }
 #endif
   for (Widget* child : widget.children) paint(dc, *child);
 }
+#if FORGE_HAS_CUSTOM_BUTTON
 void Window::draw_button(const DRAWITEMSTRUCT& draw) {
   const Widget* widget = reinterpret_cast<const Widget*>(GetWindowLongPtrW(draw.hwndItem, GWLP_USERDATA));
   if (!widget) return;
   RECT area = draw.rcItem;
-  fill(draw.hDC, area, widget->behind, 0);
-  COLORREF face = widget->now.background.set ? over(widget->now.background, widget->behind) : theme::color(COLOR_BTNFACE);
+  const COLORREF behind = behind_of(*widget);
+  fill(draw.hDC, area, behind, 0);
+#if FORGE_HAS_BACKGROUND
+  COLORREF face = widget->now.background.set ? over(widget->now.background, behind) : theme::color(COLOR_BTNFACE);
+#else
+  COLORREF face = theme::color(COLOR_BTNFACE);
+#endif
   if (draw.itemState & ODS_SELECTED) face = over(rgba(0x00000030), face);
   fill(draw.hDC, area, face, scaled(widget->now.radius));
   SetBkMode(draw.hDC, TRANSPARENT);
@@ -563,7 +643,9 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
     DrawFocusRect(draw.hDC, &area);
   }
 }
+#endif
 
+#if FORGE_HAS_MENU
 HFONT Window::menu_font() const {
   NONCLIENTMETRICSW metrics = {};
   metrics.cbSize = sizeof(metrics);
@@ -603,9 +685,11 @@ void Window::draw_menu_border() {
   fill(dc, line, theme::color(COLOR_3DFACE), 0);
   ReleaseDC(window_, dc);
 }
+#endif
 
 void Window::apply_theme() {
   theme::apply(window_);
+#if FORGE_HAS_MENU
   if (menu_bar_) {
     if (menu_brush_) DeleteObject(menu_brush_);
     menu_brush_ = theme::dark() ? CreateSolidBrush(theme::color(COLOR_3DFACE)) : nullptr;
@@ -624,13 +708,16 @@ void Window::apply_theme() {
 #endif
     DrawMenuBar(window_);
   }
+#endif
 }
 
 #ifdef FORGE_ICONS
 // A system button shows its icon beside the text by itself (common controls 6): forge hands it over, drawn at the
 // scale of the monitor and in the color of the button's text. A button with CSS colors is drawn in draw_button().
 void Window::update_image(Widget& widget) {
+#if FORGE_HAS_CUSTOM_BUTTON
   if (widget.custom) return;
+#endif
   const int size = scaled(kButtonIcon);
   const std::uint32_t current = opaque(theme::color(COLOR_BTNTEXT));
 #ifdef FORGE_RTL
@@ -693,7 +780,9 @@ void Window::click(Widget& widget) {
 bool Window::handle_key(const MSG& message) {
   if (message.message != WM_KEYDOWN || (message.wParam != VK_RETURN && message.wParam != VK_ESCAPE)) return false;
   Widget* focus = focused();
+#if FORGE_HAS_SELECT
   if (focus && focus->kind == Kind::Select && SendMessageW(focus->handle, CB_GETDROPPEDSTATE, 0, 0)) return false;
+#endif
   Widget* target = nullptr;
   if (message.wParam == VK_ESCAPE) target = find(*page(), &Widget::cancel);
   else target = focus && focus->kind == Kind::Button ? focus : find(*page(), &Widget::primary);
@@ -713,16 +802,29 @@ void Window::create_controls(Widget& widget) {
     case Kind::Icon: break;
 #endif
     case Kind::Text: type = L"STATIC", style |= SS_LEFT | SS_NOPREFIX; break;
-    case Kind::Button: type = L"BUTTON", style |= WS_TABSTOP | (widget.custom ? BS_OWNERDRAW : widget.primary ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON); break;
+    case Kind::Button:
+      type = L"BUTTON", style |= WS_TABSTOP | (widget.primary ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+#if FORGE_HAS_CUSTOM_BUTTON
+      if (widget.custom) style = (style & ~static_cast<DWORD>(BS_TYPEMASK)) | BS_OWNERDRAW;
+#endif
+      break;
+#if FORGE_HAS_SELECT
     case Kind::Select: type = L"COMBOBOX", style |= WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST | CBS_HASSTRINGS; break;
+#endif
+#if FORGE_HAS_PROGRESS
     case Kind::Progress: type = PROGRESS_CLASSW, style |= widget.indeterminate ? PBS_MARQUEE : 0; break;
+#endif
   }
   if (type) {
     const std::ptrdiff_t index = &widget - widgets_;
     Wide text(widget.kind == Kind::Text || widget.kind == Kind::Button ? widget.text.get() : "");
     if (!widget.enabled) style |= WS_DISABLED;
 #ifdef FORGE_ICONS
+#if FORGE_HAS_CUSTOM_BUTTON
     if (widget.icon_only && !widget.custom) style |= BS_ICON;
+#else
+    if (widget.icon_only) style |= BS_ICON;
+#endif
 #endif
     widget.handle = CreateWindowExW(0, type, text.c_str(), style, 0, 0, 0, 0, window_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kFirstId + index)),
                                     GetModuleHandleW(nullptr), nullptr);
@@ -731,10 +833,14 @@ void Window::create_controls(Widget& widget) {
     if (rtl_) direct(widget);
 #endif
   }
+#if FORGE_HAS_SELECT
   if (widget.kind == Kind::Select) {
     for (int i = 0; i < widget.choice_count; ++i) SendMessageW(widget.handle, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Wide(widget.choices[i].get()).c_str()));
     SendMessageW(widget.handle, CB_SETCURSEL, static_cast<WPARAM>(widget.selected), 0);
-  } else if (widget.kind == Kind::Progress) {
+  }
+#endif
+#if FORGE_HAS_PROGRESS
+  if (widget.kind == Kind::Progress) {
     if (widget.base.color.set) {  // the themed bar ignores colors
       SetWindowTheme(widget.handle, L"", L"");
       SendMessageW(widget.handle, PBM_SETBARCOLOR, 0, static_cast<LPARAM>(over(widget.base.color, theme::color(COLOR_3DFACE))));
@@ -743,6 +849,7 @@ void Window::create_controls(Widget& widget) {
     if (widget.indeterminate) SendMessageW(widget.handle, PBM_SETMARQUEE, TRUE, 30);
     else set_fraction(&widget, widget.fraction);
   }
+#endif
   for (Widget* child : widget.children) create_controls(*child);
 }
 
@@ -770,7 +877,10 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       if (layout_pending_) layout();
       return 0;
     case WM_GETMINMAXINFO:
-      if (step_count_ == 0) {
+#if FORGE_HAS_STEPS
+      if (step_count_ > 0) return 0;
+#endif
+      {
         const Size size = outer_size(width_, height_);
         reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.w, size.h};
       }
@@ -779,7 +889,9 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       dpi_ = HIWORD(wparam);
       const RECT* area = reinterpret_cast<const RECT*>(lparam);
       SetWindowPos(window, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);
+#if FORGE_HAS_STEPS
       if (step_count_ > 0) resize_to_step();
+#endif
       layout();
       return 0;
     }
@@ -801,12 +913,14 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
     case WM_CTLCOLORBTN:
       if (const Widget* widget = widget_of(lparam)) {
         const HDC dc = reinterpret_cast<HDC>(wparam);
-        SetTextColor(dc, widget->now.color.set ? over(widget->now.color, widget->behind) : theme::color(COLOR_BTNTEXT));
-        SetBkColor(dc, widget->behind);
-        SetDCBrushColor(dc, widget->behind);
+        const COLORREF behind = behind_of(*widget);
+        SetTextColor(dc, widget->now.color.set ? over(widget->now.color, behind) : theme::color(COLOR_BTNTEXT));
+        SetBkColor(dc, behind);
+        SetDCBrushColor(dc, behind);
         return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
       }
       break;
+#if FORGE_HAS_MENU
     case WM_MEASUREITEM: {  // the title of the menu, in dark
       auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);
       if (item.CtlType != ODT_MENU) break;
@@ -828,6 +942,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       if (menu_bar_ && theme::dark()) draw_menu_border();
       return result;
     }
+#endif
     case WM_SETTINGCHANGE:
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED:
@@ -835,6 +950,7 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       if (theme::update()) apply_theme();
       layout();
       break;
+#if FORGE_HAS_SELECT
     case WM_CTLCOLORLISTBOX: {  // the open dropdown
       if (!theme::dark()) break;
       const HDC dc = reinterpret_cast<HDC>(wparam);
@@ -843,21 +959,33 @@ LRESULT Window::handle_message(HWND window, UINT message, WPARAM wparam, LPARAM 
       SetDCBrushColor(dc, theme::color(COLOR_WINDOW));
       return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
     }
+#endif
+#if FORGE_HAS_MENU || FORGE_HAS_CUSTOM_BUTTON
     case WM_DRAWITEM:
+#if FORGE_HAS_MENU
       if (reinterpret_cast<const DRAWITEMSTRUCT*>(lparam)->CtlType == ODT_MENU) {
         draw_menu_title(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
         return TRUE;
       }
+#endif
+#if FORGE_HAS_CUSTOM_BUTTON
       draw_button(*reinterpret_cast<const DRAWITEMSTRUCT*>(lparam));
+#endif
       return TRUE;
+#endif
     case WM_COMMAND:
       if (Widget* widget = lparam ? widget_of(lparam) : nullptr) {
         if (widget->kind == Kind::Button && HIWORD(wparam) == BN_CLICKED) click(*widget);
+#if FORGE_HAS_SELECT
         if (widget->kind == Kind::Select && HIWORD(wparam) == CBN_SELCHANGE && on_select)
           on_select(widget, static_cast<int>(SendMessageW(widget->handle, CB_GETCURSEL, 0, 0)));
-      } else if (!lparam && LOWORD(wparam) >= kFirstMenuItem && static_cast<UINT>(LOWORD(wparam)) < kFirstMenuItem + static_cast<UINT>(menu_count_) && on_menu) {
+#endif
+      }
+#if FORGE_HAS_MENU
+      else if (!lparam && static_cast<UINT>(LOWORD(wparam)) >= kFirstMenuItem && static_cast<UINT>(LOWORD(wparam)) < kFirstMenuItem + static_cast<UINT>(menu_count_) && on_menu) {
         on_menu(LOWORD(wparam) - static_cast<int>(kFirstMenuItem));
       }
+#endif
       return 0;
     case DM_GETDEFID:  // the dialog keys ask which button looks like the default one
       if (const Widget* primary = find(*page(), &Widget::primary)) return MAKELRESULT(GetDlgCtrlID(primary->handle), DC_HASDEFID);
@@ -896,11 +1024,22 @@ int Window::run() {
   RegisterClassExW(&type);
 
   dpi_ = GetDpiForSystem();
+#if FORGE_HAS_STEPS
   if (step_count_ > 0) width_ = step_page(step_)->step_width, height_ = step_page(step_)->step_height;
+#endif
   const Size size = outer_size(width_, height_);
   // Only an app without steps can be resized.
+#if FORGE_HAS_STEPS
   const DWORD style = WS_CLIPCHILDREN | (step_count_ == 0 ? WS_OVERLAPPEDWINDOW : WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
-  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, Wide(title_.get()).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, menu_bar_, instance, this);
+#else
+  const DWORD style = WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW;
+#endif
+#if FORGE_HAS_MENU
+  const HMENU menu = menu_bar_;
+#else
+  const HMENU menu = nullptr;
+#endif
+  const HWND window = CreateWindowExW(WS_EX_CONTROLPARENT, type.lpszClassName, Wide(title_.get()).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, size.w, size.h, nullptr, menu, instance, this);
   if (!window) return 1;
   // The monitor where Windows put the window may have another scale than the main one.
   if (const UINT dpi = GetDpiForWindow(window); dpi != dpi_) {
