@@ -142,7 +142,8 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     it('when another program is reading the Start menu shortcut at that moment, then the shortcut is still removed', async () => {
       run(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
       // Like an antivirus or the search indexer: it opens the file for reading and does not share deletion, for 2 seconds.
-      const script = `$f = [IO.File]::Open('${shortcut.replaceAll("'", "''")}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep -Seconds 2; $f.Close()`;
+      // Not Start-Sleep: loading its module for the first time took 20 seconds on a Windows ARM runner.
+      const script = `$f = [IO.File]::Open('${shortcut.replaceAll("'", "''")}', 'Open', 'Read', 'Read'); 'held'; [Threading.Thread]::Sleep(2000); $f.Close()`;
       const holder = spawn('powershell', ['-NoProfile', '-Command', script], { stdio: ['ignore', 'pipe', 'inherit'] });
       const released = new Promise((resolve) => holder.on('exit', resolve));
       await new Promise((resolve) => holder.stdout.once('data', resolve));
