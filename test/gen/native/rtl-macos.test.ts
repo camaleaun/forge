@@ -3,7 +3,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, runtimeFilesFor } from '../../../src/gen/index.ts';
@@ -17,7 +17,9 @@ const dir = mkdtempSync(join(tmpdir(), 'forge-gen-rtl-'));
 const NAME = `forge-rtl-test-${process.pid}`;
 after(() => {
   rmSync(dir, { recursive: true, force: true });
-  if (canRun) spawnSync('defaults', ['delete', NAME]);
+  if (!canRun) return;
+  spawnSync('defaults', ['delete', NAME]);
+  rmSync(join(homedir(), 'Library/Preferences', `${NAME}.plist`), { force: true });
 });
 
 function build(ir: Ir): string {
@@ -41,8 +43,8 @@ function lines(binary: string, ...steps: string[]): Record<string, string>[] {
 }
 
 // Content 300 wide; 30px of padding where the line starts and 5px where it ends.
-const RTL = { T: '170,100,right', U: '5,265,left', V: '5,265,left', S: '5,265', A: '210,60', B: '142,60', E: '5,60', C: '107,60', bar: '70,200,rtl' };
-const LTR = { T: '30,100,left', U: '30,265,right', V: '30,265,left', S: '30,265', A: '30,60', B: '98,60', E: '235,60', C: '132,60', bar: '30,200,ltr' };
+const RTL = { T: '170,100,right', U: '5,265,left', V: '5,265,left', S: '5,265', A: '210,60', B: '142,60', E: '5,60', C: '107,61', bar: '70,200,rtl' };
+const LTR = { T: '30,100,left', U: '30,265,right', V: '30,265,left', S: '30,265', A: '30,60', B: '98,60', E: '235,60', C: '132,61', bar: '30,200,ltr' };
 
 describe('given a generated macOS app with an Arabic pack, running in a real window', { skip: !canRun && 'needs macOS with clang++' }, () => {
   let binary = '';

@@ -22,7 +22,7 @@ export function rtlIr(): Ir {
     button('S', {}),
     view('row', { flexDirection: 'row', gap: 8 }, [button('A'), button('B')]),
     view('ends', { alignItems: 'end' }, [button('E')]),
-    view('middle', { alignItems: 'center' }, [button('C')]),
+    view('middle', { alignItems: 'center' }, [button('C', { width: 61 })]),
     node('progress', 'bar', { progress: { value: 0.25 }, style: { width: 200 } }),
   ];
   ir.states = [];
