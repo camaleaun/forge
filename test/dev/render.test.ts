@@ -204,12 +204,10 @@ describe('given an IR with a <select language /> node', () => {
 });
 
 describe('given the live view in light and dark mode', () => {
-  it('when the page is rendered, then it follows the system colour scheme (both schemes declared, dark rules for the page and the CLI panel)', () => {
+  it('when the system is dark, then the page is dark too: every color has a light and a dark form', () => {
     const html = renderPage(helloIr());
-    assert.match(html, /<meta name="color-scheme" content="light dark">/);
     assert.match(html, /color-scheme:light dark/);
-    assert.match(html, /@media \(prefers-color-scheme:\s*dark\)\{[^}]*body\{[^}]*background:#[0-9a-f]{3,6}/i);
-    assert.match(html, /@media \(prefers-color-scheme:\s*dark\)[^]*#forge-cli-out/);
+    assert.match(html, /body\{[^}]*background:light-dark\(#[0-9a-f]{3,6},#[0-9a-f]{3,6}\)/i);
   });
 
   it('when the page is rendered, then no text colour is forced on the app content (only the page chrome sets colours)', () => {
@@ -220,7 +218,7 @@ describe('given the live view in light and dark mode', () => {
   it('when the error page is rendered, then it also follows the scheme and the heading colour has a dark variant', () => {
     const html = renderErrorPage(['App.tsx:1:1: bad']);
     assert.match(html, /<meta name="color-scheme" content="light dark">/);
-    assert.match(html, /prefers-color-scheme:\s*dark/);
+    assert.match(html, /h1\.forge-errors\{color:light-dark\(/);
     assert.ok(!html.includes('style="color:#b00020"'), 'the heading colour must come from the scheme-aware stylesheet');
   });
 });

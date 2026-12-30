@@ -9,7 +9,19 @@ import { helloIr } from './helpers.ts';
 type Listener = () => void;
 class El {
   attrs: Record<string, string>;
-  textContent = '';
+  text = '';
+  children: (El | { textContent: string })[] = [];
+  tag = '';
+  get textContent(): string {
+    return this.text + this.children.map((child) => child.textContent).join('');
+  }
+  set textContent(value: string) {
+    this.text = value;
+    this.children = [];
+  }
+  appendChild(child: El | { textContent: string }) {
+    this.children.push(child);
+  }
   value = '';
   listeners: Record<string, Listener[]> = {};
   constructor(attrs: Record<string, string>, text = '') {
@@ -82,6 +94,8 @@ function boot(env: Env = {}) {
   const document: Record<string, unknown> = {
     title: 'Hello app',
     documentElement: html_,
+    createElement: (tag: string) => Object.assign(new El({}), { tag }),
+    createTextNode: (text: string) => ({ textContent: text }),
     getElementById: (id: string) =>
       id === 'forge-ir' ? { textContent: json } : id === 'forge-cli-out' ? out : id === 'forge-lang' && languages.length ? select : null,
     querySelectorAll: (sel: string) => {
@@ -110,14 +124,15 @@ function boot(env: Env = {}) {
 describe('given the inline script with a pt-BR pack available', () => {
   const packs = { 'pt-BR': PT_BR };
 
-  it('when a translation marks a shortcut letter, then the preview shows it without the "&"', async () => {
+  it('when a translation marks a shortcut letter, then the preview underlines it and shows no "&"', async () => {
     const ir = appIr();
     ir.root.children.push({ kind: 'button', id: 'next', classes: [], content: { kind: 'message', text: '&Next' }, style: {}, children: [], loc: [1, 1] });
     const page = boot({ search: '?lang=pt-BR', packs, ir });
-    const next = new El({ 'data-msg-key': page.keyOf('&Next') }, 'Next');
+    const next = new El({ 'data-msg-key': page.keyOf('&Next'), 'data-mnemonic': '' }, 'Next');
     page.extras.push(next);
     await page.settle();
     assert.equal(next.textContent, 'Avançar');
+    assert.deepEqual(next.children.filter((child) => child instanceof El).map((child) => [(child as El).tag, child.textContent]), [['u', 'n']]);
   });
 
   it('when ?lang=pt-BR then the pack is fetched with a relative URL and the texts are translated', async () => {

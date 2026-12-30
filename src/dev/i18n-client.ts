@@ -208,6 +208,18 @@ export function forgePlainText(text: string): string {
   });
 }
 
+// The same marks for a button, which shows them: the letter comes between \u0001 and \u0002.
+export function forgeMarkText(text: string): string {
+  var marked = false;
+  return text.replace(/&(&)|( ?)\(&([^\s&])\)|&([^\s&])/g, function (_: string, amp: string | undefined, space: string | undefined, added: string | undefined, letter: string | undefined) {
+    if (amp) return amp;
+    var mine = marked ? '' : '\u0001';
+    var end = marked ? '' : '\u0002';
+    marked = true;
+    return added === undefined ? mine + letter + end : space + '(' + mine + added + end + ')';
+  });
+}
+
 export function forgeFormat(pattern: string, args: (string | number)[], isolate?: boolean): string {
   var next = 0;
   return pattern.replace(/%(?:(\d{1,2})\$)?([sd%])/g, function (whole: string, position: string | undefined, conversion: string) {
@@ -281,6 +293,6 @@ export function forgeParseLang(text: string): { plural: ((n: number) => number) 
 }
 
 /** The functions above as JavaScript text, ready to embed in a page. */
-export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeIsRtl, forgePlainText, forgeFormat, forgeParseLang]
+export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeIsRtl, forgePlainText, forgeMarkText, forgeFormat, forgeParseLang]
   .map((fn) => fn.toString())
   .join('\n');

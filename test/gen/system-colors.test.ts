@@ -35,7 +35,7 @@ describe('given a system color name', () => {
   });
   it('when the preview is rendered, then colors are the system colors of CSS', () => {
     const html = renderPage(systemColorIr());
-    assert.match(html, /background:Field/);
+    assert.match(html, /background:light-dark\(#fff,#2b2b2b\)/);
     assert.match(html, /color:GrayText/);
     assert.doesNotMatch(html, /style="[^"]*system:/); // the embedded data keeps the names
   });

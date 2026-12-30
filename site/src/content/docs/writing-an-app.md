@@ -124,7 +124,7 @@ The preview downloads nothing, so it stays hidden there.
 
 ### Shortcut letters
 
-In a translatable text, `&` marks the shortcut letter: `<button>&amp;Back</button>` or `"&Back"` shows **Back** with the B underlined on Windows and Linux (Alt+B presses it) and plain **Back** on macOS and in the preview. `&&` is one `&`, and an `&` before a space stays as it is (`Save & quit`). Translators mark their own letter (`&Voltar`); languages that add a Latin letter, as in `(&N)`, show it only where there are shortcuts. Only buttons get the underline for now. `raw()` texts and the values put into `%s` are never read this way.
+In a translatable text, `&` marks the shortcut letter: `<button>&amp;Back</button>` or `"&Back"` shows **Back** with the B underlined on Windows and Linux (Alt+B presses it) and plain **Back** on macOS; the preview underlines it on buttons and links. `&&` is one `&`, and an `&` before a space stays as it is (`Save & quit`). Translators mark their own letter (`&Voltar`); languages that add a Latin letter, as in `(&N)`, show it only where there are shortcuts. Only buttons get the underline for now. `raw()` texts and the values put into `%s` are never read this way.
 
 ## Icons
 
@@ -230,7 +230,7 @@ On Windows the screens take the place of the install wizard when the downloaded 
 
 On macOS and Linux, which have no installer, the screens show on the first run: `finish` notes that they are done and starts the app; closing the window or quitting leaves them, and they come back the next time. Leaving saves no language choice. Command line options skip them.
 
-The preview shows them at `/?setup`.
+The preview shows them at `/?setup`; add `&theme=light` or `&theme=dark` to see one theme, and `&lang=pt-BR` a language.
 
 ## Header, content and footer with plain views
 

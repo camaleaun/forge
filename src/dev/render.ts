@@ -1,10 +1,10 @@
 import { languageName } from '../i18n/names.ts';
 import { textOf } from '../ir/text.ts';
 import { plainText } from '../i18n/mnemonic.ts';
-import type { Ir, Node, Style, TextValue } from '../ir/types.ts';
+import type { Ir, Node, Style, TextValue, MessageText } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
 import { BUTTON_ICON_SIZE, ICON_SIZE, followSides } from '../gen/layout.ts';
-import { CLIENT_SOURCE } from './i18n-client.ts';
+import { CLIENT_SOURCE, forgeMarkText } from './i18n-client.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 
 const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -26,7 +26,7 @@ const cssName = (key: string): string => key.replace(/[A-Z]/g, (c) => '-' + c.to
 const FLEX_ALIGNMENT = new Set(['alignItems', 'justifyContent']);
 
 // The system colors, as CSS names them.
-const CSS_COLORS: Record<string, string> = { window: 'Canvas', field: 'Field', text: 'CanvasText', 'muted-text': 'GrayText', line: 'color-mix(in srgb, CanvasText 20%, transparent)' };
+const CSS_COLORS: Record<string, string> = { window: 'light-dark(#f0f0f0,#202020)', field: 'light-dark(#fff,#2b2b2b)', text: 'CanvasText', 'muted-text': 'GrayText', line: 'color-mix(in srgb, CanvasText 20%, transparent)' };
 
 function cssValue(key: string, value: string | number | number[]): string | undefined {
   if (typeof value === 'string' && value.startsWith('system:')) return CSS_COLORS[value.slice(7)];
@@ -138,8 +138,12 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
   let text = '';
   let bound = '';
   if (node.content && node.content.kind !== 'state') {
-    text = esc(shown(node.content));
     bound = msgKey(node.content, texts);
+    // A button shows its shortcut letter underlined.
+    if (node.kind === 'button' && node.content.kind === 'message') {
+      text = esc(markedText(node.content)).replace(/\u0001(.+?)\u0002/u, '<u>$1</u>');
+      bound += ' data-mnemonic';
+    } else text = esc(shown(node.content));
   }
   else if (node.content?.kind === 'state') {
     const stateId = node.content.state;
@@ -188,7 +192,7 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
 
 const RELOAD = `try{new EventSource('/events').onmessage=function(e){if(e.data==='reload')location.reload();};}catch(e){}`;
 
-// Light and dark follow the system (prefers-color-scheme); the app's own CSS colours are left as authored.
+// Light and dark follow the system, or ?theme=light|dark; the app's own CSS colours are left as authored.
 const CSS = `:root{color-scheme:light dark}
 progress[hidden]{display:none}
 button[data-icon-button]{display:inline-flex;align-items:center;justify-content:center;gap:6px}
@@ -197,17 +201,18 @@ button[data-primary]{outline:2px solid #0a84ff;outline-offset:-1px}
 [data-step][hidden]{display:none!important}
 [data-language-failed][hidden]{display:none!important}
 #forge-notice{padding:8px 16px;font-size:13px;background:#fff3cd;color:#533f03}
-body{margin:0;padding:0;font-family:system-ui,sans-serif;background:#fff;color:#222}
-h1.forge-errors{color:#b00020}
+body{margin:0;padding:0;font-family:system-ui,sans-serif;background:light-dark(#f0f0f0,#202020);color:light-dark(#222,#f2f2f7)}
+h1.forge-errors{color:light-dark(#b00020,#ff6b81)}
 #forge-tools{padding:16px;font-size:13px}
 #forge-cli{max-width:480px}
 #forge-cli button{margin:0 8px 8px 0}
-#forge-cli-out{white-space:pre-wrap;font-family:ui-monospace,monospace;background:#111;color:#8f8;padding:8px;min-height:1em}
-@media (prefers-color-scheme: dark){body{background:#1c1c1e;color:#f2f2f7}h1.forge-errors{color:#ff6b81}#forge-cli-out{background:#000;color:#9f9}}`;
+#forge-cli-out{white-space:pre-wrap;font-family:ui-monospace,monospace;background:light-dark(#111,#000);color:light-dark(#8f8,#9f9);padding:8px;min-height:1em}`;
 
 const APP_SCRIPT = `(function(){
 ${CLIENT_SOURCE}
 var data=JSON.parse(document.getElementById('forge-ir').textContent);
+var theme=/[?&]theme=(light|dark)(&|$)/.exec(typeof location!=='undefined'&&location.search?location.search:'');
+if(theme&&document.documentElement&&document.documentElement.style)document.documentElement.style.colorScheme=theme[1];
 var texts=data.texts||[];
 var languages=data.languages||[];
 var handlers={};
@@ -217,27 +222,39 @@ data.states.forEach(function(s){values[s.id]=s.initial;});
 var pack=null;
 var active='en';
 var request=0;
-function tr(v){
+function tr(v,marks){
+  var read=marks?forgeMarkText:forgePlainText;
   if(v.kind!=='message')return v.value;
   var args=v.args||[];
   var entry=pack&&pack.entries[(v.context||'')+'\\u0004'+v.text];
   if(entry){
     var i=v.plural!==undefined&&pack.plural?pack.plural(v.count===undefined?1:v.count):0;
     var form=entry[i]!==undefined?entry[i]:entry[0];
-    if(form)return forgeFormat(forgePlainText(form),args,forgeIsRtl(active));
+    if(form)return forgeFormat(read(form),args,forgeIsRtl(active));
   }
-  return forgeFormat(forgePlainText(v.plural!==undefined&&v.count!==1?v.plural:v.text),args,forgeIsRtl(active));
+  return forgeFormat(read(v.plural!==undefined&&v.count!==1?v.plural:v.text),args,forgeIsRtl(active));
 }
 function all(selector){return document.querySelectorAll(selector);}
 function renderState(id){
   var els=all('[data-state="'+id+'"]');
   for(var i=0;i<els.length;i++)els[i].textContent=tr(values[id]);
 }
+// A button's text, with its shortcut letter in a <u>.
+function setText(el,t){
+  if(el.getAttribute('data-mnemonic')===null){el.textContent=tr(t);return;}
+  var parts=tr(t,true).split(/[\\u0001\\u0002]/);
+  el.textContent=parts[0];
+  if(parts.length<3)return;
+  var letter=document.createElement('u');
+  letter.textContent=parts[1];
+  el.appendChild(letter);
+  el.appendChild(document.createTextNode(parts.slice(2).join('')));
+}
 function render(){
   var page=document.documentElement;
   if(page){page.lang=active;page.dir=forgeIsRtl(active)?'rtl':'ltr';}
   var els=all('[data-msg-key]');
-  for(var i=0;i<els.length;i++){var t=texts[Number(els[i].getAttribute('data-msg-key'))];if(t)els[i].textContent=tr(t);}
+  for(var i=0;i<els.length;i++){var t=texts[Number(els[i].getAttribute('data-msg-key'))];if(t)setText(els[i],t);}
   for(var id in values)renderState(id);
   renderTitle();
 }
@@ -376,6 +393,10 @@ if(select){
 if(languages.length)apply(initial);
 ${RELOAD}
 })();`;
+
+function markedText(value: MessageText): string {
+  return textOf({ ...value, text: forgeMarkText(value.text), ...(value.plural === undefined ? {} : { plural: forgeMarkText(value.plural) }) });
+}
 
 // The English text as the preview shows it: the "&" of a translatable text only marks a shortcut letter.
 function shown(value: TextValue): string {
