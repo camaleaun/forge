@@ -1,7 +1,7 @@
 // The app options of package.json built with Visual C++: each combination that leaves code out has to link.
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -44,7 +44,9 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
 
   // What the C++ library brings with its containers: operator new, the exceptions it throws and their machinery.
   it('when the app has no language packs and no setup, then no operator new or exception code is linked', () => {
-    const map = readFileSync(build('small', { install: false, darkMode: false }).replace(/\.exe$/, '.map'), 'latin1');
+    const program = build('small', { install: false, darkMode: false });
+    console.log(`Windows ${process.arch} smallest app: ${statSync(program).size} bytes`);
+    const map = readFileSync(program.replace(/\.exe$/, '.map'), 'latin1');
     assert.match(map, /win_ui(\.cpp)?\.obj/);
     assert.deepEqual([...new Set(map.match(/\?\?2@\w+|\w*(?:_Xlength|throw_bad_|_CxxThrowException|__std_exception)\w*/g))], []);
   });

@@ -299,7 +299,22 @@ describe('given generated Windows apps', { skip }, () => {
     const back = second.find((line) => /^Button .* Back$/.test(line))!;
     // 80 wide, at the end of a row with 10px of padding.
     assert.match(back, /^Button 330 \d+ 80 /, second.join('\n'));
+    // The white body grew over the window, above the footer.
+    assert.deepEqual(await app.drive('pixel', '300', '100'), ['ffffff']);
     assert.match((await app.drive('key', 'escape', 'wait', '100', 'dump'))[0], /^window 420 440 /);
+    app.stop();
+    await app.exit;
+  });
+
+  it('when the window of an app with @media rules is widened past 400px, then the column becomes a row, and back', async () => {
+    const app = open(resizing);
+    const places = (dump: string[]) => dump.filter((line) => line.startsWith('Static ')).map((line) => line.split(' ').slice(1, 5).map(Number));
+    const column = places(await app.drive('dump'));
+    const row = places(await app.drive('resize', '500', '300', 'wait', '100', 'dump'));
+    const again = places(await app.drive('resize', '320', '200', 'wait', '100', 'dump'));
+    const across = (boxes: number[][]) => boxes.map(([x, , width]) => [x, width]);
+    assert.deepEqual([across(column), across(row), across(again)], [[[10, 60], [10, 60]], [[30, 60], [110, 120]], [[10, 60], [10, 60]]]);
+    assert.ok(column[1][1] > column[0][1] && row[1][1] === row[0][1], JSON.stringify({ column, row }));
     app.stop();
     await app.exit;
   });
