@@ -1,5 +1,5 @@
 import { APP_NAME_PATTERN, CPP_KEYWORDS, ID_PATTERN, RESERVED_FLAGS, RESERVED_ID_PREFIXES, SEMVER } from './names.ts';
-import { Message } from '../i18n/message.ts';
+import { Message, Raw } from '../i18n/message.ts';
 import { SvgAsset } from './asset.ts';
 import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
@@ -213,7 +213,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else at(loc, "icon must be an imported .svg file (import play from './play.svg')");
     }
     if (typeof props.title === 'string') node.title = literalOrMessage(props.title);
-    else if (props.title instanceof Message) node.title = toTextValue(props.title);
+    else if (props.title instanceof Message || props.title instanceof Raw) node.title = toTextValue(props.title);
     if (props.onClick !== undefined) {
       if (kind !== 'button') at(loc, 'onClick is only supported on <button>');
       else if (typeof props.onClick === 'function') node.on = { click: handlerFor(props.onClick as Handler) };
@@ -229,6 +229,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     } else if (kind === 'text' || kind === 'button') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
+      const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
       if (vnode.children.some(isVNode)) {
         at(loc, `<${kind}> cannot contain elements${kind === 'button' ? ' (for an icon use <button icon={…}>)' : ''}`);
       } else if (states.length > 0 && states.length < vnode.children.length) {
@@ -238,6 +239,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       } else if (messages.length > 0) {
         if (messages.length === 1 && vnode.children.length === 1) node.content = toTextValue(messages[0]);
         else at(loc, `<${kind}> cannot mix a message with other content in v1`);
+      } else if (raws.length > 0) {
+        if (vnode.children.length === 1) node.content = toTextValue(raws[0]);
+        else at(loc, `<${kind}> cannot mix raw() with other content`);
       } else {
         node.content = literalOrMessage(vnode.children.map(String).join(''));
       }
@@ -269,7 +273,13 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     return node;
   };
 
-  const roots = expand(input.App(), true).filter(isVNode);
+  let rendered: unknown;
+  try {
+    rendered = input.App();
+  } catch (error) {
+    return { errors: [`${file}: ${(error as Error).message}`] };
+  }
+  const roots = expand(rendered, true).filter(isVNode);
   if (roots.length !== 1) {
     if (errors.length === 0 || roots.length > 1) errors.push(`${file}: App() must return a single <window> element`);
     return { errors };

@@ -5,6 +5,24 @@ export type MessageArg = string | number;
 const RESOLVED_AT_RUNTIME =
   'messages are resolved at runtime: pass the message itself as a child, title, state value, set() value or command description';
 
+// Text that is the same in every language (a name, a unit): never offered to the translator.
+export class Raw {
+  readonly value: string;
+
+  constructor(value: string) {
+    this.value = value;
+  }
+
+  toString(): string {
+    throw new Error('raw() text is opaque: pass it as the only child, as a title, a state value or a set() value');
+  }
+}
+
+export function raw(value: string): Raw {
+  if (typeof value !== 'string') throw new Error('raw() expects a string');
+  return new Raw(value);
+}
+
 // A translatable text. Like State, it is opaque: its final text depends on the language chosen at runtime.
 export class Message {
   readonly text: string;

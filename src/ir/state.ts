@@ -1,4 +1,4 @@
-import { Message } from '../i18n/message.ts';
+import { Message, Raw } from '../i18n/message.ts';
 import { toTextValue } from './text.ts';
 import type { Effect, TextValue } from './types.ts';
 
@@ -17,9 +17,9 @@ export class State {
     this.initial = initial;
   }
 
-  set(value: string | Message): void {
+  set(value: string | Message | Raw): void {
     if (recorder === null) throw new Error('state.set() can only run inside a handler');
-    if (typeof value !== 'string' && !(value instanceof Message)) {
+    if (typeof value !== 'string' && !(value instanceof Message) && !(value instanceof Raw)) {
       throw new TraceError(`handler "${tracingHandler}": state "${this.id}".set() expects a string or a message`);
     }
     recorder.push({ op: 'set', state: this.id, value: toTextValue(value) });
@@ -56,7 +56,7 @@ export function goTo(id: string): () => void {
   return () => record({ op: 'go', to: { step: id } });
 }
 
-export function state(initial: string | Message): State {
+export function state(initial: string | Message | Raw): State {
   const created = new State(`s${states.length}`, toTextValue(initial));
   states.push(created);
   return created;

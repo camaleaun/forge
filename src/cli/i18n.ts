@@ -5,7 +5,7 @@ import { buildProjectIr } from '../project/build.ts';
 import { projectPaths } from '../project/paths.ts';
 import { unionMessages } from '../project/messages.ts';
 
-export type I18nCommand = { action: 'extract' | 'check'; project: string; strict?: boolean };
+export type I18nCommand = { action: 'extract' | 'check'; project: string; strict?: boolean; missingOnly?: boolean };
 
 // `forge i18n extract` writes languages/template.lang; `forge i18n check` reports coverage. Returns the exit code.
 export async function i18n(command: I18nCommand): Promise<number> {
@@ -30,13 +30,17 @@ export async function i18n(command: I18nCommand): Promise<number> {
   const result = checkProjectI18n(dir, ir, phrases);
   for (const error of result.errors) console.error(`error: ${error}`);
   if (result.locales.length === 0 && result.errors.length === 0) console.log(`no translations: add ${languages.label}/<tag>.lang (forge i18n extract writes a template)`);
-  let incomplete = false;
+  let missing = false;
+  let orphans = false;
   for (const locale of result.locales) {
     const percent = locale.total === 0 ? 100 : Math.floor((locale.translated * 100) / locale.total);
     console.log(`${locale.tag}: ${locale.translated}/${locale.total} phrases (${percent}%)`);
     for (const text of locale.missing) console.log(`  missing: ${text}`);
     for (const text of locale.orphans) console.log(`  orphan: ${text}`);
-    if (locale.missing.length > 0 || locale.orphans.length > 0) incomplete = true;
+    if (locale.missing.length > 0) missing = true;
+    if (locale.orphans.length > 0) orphans = true;
   }
-  return result.errors.length > 0 || (command.strict === true && incomplete) ? 1 : 0;
+  // --missing-only: leftovers are listed but accepted, for a catalog written ahead of the screens that use it.
+  const failed = (command.strict === true && (missing || orphans)) || (command.missingOnly === true && missing);
+  return result.errors.length > 0 || failed ? 1 : 0;
 }

@@ -7,7 +7,7 @@ import { manifest } from './manifest.ts';
 const USAGE = `Usage:
   forge build [--project <dir>] [--target macos|linux|windows] --out <dir> [--strict-i18n] [--bundle-locale <tag>]
   forge i18n extract [--project <dir>]
-  forge i18n check [--project <dir>] [--strict]
+  forge i18n check [--project <dir>] [--strict] [--missing-only]
   forge manifest --dir <dir> --tag <tag> --repo <owner/repo>
   forge info [--project <dir>] --field name|version
   forge start [--project <dir>] [--port 5170] [--local] [--token] [--qr]`;
@@ -35,7 +35,7 @@ if (command === 'build') {
 if (command === 'i18n') {
   const action = args[0];
   if (action !== 'extract' && action !== 'check') usage();
-  process.exit(await i18n({ action, project: option(args, '--project', '.')!, strict: args.includes('--strict') }));
+  process.exit(await i18n({ action, project: option(args, '--project', '.')!, strict: args.includes('--strict'), missingOnly: args.includes('--missing-only') }));
 }
 
 if (command === 'manifest') {

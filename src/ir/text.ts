@@ -1,9 +1,11 @@
 import { formatPrintf } from '../i18n/format.ts';
+import { Raw } from '../i18n/message.ts';
 import type { Message } from '../i18n/message.ts';
 import type { Binding, Ir, MessageText, Node, TextValue } from './types.ts';
 
-export function toTextValue(value: string | Message): TextValue {
+export function toTextValue(value: string | Message | Raw): TextValue {
   if (typeof value === 'string') return { kind: 'literal', value };
+  if (value instanceof Raw) return { kind: 'literal', value: value.value };
   const text: MessageText = { kind: 'message', text: value.text };
   if (value.context !== undefined) text.context = value.context;
   if (value.plural !== undefined) text.plural = value.plural;
