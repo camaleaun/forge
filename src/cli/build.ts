@@ -32,7 +32,7 @@ export async function build(options: BuildOptions): Promise<number> {
   const i18n = loadProjectI18n(resolve(options.project), ir, pkg, await unionMessages(resolve(options.project), { target: options.target, ir }));
   // --strict-i18n makes every warning an error (releases use it), except what forge.i18n.allowUnused tolerates.
   const errors18n = [...i18n.errors];
-  if (i18n.packs.length === 0 && hasLanguageSelect(ir.root)) {
+  if (i18n.packs.length === 0 && (hasLanguageSelect(ir.root) || (ir.setup && hasLanguageSelect(ir.setup)))) {
     errors18n.push(`<select language> needs at least one language file in ${projectPaths(options.project).languages.label}/`);
   }
   const tolerated = new Set(i18n.tolerated);

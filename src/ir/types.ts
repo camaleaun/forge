@@ -11,7 +11,7 @@ export type MessageText = {
 export type TextValue = { kind: 'literal'; value: string } | MessageText;
 // Navigation between the <step>s of a window: next, back or a named step; quit closes the app.
 export type GoTarget = 'next' | 'back' | { step: string };
-export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'language'; action: 'retry' | 'english' };
+export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
 
 export type Loc = [line: number, column: number];
 export type Style = Record<string, string | number | number[]>;
@@ -58,6 +58,8 @@ export type Ir = {
   // displayName is what people read ("fTorrent"); name stays the technical one (program, files, folders).
   app: { name: string; version: string; icon?: string; displayName?: string; install?: false; darkMode?: false };
   root: Node;
+  // export const setup: the app's own first-run screens, a second <window> with <steps>. Absent when it has none.
+  setup?: Node;
   states: { id: string; initial: TextValue }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];

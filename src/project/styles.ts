@@ -35,5 +35,6 @@ export function applyStyles(ir: Ir, allRules: Rule[], file: string, target: stri
     node.children.forEach(visit);
   };
   visit(ir.root);
+  if (ir.setup) visit(ir.setup);
   return errors;
 }

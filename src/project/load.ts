@@ -8,6 +8,7 @@ import { beginLoad, cssImportedByLastLoad, registerForgeHooks } from './hooks.ts
 export type LoadedProject = {
   app: { name: string; version: string };
   App: () => unknown;
+  setup?: unknown;
   commands: Record<string, CommandDef>;
   cssFiles: string[];
 };
@@ -36,6 +37,7 @@ export async function loadProject(dir: string): Promise<LoadedProject> {
   return {
     app: { name: pkg.name, version: pkg.version },
     App: module.default,
+    ...(module.setup === undefined ? {} : { setup: module.setup }),
     commands: module.commands ?? {},
     cssFiles: cssImportedByLastLoad(),
   };

@@ -14,6 +14,8 @@ export type BuildInput = {
   file: string;
   app: { name: string; version: string };
   App: () => unknown;
+  // The export named setup, whatever it is.
+  setup?: unknown;
   commands?: Record<string, CommandDef>;
   // Set when the project has an languages/ folder: literal JSX text and the window title become translatable messages.
   translateLiterals?: boolean;
@@ -305,6 +307,25 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   const root = toNode(roots[0], true);
   if (root.kind !== 'window') at(root.loc, 'the root element must be <window>');
 
+  let setup: Node | undefined;
+  if (input.setup !== undefined) {
+    if (typeof input.setup !== 'function') errors.push(`${file}: setup must be a function that returns a <window>, e.g. export const setup = Setup`);
+    else {
+      let screens: unknown;
+      try {
+        screens = (input.setup as () => unknown)();
+      } catch (error) {
+        return { errors: [`${file}: ${(error as Error).message}`] };
+      }
+      const found = expand(screens, true).filter(isVNode);
+      if (found.length !== 1) errors.push(`${file}: setup() must return a single <window> element`);
+      else {
+        setup = toNode(found[0], true);
+        if (setup.kind !== 'window' || !setup.children.some((child) => child.kind === 'steps')) at(setup.loc, 'the <window> of setup needs <steps>');
+      }
+    }
+  }
+
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];
   for (const [flag, command] of Object.entries(input.commands ?? {})) {
@@ -317,28 +338,35 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
   }
 
-  const stepIds = new Set<string>();
-  const collectSteps = (node: Node) => {
-    if (node.kind === 'step') stepIds.add(node.id);
-    node.children.forEach(collectSteps);
+  // Each window has its own steps, and only the screens of setup can end it.
+  const effectsOf = (node: Node) => (node.on?.click ? (handlers.find((handler) => handler.id === node.on!.click)?.effects ?? []) : []);
+  const checkWindow = (window: Node, isSetup: boolean) => {
+    const stepIds = new Set<string>();
+    const collectSteps = (node: Node) => {
+      if (node.kind === 'step') stepIds.add(node.id);
+      node.children.forEach(collectSteps);
+    };
+    collectSteps(window);
+    const hasSteps = window.children.some((child) => child.kind === 'steps');
+    const checkEffects = (node: Node) => {
+      for (const effect of effectsOf(node)) {
+        if (!isSetup && (effect.op === 'finish' || effect.op === 'open-app')) at(node.loc, 'finish and openWithoutInstalling only work in the screens of setup');
+        if (effect.op !== 'go') continue;
+        if (!hasSteps) at(node.loc, 'navigation (next, back, goTo) needs a <steps> in the <window>');
+        else if (typeof effect.to === 'object' && !stepIds.has(effect.to.step)) at(node.loc, `goTo("${effect.to.step}"): there is no <step id="${effect.to.step}">`);
+      }
+      node.children.forEach(checkEffects);
+    };
+    checkEffects(window);
   };
-  collectSteps(root);
-  const hasSteps = root.children.some((child) => child.kind === 'steps');
-  const checkNavigation = (node: Node) => {
-    const effects = node.on?.click ? (handlers.find((handler) => handler.id === node.on!.click)?.effects ?? []) : [];
-    for (const effect of effects) {
-      if (effect.op !== 'go') continue;
-      if (!hasSteps) at(node.loc, 'navigation (next, back, goTo) needs a <steps> in the <window>');
-      else if (typeof effect.to === 'object' && !stepIds.has(effect.to.step)) at(node.loc, `goTo("${effect.to.step}"): there is no <step id="${effect.to.step}">`);
-    }
-    node.children.forEach(checkNavigation);
-  };
-  checkNavigation(root);
+  checkWindow(root, false);
+  if (setup) checkWindow(setup, true);
 
   const ir: Ir = {
     irVersion: 2,
     app: input.app,
     root,
+    ...(setup ? { setup } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
     messages: [],
     handlers,

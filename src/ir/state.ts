@@ -50,6 +50,15 @@ export function quit(): void {
   record({ op: 'quit' });
 }
 
+// Ready-made handlers for the last screen of setup: finish it (on Windows that installs the app), or, on Windows,
+// open the app without installing it.
+export function finish(): void {
+  record({ op: 'finish' });
+}
+export function openWithoutInstalling(): void {
+  record({ op: 'open-app' });
+}
+
 // Ready-made handlers for the ways out of a failed language download (see when="language-failed").
 export function retryLanguage(): void {
   record({ op: 'language', action: 'retry' });

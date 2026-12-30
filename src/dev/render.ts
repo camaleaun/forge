@@ -384,7 +384,9 @@ function document_(title: string, body: string, script: string, extra = ''): str
 `;
 }
 
-export function renderPage(ir: Ir, options: { languages?: string[] } = {}): string {
+export function renderPage(app: Ir, options: { languages?: string[]; setup?: boolean } = {}): string {
+  // The setup screens are a window of their own: the preview shows them in place of the app.
+  const ir: Ir = options.setup && app.setup ? { ...app, root: app.setup, setup: undefined } : app;
   const languages = options.languages ?? [];
   const texts: Texts = [];
   const card = renderNode(ir.root, { ir, texts, languages, gradients: { next: 0 } });
