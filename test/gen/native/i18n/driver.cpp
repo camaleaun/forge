@@ -59,6 +59,11 @@ int main(int argc, char** argv) {
   } else if (cmd == "format" && argc >= 3) {
     std::vector<std::string> args(argv + 3, argv + argc);
     print_bracketed(forge_i18n::format(argv[2], args));
+  } else if (cmd == "isolate" && argc >= 3) {
+    std::vector<std::string> args(argv + 3, argv + argc);
+    print_bracketed(forge_i18n::format(argv[2], args, true));
+  } else if (cmd == "rtl" && argc == 3) {
+    std::printf("%d\n", forge_i18n::rtl_tag(argv[2]) ? 1 : 0);
   } else {
     return 64;
   }

@@ -1,17 +1,20 @@
 // printf subset used by sprintf(): %s %d %1$s %2$d %%.
 // It never throws: a specifier it cannot fill (too few arguments, unknown conversion) is left as written.
+// With `isolate` (a right-to-left language) each argument sits between U+2068 (first strong isolate) and U+2069
+// (pop isolate), so that a name, a number or a path keeps its own direction inside the sentence.
 const SPECIFIER = /%(?:(\d{1,2})\$)?([sd%])/g;
 
-export function formatPrintf(pattern: string, args: (string | number)[]): string {
+export function formatPrintf(pattern: string, args: (string | number)[], isolate = false): string {
   let next = 0;
   return pattern.replace(SPECIFIER, (whole, position: string | undefined, conversion: string) => {
     if (conversion === '%') return '%';
     const index = position === undefined ? next++ : Number(position) - 1;
     if (index < 0 || index >= args.length) return whole;
     const value = args[index];
-    if (conversion === 's') return String(value);
+    const wrap = (text: string) => (isolate ? `\u2068${text}\u2069` : text);
+    if (conversion === 's') return wrap(String(value));
     const number = Math.trunc(Number(value));
-    return Number.isFinite(number) ? String(number) : whole;
+    return Number.isFinite(number) ? wrap(String(number)) : whole;
   });
 }
 

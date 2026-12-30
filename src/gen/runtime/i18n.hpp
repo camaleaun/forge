@@ -26,7 +26,9 @@ struct Pack {
 
 bool parse_pack(std::string_view bytes, Pack& out, std::string& error);
 std::string lookup(const Pack& pack, std::string_view context, std::string_view text, long count, bool plural);
-std::string format(std::string_view pattern, const std::vector<std::string>& args);
+// With `isolate` each argument sits between U+2068 and U+2069 (a right-to-left language).
+std::string format(std::string_view pattern, const std::vector<std::string>& args, bool isolate = false);
+bool rtl_tag(std::string_view tag);  // the language is written right to left
 std::string sha256_hex(std::string_view bytes);
 
 }  // namespace forge_i18n

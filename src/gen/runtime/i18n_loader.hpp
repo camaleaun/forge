@@ -69,6 +69,9 @@ void start_gui_language();
 void choose_language(const std::string& value);
 std::string stored_language();                    // "" = Auto
 std::string active_language();                    // "en" or the tag of the pack in use
+#ifdef FORGE_RTL
+bool active_rtl();                                // the pack in use is written right to left
+#endif
 bool language_offline(const std::string& tag);    // its pack is not cached and could not be downloaded
 bool download_active();                           // a language pack download is in flight
 // The fraction 0..1 of the download of `tag` ("" = any download in flight), or -1 when there is none.

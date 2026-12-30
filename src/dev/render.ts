@@ -203,6 +203,7 @@ data.handlers.forEach(function(h){handlers[h.id]=h;});
 var values={};
 data.states.forEach(function(s){values[s.id]=s.initial;});
 var pack=null;
+var active='en';
 var request=0;
 function tr(v){
   if(v.kind!=='message')return v.value;
@@ -211,9 +212,9 @@ function tr(v){
   if(entry){
     var i=v.plural!==undefined&&pack.plural?pack.plural(v.count===undefined?1:v.count):0;
     var form=entry[i]!==undefined?entry[i]:entry[0];
-    if(form)return forgeFormat(form,args);
+    if(form)return forgeFormat(form,args,forgeIsRtl(active));
   }
-  return forgeFormat(v.plural!==undefined&&v.count!==1?v.plural:v.text,args);
+  return forgeFormat(v.plural!==undefined&&v.count!==1?v.plural:v.text,args,forgeIsRtl(active));
 }
 function all(selector){return document.querySelectorAll(selector);}
 function renderState(id){
@@ -221,6 +222,8 @@ function renderState(id){
   for(var i=0;i<els.length;i++)els[i].textContent=tr(values[id]);
 }
 function render(){
+  var page=document.documentElement;
+  if(page){page.lang=active;page.dir=forgeIsRtl(active)?'rtl':'ltr';}
   var els=all('[data-msg-key]');
   for(var i=0;i<els.length;i++){var t=texts[Number(els[i].getAttribute('data-msg-key'))];if(t)els[i].textContent=tr(t);}
   for(var id in values)renderState(id);
@@ -327,7 +330,7 @@ function download(r,mine){
 function apply(choice){
   var tag=resolve(choice);
   var mine=++request;
-  if(tag==='en'||typeof fetch==='undefined'){bars(false);pack=null;render();return;}
+  if(tag==='en'||typeof fetch==='undefined'){bars(false);pack=null;active='en';render();return;}
   bars(true,null);
   fetch('lang/'+encodeURIComponent(tag)+'.lang',{credentials:'same-origin'}).then(function(r){
     if(!r.ok)throw new Error('no pack');
@@ -335,11 +338,11 @@ function apply(choice){
   }).then(function(text){
     if(mine!==request)return;
     bars(false);
-    pack=forgeParseLang(text);render();
+    pack=forgeParseLang(text);active=tag;render();
   }).catch(function(){
     if(mine!==request)return;
     bars(false);
-    pack=null;render();
+    pack=null;active='en';render();
   });
 }
 var select=document.getElementById('forge-lang');

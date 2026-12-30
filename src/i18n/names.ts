@@ -11,6 +11,10 @@ const NAMES: Record<string, string> = {
   ja: '日本語',
   'zh-CN': '简体中文',
   ru: 'Русский',
+  ar: 'العربية',
+  he: 'עברית',
+  fa: 'فارسی',
+  ur: 'اردو',
 };
 
 /** Endonym of a tag; unknown tags come back unchanged. */

@@ -21,7 +21,7 @@ export function buildCxx(dir: string, name: string, sources: string[], include: 
     // The programs read and write UTF-8 and "\n", like everywhere else.
     const manifest = join(dir, `${name}.utf8.manifest`);
     writeFileSync(manifest, generateManifest(name));
-    return compile(dir, name, [...sources, join(ROOT, 'test/gen/fixtures/windows_stdio.cpp')], { include, link: ['/MANIFEST:EMBED', `/MANIFESTINPUT:${manifest}`, '/MANIFESTUAC:NO'] });
+    return compile(dir, name, [...sources, join(ROOT, 'test/gen/fixtures/windows_stdio.cpp')], { include, flags: flags.filter((flag) => flag.startsWith('-D')).map((flag) => `/D${flag.slice(2)}`), link: ['/MANIFEST:EMBED', `/MANIFESTINPUT:${manifest}`, '/MANIFESTUAC:NO'] });
   }
   const binary = join(dir, name);
   const built = spawnSync(compiler as string, ['-std=c++20', '-Wall', '-Wextra', '-Werror', ...flags, ...include.flatMap((path) => ['-I', path]), ...sources, '-o', binary], { encoding: 'utf8' });

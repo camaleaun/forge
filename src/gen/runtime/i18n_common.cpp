@@ -437,7 +437,11 @@ std::string render(const Text& text) {
       if (form < entry->forms.size() && !entry->forms[form].empty()) pattern = entry->forms[form];
     }
   }
+#ifdef FORGE_RTL
+  return forge_i18n::format(pattern, text.args, active_rtl());
+#else
   return forge_i18n::format(pattern, text.args);
+#endif
 }
 
 
@@ -449,6 +453,10 @@ std::string stored_language() {
 }
 
 std::string active_language() { return g_active; }
+
+#ifdef FORGE_RTL
+bool active_rtl() { return g_has_pack && forge_i18n::rtl_tag(g_pack.tag); }
+#endif
 
 bool language_offline(const std::string& tag) { return has(g_offline, tag); }
 

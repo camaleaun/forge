@@ -20,6 +20,7 @@ import { generateCmakeLinux } from './cmake-linux.ts';
 import { generateCmakeWindows } from './cmake-windows.ts';
 import { generateDmgSetupScript } from './dmg.ts';
 import { generateIconsHeader } from './icons-cpp.ts';
+import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { LINUX_ICON_SIZES, generateDesktopEntry, generateMetainfo } from './linux-desktop.ts';
 import type { PackageMeta } from './linux-desktop.ts';
@@ -92,7 +93,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_macos.mm', generateMacosUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http })],
+    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, rtl: hasRtlPack(i18n) })],
     ['dmg/setup.applescript', generateDmgSetupScript(ir)],
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
@@ -110,7 +111,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_linux.cpp', generateLinuxUi(ir, appId, i18n)],
-    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta })],
+    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n) })],
     [`${appId}.desktop`, generateDesktopEntry(ir, appId, meta)],
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
@@ -134,7 +135,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n) })],
     ['setup.cpp', generateSetupInfo(ir, appId, i18n)],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],

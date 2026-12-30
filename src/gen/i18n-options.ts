@@ -1,3 +1,5 @@
+import { isRtl } from '../i18n/direction.ts';
+
 // The contract between `forge build` (which makes the language packs) and the generators (which embed their hashes).
 export type PackInfo = {
   tag: string;      // normalized, for example "pt-BR"
@@ -15,3 +17,8 @@ export type I18nGenOptions = {
   // `forge build --bundle-locale <tag>`: the pack text is embedded in the binary and its tag is the default language.
   bundle?: { tag: string; text: string };
 };
+
+// An app with a right-to-left language carries the code that mirrors its windows; the others generate the same sources as before.
+export function hasRtlPack(options: I18nGenOptions | undefined): boolean {
+  return (options?.packs ?? []).some((pack) => isRtl(pack.tag));
+}

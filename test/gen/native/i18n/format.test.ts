@@ -1,6 +1,7 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDriver, skipNoCxx } from './helper.ts';
+import { readFileSync } from 'node:fs';
+import { buildDriver, skipNoCxx, VECTORS } from './helper.ts';
 import type { Driver } from './helper.ts';
 
 let d: Driver;
@@ -73,5 +74,28 @@ describe('given the C++ sprintf subset', { skip: skipNoCxx }, () => {
   });
   it('when the pattern is empty, then the result is empty', () => {
     assert.equal(fmt(''), '');
+  });
+});
+
+describe('given the shared format vectors', { skip: skipNoCxx }, () => {
+  before(() => { d = buildDriver(); });
+  after(() => d.dispose());
+
+  for (const v of JSON.parse(readFileSync(VECTORS, 'utf8')).format as { pattern: string; args: string[]; isolate: boolean; expected: string }[]) {
+    it(`when formatting ${JSON.stringify(v.pattern)} with isolation ${v.isolate}, then C++ matches TypeScript`, () => {
+      const out = d.run(v.isolate ? 'isolate' : 'format', v.pattern, ...v.args);
+      assert.equal(out, `[${v.expected}]\n`);
+    });
+  }
+});
+
+describe('given the C++ direction of a tag', { skip: skipNoCxx }, () => {
+  before(() => { d = buildDriver(); });
+  after(() => d.dispose());
+
+  it('when given the shared direction vectors, then it matches TypeScript', () => {
+    for (const [tag, expected] of JSON.parse(readFileSync(VECTORS, 'utf8')).direction as [string, boolean][]) {
+      assert.equal(d.run('rtl', tag), `${expected ? 1 : 0}\n`, tag);
+    }
   });
 });

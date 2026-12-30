@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { generateLinuxUi } from '../../src/gen/linux.ts';
 import { generateMacosUi } from '../../src/gen/macos.ts';
 import { generateWindowsUi } from '../../src/gen/windows.ts';
-import { helloIr } from './helpers.ts';
+import { generateProject } from '../../src/gen/index.ts';
+import { helloI18nIr, helloI18nOptions, helloIr } from './helpers.ts';
 
 // Without an RTL language pack the window is left to right: logical values are their left-to-right meaning.
 function ir() {
@@ -38,4 +39,15 @@ describe('given logical values in an app without a right-to-left language', () =
     assert.match(generateLinuxUi(start, 'dev.forge.hello'), /xalign\(GTK_LABEL\(w_text_1\), 0\.0f\)/);
     assert.match(generateWindowsUi(start), /text_align = Align::Start;/);
   });
+});
+
+describe('given the build files of an app with a right-to-left pack', () => {
+  const rtl = helloI18nOptions({ packs: [{ tag: 'ar', file: 'hello-0.1.0-ar.lang', sha256: 'a'.repeat(64), size: 9 }] });
+  for (const target of ['macos', 'linux', 'windows']) {
+    it(`when generating ${target}, then the runtime is built with FORGE_RTL, and only then`, () => {
+      const cmake = (options: typeof rtl) => generateProject(helloI18nIr(), target, { i18n: options }).get('CMakeLists.txt') as string;
+      assert.match(cmake(rtl), /FORGE_RTL/);
+      assert.doesNotMatch(cmake(helloI18nOptions()), /FORGE_RTL/);
+    });
+  }
 });

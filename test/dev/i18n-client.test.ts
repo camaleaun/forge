@@ -14,10 +14,11 @@ type Client = {
   forgeNormalizeTag(raw: string): string | undefined;
   forgePickLocale(preferred: string[], available: string[]): string;
   forgeCompilePlural(formula: string): (n: number) => number;
-  forgeFormat(pattern: string, args: (string | number)[]): string;
+  forgeFormat(pattern: string, args: (string | number)[], isolate?: boolean): string;
+  forgeIsRtl(tag: string): boolean;
   forgeParseLang(text: string): { plural: ((n: number) => number) | null; entries: Record<string, string[]> };
 };
-const client = vm.runInNewContext(`${CLIENT_SOURCE}\n({forgeNormalizeTag,forgePickLocale,forgeCompilePlural,forgeFormat,forgeParseLang})`) as Client;
+const client = vm.runInNewContext(`${CLIENT_SOURCE}\n({forgeNormalizeTag,forgePickLocale,forgeCompilePlural,forgeFormat,forgeParseLang,forgeIsRtl})`) as Client;
 
 describe('given the client copy of the locale functions, run in node:vm', () => {
   it('when normalizing the shared vectors then it matches', () => {
@@ -100,5 +101,14 @@ describe('given the client .lang parser', () => {
   it('when an English text is __proto__ then it is just an entry', () => {
     const got = client.forgeParseLang('__proto__\tx\n');
     assert.deepEqual([...got.entries['\u0004__proto__']], ['x']);
+  });
+});
+
+describe('given the client copy of direction and isolation, run in node:vm', () => {
+  it('when given the shared direction vectors then it matches', () => {
+    for (const [tag, expected] of vectors.direction) assert.equal(client.forgeIsRtl(tag), expected, tag);
+  });
+  it('when given the shared format vectors then it matches', () => {
+    for (const v of vectors.format) assert.equal(client.forgeFormat(v.pattern, v.args, v.isolate), v.expected, v.pattern);
   });
 });

@@ -29,9 +29,22 @@
     { "name": "pt-BR", "formula": "n > 1", "nplurals": 2, "cases": [[0, 0], [1, 0], [2, 1], [3, 1], [100, 1]] },
     { "name": "ru", "formula": "n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2", "nplurals": 3,
       "cases": [[0, 2], [1, 0], [2, 1], [4, 1], [5, 2], [11, 2], [12, 2], [21, 0], [22, 1], [25, 2], [100, 2], [101, 0]] },
-    { "name": "ja", "formula": "0", "nplurals": 1, "cases": [[0, 0], [1, 0], [5, 0]] }
+    { "name": "ja", "formula": "0", "nplurals": 1, "cases": [[0, 0], [1, 0], [5, 0]] },
+    { "name": "ar", "formula": "n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5", "nplurals": 6,
+      "cases": [[0, 0], [1, 1], [2, 2], [3, 3], [10, 3], [11, 4], [99, 4], [100, 5], [101, 5], [102, 5], [103, 3], [111, 4], [200, 5], [1003, 3]] }
   ],
   "invalidFormulas": [
     "", "n = 1", "alert(1)", "n ? 1", "1 +", "n; 1", "n == 1 ? 0", "n.constructor", "n == 'a'", "n++", "n == 1 ? 0 : (", "((((((((((((((((((((((((((((((((((((((((((n))))))))))))))))))))))))))))))))))))))))))"
+  ],
+  "direction": [["ar", true], ["ar-EG", true], ["AR_sa.UTF-8", true], ["he", true], ["iw", true], ["fa-IR", true], ["ur", true], ["ps", true], ["yi", true], ["ckb", true], ["ku-Arab", true], ["az-Arab-IR", true], ["ks", true], ["ar-Latn", false], ["fa-Cyrl", false], ["ku", false], ["az", false], ["en", false], ["pt-BR", false], ["ru", false], ["", false], ["C", false]],
+  "format": [
+    { "pattern": "%s has %d files", "args": ["Ana", "3"], "isolate": false, "expected": "Ana has 3 files" },
+    { "pattern": "%s has %d files", "args": ["Ana", "3"], "isolate": true, "expected": "\u2068Ana\u2069 has \u20683\u2069 files" },
+    { "pattern": "%2$s: %1$s", "args": ["a", "b"], "isolate": true, "expected": "\u2068b\u2069: \u2068a\u2069" },
+    { "pattern": "100%% %s", "args": ["x"], "isolate": true, "expected": "100% \u2068x\u2069" },
+    { "pattern": "%s and %s", "args": ["a"], "isolate": true, "expected": "\u2068a\u2069 and %s" },
+    { "pattern": "%s", "args": [""], "isolate": true, "expected": "\u2068\u2069" },
+    { "pattern": "no arguments", "args": [], "isolate": true, "expected": "no arguments" },
+    { "pattern": "%s", "args": ["/usr/bin"], "isolate": true, "expected": "\u2068/usr/bin\u2069" }
   ]
 }

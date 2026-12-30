@@ -205,6 +205,17 @@ int main() {
       std::puts(value.empty() ? "<auto>" : value.c_str());
     } else if (command == "offline") {
       std::puts(language_offline(rest) ? "yes" : "no");
+#ifdef FORGE_RTL
+    } else if (command == "rtl") {
+      std::puts(active_rtl() ? "yes" : "no");
+    } else if (command == "msg") {  // msg <index> <count> <argument>
+      std::istringstream parts(rest);
+      int index = 0;
+      long count = 0;
+      std::string argument;
+      parts >> index >> count >> argument;
+      std::puts(render(Text::msg(index, count, {argument})).c_str());
+#endif
     } else if (command == "render") {
       std::puts(render(Text::tr(rest.c_str())).c_str());
     } else if (command == "cache") {

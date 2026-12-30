@@ -6,7 +6,7 @@
 // name and use no module-level values.
 //
 // Mirrors: normalizeTag/pickLocale (src/i18n/locale.ts), compilePlural
-// (src/i18n/plural.ts), formatPrintf (src/i18n/format.ts) and the published-pack
+// (src/i18n/plural.ts), isRtl (src/i18n/direction.ts), formatPrintf (src/i18n/format.ts) and the published-pack
 // part of parseLang (src/i18n/lang.ts). Unlike parseLang, the client parser is
 // lenient: a bad line is skipped and a bad plural formula leaves `plural` null,
 // so a damaged pack degrades to English instead of breaking the page.
@@ -194,16 +194,27 @@ export function forgeCompilePlural(formula: string): (n: number) => number {
   };
 }
 
-export function forgeFormat(pattern: string, args: (string | number)[]): string {
+export function forgeIsRtl(raw: string): boolean {
+  var tag = forgeNormalizeTag(raw);
+  if (tag === undefined) return false;
+  var parts = tag.split('-');
+  for (var i = 1; i < parts.length; i++) if (parts[i].length === 4) return ['Arab', 'Hebr', 'Thaa', 'Nkoo', 'Syrc', 'Adlm', 'Rohg'].indexOf(parts[i]) >= 0;
+  return ['ar', 'arc', 'ckb', 'dv', 'fa', 'he', 'iw', 'ji', 'ks', 'lrc', 'mzn', 'ps', 'sd', 'syr', 'ug', 'ur', 'yi'].indexOf(parts[0]) >= 0;
+}
+
+export function forgeFormat(pattern: string, args: (string | number)[], isolate?: boolean): string {
   var next = 0;
   return pattern.replace(/%(?:(\d{1,2})\$)?([sd%])/g, function (whole: string, position: string | undefined, conversion: string) {
     if (conversion === '%') return '%';
     var index = position === undefined ? next++ : Number(position) - 1;
     if (index < 0 || index >= args.length) return whole;
     var value = args[index];
-    if (conversion === 's') return String(value);
+    function wrap(text: string): string {
+      return isolate ? '\u2068' + text + '\u2069' : text;
+    }
+    if (conversion === 's') return wrap(String(value));
     var number = Math.trunc(Number(value));
-    return isFinite(number) ? String(number) : whole;
+    return isFinite(number) ? wrap(String(number)) : whole;
   });
 }
 
@@ -264,6 +275,6 @@ export function forgeParseLang(text: string): { plural: ((n: number) => number) 
 }
 
 /** The functions above as JavaScript text, ready to embed in a page. */
-export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeFormat, forgeParseLang]
+export const CLIENT_SOURCE: string = [forgeNormalizeTag, forgePickLocale, forgeCompilePlural, forgeIsRtl, forgeFormat, forgeParseLang]
   .map((fn) => fn.toString())
   .join('\n');

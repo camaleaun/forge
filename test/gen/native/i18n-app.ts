@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { encodeLang } from '../../../src/i18n/lang.ts';
+import { pluralFormsFor } from '../../../src/i18n/plural.ts';
+import { hasRtlPack } from '../../../src/gen/i18n-options.ts';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, runtimeFilesFor } from '../../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
@@ -39,6 +41,25 @@ export const ptName = (sha = PT_SHA) => `pt-BR-${sha.slice(0, 12)}.lang`;
 
 export const optionsFor = (extra: Partial<I18nGenOptions> = {}): I18nGenOptions =>
   helloI18nOptions({ packs: [{ tag: 'pt-BR', file: PT_FILE, sha256: PT_SHA, size: Buffer.byteLength(PT_PACK) }], ...extra });
+
+// A right-to-left pack with the six Arabic plural forms: a fixture, not a translation of any app.
+export const AR_PACK = encodeLang({
+  tag: 'ar',
+  app: 'hello',
+  version: '0.1.0',
+  pluralForms: pluralFormsFor('ar'),
+  entries: [
+    { text: 'Hello, forge', forms: ['مرحبا'] },
+    { text: 'Hello, world!', forms: ['مرحبا بالعالم!'] },
+    { text: 'Greet', forms: ['رحب'] },
+    { text: 'Press the button', forms: ['اضغط الزر'] },
+    { text: '%d file', forms: ['لا ملفات', 'ملف واحد', 'ملفان', '%d ملفات', '%d ملفا', '%d ملف'] },
+  ],
+});
+export const AR_FILE = 'hello-0.1.0-ar.lang';
+export const arName = () => `ar-${sha256(AR_PACK).slice(0, 12)}.lang`;
+export const arOptions = (extra: Partial<I18nGenOptions> = {}): I18nGenOptions =>
+  helloI18nOptions({ packs: [{ tag: 'ar', file: AR_FILE, sha256: sha256(AR_PACK), size: Buffer.byteLength(AR_PACK) }], ...extra });
 
 // The hello IR plus commands that show plurals and contexts (counts are constants of the build).
 export function pluralIr(): Ir {
@@ -77,7 +98,7 @@ const httpSources = (): [string, string[]][] => [
 export function buildApp(ir: Ir, options: I18nGenOptions, uiStub = 'ui_stub.cpp'): App {
   const dir = mkdtempSync(join(tmpdir(), 'forge-i18n-app-'));
   writeProjectFiles(generateProject(ir, 'macos', { i18n: options }), dir);
-  const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', '-I', dir, '-I', RUNTIME_DIR];
+  const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fno-exceptions', '-fno-rtti', ...(hasRtlPack(options) ? ['-DFORGE_RTL'] : []), '-I', dir, '-I', RUNTIME_DIR];
   const sources: [string, string[]][] = [
     [join(RUNTIME_DIR, 'main.cpp'), []],
     [join(dir, 'actions.cpp'), []],

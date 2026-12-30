@@ -77,6 +77,20 @@ std::string pick_locale(const std::vector<std::string>& preferred, const std::ve
   }
   return "en";
 }
+// A script subtag decides; without one, the language does (mirrors src/i18n/direction.ts).
+bool rtl_tag(std::string_view raw) {
+  const std::string tag = normalize_tag(raw);
+  if (tag.empty()) return false;
+  const auto in = [](std::string_view list, std::string_view word) {
+    return list.find(" " + std::string(word) + " ") != std::string_view::npos;
+  };
+  for (std::size_t dash = tag.find('-'); dash != std::string::npos; dash = tag.find('-', dash + 1)) {
+    const std::string_view part = std::string_view(tag).substr(dash + 1, tag.find('-', dash + 1) - dash - 1);
+    if (part.size() == 4) return in(" Arab Hebr Thaa Nkoo Syrc Adlm Rohg ", part);
+  }
+  return in(" ar arc ckb dv fa he iw ji ks lrc mzn ps sd syr ug ur yi ", language_of(tag));
+}
+
 namespace {
 
 // Closed gettext grammar: n, decimal numbers, % == != < > <= >= && || ! ?: and parentheses.
@@ -464,7 +478,7 @@ std::string as_integer(const std::string& s) {
 
 // Supports %s %d %N$s %N$d %%. Anything else (flags, widths, %n, a lone %) and specifiers without a
 // matching argument are copied as they are; arguments are never re-scanned.
-std::string format(std::string_view pattern, const std::vector<std::string>& args) {
+std::string format(std::string_view pattern, const std::vector<std::string>& args, bool isolate) {
   std::string out;
   std::size_t next = 0;
   for (std::size_t i = 0; i < pattern.size(); ++i) {
@@ -487,7 +501,9 @@ std::string format(std::string_view pattern, const std::vector<std::string>& arg
     std::size_t index = numbered ? position - 1 : next;
     if (index >= args.size()) { out += '%'; continue; }
     if (!numbered) ++next;
+    if (isolate) out += "\xe2\x81\xa8";  // U+2068, first strong isolate
     out += type == 's' ? args[index] : as_integer(args[index]);
+    if (isolate) out += "\xe2\x81\xa9";  // U+2069, pop directional isolate
     i = j;
   }
   return out;

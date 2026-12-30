@@ -77,8 +77,10 @@ function boot(env: Env = {}) {
   const all = () => [label, button, command, description, ...extras];
   const requests: string[] = [];
   const store: Record<string, string> = env.stored === undefined ? {} : { 'forge-lang': env.stored };
+  const html_ = { dir: '', lang: 'en' };
   const document: Record<string, unknown> = {
     title: 'Hello app',
+    documentElement: html_,
     getElementById: (id: string) =>
       id === 'forge-ir' ? { textContent: json } : id === 'forge-cli-out' ? out : id === 'forge-lang' && languages.length ? select : null,
     querySelectorAll: (sel: string) => {
@@ -101,7 +103,7 @@ function boot(env: Env = {}) {
   };
   vm.runInNewContext(script, sandbox);
   const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
-  return { label, button, command, description, out, select, requests, store, document, settle, extras, texts, keyOf };
+  return { html: html_, label, button, command, description, out, select, requests, store, document, settle, extras, texts, keyOf };
 }
 
 describe('given the inline script with a pt-BR pack available', () => {
@@ -299,5 +301,30 @@ describe('given a <select language /> node in the app', () => {
     const page = boot({ navigatorLanguages: ['pt-PT'], packs });
     await page.settle();
     assert.equal(page.select.value, 'auto');
+  });
+});
+
+describe('given the inline script with an Arabic pack', () => {
+  const ar = encodeLang({
+    tag: 'ar',
+    app: 'hello',
+    version: '0.1.0',
+    entries: [{ text: 'Greet', forms: ['رحب'] }],
+  });
+  const packs = { ar, 'pt-BR': PT_BR };
+
+  it('when the language is Arabic then the page is right to left, and back to left to right for English', async () => {
+    const page = boot({ search: '?lang=ar', languages: ['ar', 'pt-BR'], packs });
+    await page.settle();
+    assert.deepEqual([page.html.dir, page.html.lang, page.button.textContent], ['rtl', 'ar', 'رحب']);
+    page.select.value = 'en';
+    page.select.fire('change');
+    await page.settle();
+    assert.deepEqual([page.html.dir, page.html.lang], ['ltr', 'en']);
+  });
+  it('when the Arabic pack cannot be fetched then the page stays left to right', async () => {
+    const page = boot({ search: '?lang=ar', languages: ['ar'], packs: {} });
+    await page.settle();
+    assert.equal(page.html.dir, 'ltr');
   });
 });
