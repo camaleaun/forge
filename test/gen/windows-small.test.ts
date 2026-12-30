@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUNTIME_DIR } from '../../src/gen/index.ts';
+import { generateCliRouter } from '../../src/gen/cli-router.ts';
 import { generateWindowsUi } from '../../src/gen/windows.ts';
 import { helloI18nIr, helloI18nOptions, helloIr, variantsIr } from './helpers.ts';
 
@@ -39,6 +40,12 @@ describe('given the generated window of any app', () => {
   it('when generating, then its widgets live in static memory with room for exactly them', () => {
     assert.match(generateWindowsUi(helloIr()), /^WidgetMemory<3> g_widgets;\nWindow g_window\(g_widgets\);$/m);
     assert.match(generateWindowsUi(helloI18nIr(), helloI18nOptions()), /^WidgetMemory<5> g_widgets;\nWindow g_window\(g_widgets\);$/m);
+  });
+  // std::string_view compares through memcmp, which on arm64 the C runtime links as 1.6 KB of code.
+  it('when the command line is generated, then it compares with strcmp and no std string', () => {
+    const source = generateCliRouter(helloIr());
+    assert.doesNotMatch(source, /std::(w?string|string_view)\b|<string(_view)?>/);
+    assert.match(source, /if \(std::strcmp\(arg, "--version"\) == 0\)/);
   });
   it('when a widget has @media variants, then they are a static table', () => {
     const source = generateWindowsUi(variantsIr());

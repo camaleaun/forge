@@ -20,7 +20,7 @@ describe('given a command with a longer flag and a quoted description', () => {
     assert.ok(source.includes('"  --help                Show this help"'));
   });
   it('when generating, then each command calls its handler', () => {
-    assert.ok(source.includes('if (arg == "--say-goodbye-loudly") {\n    action_greet(out);'));
+    assert.ok(source.includes('if (std::strcmp(arg, "--say-goodbye-loudly") == 0) {\n    action_greet(out);'));
   });
 });
 

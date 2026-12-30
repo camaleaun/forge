@@ -2,7 +2,7 @@
 #include "forge_app.hpp"
 
 #include <cstdio>
-#include <string_view>
+#include <cstring>
 
 namespace forge_app {
 
@@ -22,20 +22,20 @@ static void print_help() {
 
 int run_cli(int argc, char** argv, Surface& out) {
   (void)argc;
-  const std::string_view arg = argv[1];
-  if (arg == "--version") {
+  const char* const arg = argv[1];
+  if (std::strcmp(arg, "--version") == 0) {
     std::puts(APP_VERSION);
     return 0;
   }
-  if (arg == "--help") {
+  if (std::strcmp(arg, "--help") == 0) {
     print_help();
     return 0;
   }
-  if (arg == "--greet") {
+  if (std::strcmp(arg, "--greet") == 0) {
     action_greet(out);
     return 0;
   }
-  if (arg == "--files") {
+  if (std::strcmp(arg, "--files") == 0) {
     action_files(out);
     return 0;
   }
