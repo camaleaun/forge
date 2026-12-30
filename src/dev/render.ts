@@ -1,5 +1,6 @@
 import { languageName } from '../i18n/names.ts';
 import { textOf } from '../ir/text.ts';
+import { plainText } from '../i18n/mnemonic.ts';
 import type { Ir, Node, Style, TextValue } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
 import { BUTTON_ICON_SIZE, ICON_SIZE, followSides } from '../gen/layout.ts';
@@ -137,14 +138,14 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
   let text = '';
   let bound = '';
   if (node.content && node.content.kind !== 'state') {
-    text = esc(textOf(node.content));
+    text = esc(shown(node.content));
     bound = msgKey(node.content, texts);
   }
   else if (node.content?.kind === 'state') {
     const stateId = node.content.state;
     bound = ` data-state="${esc(stateId)}"`;
     const initial = ir.states.find((s) => s.id === stateId)?.initial;
-    text = esc(initial ? textOf(initial) : '');
+    text = esc(initial ? shown(initial) : '');
   }
   const style = styleAttr(node.kind, node.style);
   const children = node.children.map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
@@ -376,6 +377,12 @@ if(languages.length)apply(initial);
 ${RELOAD}
 })();`;
 
+// The English text as the preview shows it: the "&" of a translatable text only marks a shortcut letter.
+function shown(value: TextValue): string {
+  if (value.kind === 'literal') return value.value;
+  return textOf({ ...value, text: plainText(value.text), ...(value.plural === undefined ? {} : { plural: plainText(value.plural) }) });
+}
+
 function document_(title: string, body: string, script: string, extra = ''): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
@@ -394,7 +401,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
     ? `<section id="forge-cli"><strong>CLI</strong><p>${ir.commands
         .map(
           (c) =>
-            `<button type="button" data-command="${esc(c.flag)}" data-handler="${esc(c.handler)}">${esc(c.flag)}</button> <span${msgKey(c.description, texts)}>${esc(textOf(c.description))}</span><br>`,
+            `<button type="button" data-command="${esc(c.flag)}" data-handler="${esc(c.handler)}">${esc(c.flag)}</button> <span${msgKey(c.description, texts)}>${esc(shown(c.description))}</span><br>`,
         )
         .join('')}</p><div id="forge-cli-out"></div></section>`
     : '';
@@ -409,7 +416,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${notice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
-  return document_(first ? textOf(first) : ir.app.name, body + json, APP_SCRIPT);
+  return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT);
 }
 
 export function renderErrorPage(errors: string[]): string {
