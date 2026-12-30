@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR, runtimeFilesFor } from '../../../src/gen/index.ts';
 import { helloI18nIr } from '../helpers.ts';
-import { optionsFor, PT_PACK, ptName } from './i18n-app.ts';
+import { markedIr, optionsFor, PT_PACK, ptName } from './i18n-app.ts';
 
 const has = (command: string, args: string[]) => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', 'gtk4'], { encoding: 'utf8' });
@@ -25,6 +25,22 @@ describe('given the generated i18n hello sources', { skip: !(has('c++', ['--vers
       const result = spawnSync('c++', ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-fsyntax-only', '-I', syntaxDir, '-I', RUNTIME_DIR, ...gtk.stdout.trim().split(/\s+/), join(syntaxDir, 'ui_linux.cpp')], { encoding: 'utf8' });
       assert.equal(result.stderr, '');
       assert.equal(result.status, 0);
+    } finally {
+      rmSync(syntaxDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('given a generated app with a shortcut letter', { skip: !(has('c++', ['--version']) && gtk.status === 0) && 'needs a C++ compiler and the gtk4 development files' }, () => {
+  it('when the window and the loader are compiled with -fsyntax-only, then the compiler accepts them without warnings', () => {
+    const syntaxDir = mkdtempSync(join(tmpdir(), 'forge-gen-linux-marked-'));
+    try {
+      writeProjectFiles(generateProject(markedIr(), 'linux', { i18n: optionsFor() }), syntaxDir);
+      for (const source of [join(syntaxDir, 'ui_linux.cpp'), join(RUNTIME_DIR, 'i18n_common.cpp')]) {
+        const result = spawnSync('c++', ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-DFORGE_MNEMONICS', '-fsyntax-only', '-I', syntaxDir, '-I', RUNTIME_DIR, ...gtk.stdout.trim().split(/\s+/), source], { encoding: 'utf8' });
+        assert.equal(result.stderr, '');
+        assert.equal(result.status, 0);
+      }
     } finally {
       rmSync(syntaxDir, { recursive: true, force: true });
     }

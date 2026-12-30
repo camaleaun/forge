@@ -67,6 +67,9 @@ struct Widget {
   bool cancel = false;        // answers Escape
   bool custom = false;        // button: drawn with the CSS colors instead of the system's look
   bool indeterminate = false; // progress
+#ifdef FORGE_MNEMONICS
+  bool mnemonics = false;     // button: its text marks a shortcut letter with "&"
+#endif
 #ifdef FORGE_ICONS
   const forge_icons::Icon* icon = nullptr;  // Kind::Icon, or a button that shows one
   HICON image = nullptr;                    // button: the icon as the control holds it

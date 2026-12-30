@@ -56,6 +56,10 @@ int main(int argc, char** argv) {
     } else {
       return 64;
     }
+  } else if (cmd == "mnemonic" && argc == 3) {
+    print_bracketed(forge_i18n::plain_mnemonic(argv[2]));
+    print_bracketed(forge_i18n::marked_mnemonic(argv[2]));
+    print_bracketed(forge_i18n::underline_mnemonic(forge_i18n::marked_mnemonic(argv[2])));
   } else if (cmd == "format" && argc >= 3) {
     std::vector<std::string> args(argv + 3, argv + argc);
     print_bracketed(forge_i18n::format(argv[2], args));

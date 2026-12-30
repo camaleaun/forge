@@ -97,6 +97,14 @@ void Window::add_step(Widget* page, int width, int height) {
   steps_.push_back({page, width, height});
 }
 
+// DT_NOPREFIX, except for a text that marks a shortcut letter.
+static UINT literal_flag([[maybe_unused]] const Widget& widget) {
+#ifdef FORGE_MNEMONICS
+  if (widget.mnemonics) return 0;
+#endif
+  return DT_NOPREFIX;
+}
+
 int Window::scaled(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
 
 // The size of the whole window for a content area of width x height.
@@ -267,7 +275,7 @@ Size Window::natural_size(const Widget& widget) const {
   const auto grow_to = [&](const std::string& text) {
     const std::wstring line = wide(text);
     RECT area = {};
-    DrawTextW(dc, line.empty() ? L" " : line.c_str(), -1, &area, DT_CALCRECT | DT_NOPREFIX);
+    DrawTextW(dc, line.empty() ? L" " : line.c_str(), -1, &area, DT_CALCRECT | literal_flag(widget));
     size.w = std::max(size.w, static_cast<int>(line.empty() ? 0 : area.right));
     size.h = std::max(size.h, static_cast<int>(area.bottom));
   };
@@ -436,7 +444,7 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
 #ifdef FORGE_ICONS
   if (widget->icon) {  // the icon and the text, centered together
     RECT measured = {};
-    DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &measured, DT_CALCRECT | DT_SINGLELINE | literal_flag(*widget));
     const int image = scaled(kButtonIcon), words = widget->text.empty() ? 0 : static_cast<int>(measured.right) + scaled(kButtonIconGap);
     const int left = area.left + (area.right - area.left - image - words) / 2, top = area.top + (area.bottom - area.top - image) / 2;
     const COLORREF tint = GetTextColor(draw.hDC);
@@ -461,7 +469,9 @@ void Window::draw_button(const DRAWITEMSTRUCT& draw) {
 #else
   const UINT reading = 0;
 #endif
-  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  UINT letters = literal_flag(*widget);
+  if (!letters && (draw.itemState & ODS_NOACCEL)) letters = DT_HIDEPREFIX;  // underlined only once Alt is used
+  DrawTextW(draw.hDC, wide(widget->text).c_str(), -1, &label, align | reading | DT_VCENTER | DT_SINGLELINE | letters);
   SelectObject(draw.hDC, previous);
   if ((draw.itemState & ODS_FOCUS) && !(draw.itemState & ODS_NOFOCUSRECT)) {
     InflateRect(&area, -scaled(2), -scaled(2));

@@ -10,6 +10,8 @@ export interface CmakeOptions {
   glassIcon?: boolean;
   // A right-to-left language pack: the code that mirrors the window (FORGE_RTL).
   rtl?: boolean;
+  // Some text marks a shortcut letter with "&": the loader reads the marks (FORGE_MNEMONICS).
+  mnemonics?: boolean;
   // Compile the HTTP library (default: when i18n is on). See needsHttp in index.ts.
   http?: boolean;
   // The bundle identifier (default: local.forge.<name>).
@@ -117,7 +119,7 @@ ${glass ? '\n' + glassSetup(icon) + '\n' : '\n'}add_executable(${name} MACOSX_BU
   cli_router.cpp
   ui_macos.mm${i18nSources}${glass ? '\n  ${forge_icon_files}' : icon ? `\n  ${icon}` : ''})
 ${iconResource}
-${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}target_compile_options(${name} PRIVATE
+${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
   ${optimize} -fno-exceptions -fno-rtti -Wall -Wextra
   $<$<COMPILE_LANGUAGE:OBJCXX>:${objcxxFlags}>)
 target_link_options(${name} PRIVATE ${linkFlags})

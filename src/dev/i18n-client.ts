@@ -202,6 +202,12 @@ export function forgeIsRtl(raw: string): boolean {
   return ['ar', 'arc', 'ckb', 'dv', 'fa', 'he', 'iw', 'ji', 'ks', 'lrc', 'mzn', 'ps', 'sd', 'syr', 'ug', 'ur', 'yi'].indexOf(parts[0]) >= 0;
 }
 
+export function forgePlainText(text: string): string {
+  return text.replace(/ ?\(&[^\s&]\)|&(&)|&(?=[^\s&])/g, function (_: string, amp: string | undefined) {
+    return amp || '';
+  });
+}
+
 export function forgeFormat(pattern: string, args: (string | number)[], isolate?: boolean): string {
   var next = 0;
   return pattern.replace(/%(?:(\d{1,2})\$)?([sd%])/g, function (whole: string, position: string | undefined, conversion: string) {

@@ -8,7 +8,7 @@ const q = cppString;
 
 // CMake project for the Windows target (Visual C++): one .exe that needs nothing installed. The C++ runtime is
 // linked in; the Universal CRT is the one of Windows (10 and later), which keeps the file small and is updated with it.
-export type CmakeWindowsOptions = { appId?: string; icon?: boolean; meta?: PackageMeta; http?: boolean; icons?: boolean; rtl?: boolean };
+export type CmakeWindowsOptions = { appId?: string; icon?: boolean; meta?: PackageMeta; http?: boolean; icons?: boolean; rtl?: boolean; mnemonics?: boolean };
 
 export function generateCmakeWindows(ir: Ir, i18n = false, options: CmakeWindowsOptions = {}): string {
   const http = options.http ?? i18n; // WinHTTP only for apps that need it
@@ -47,7 +47,7 @@ set(CMAKE_CXX_FLAGS_RELEASE "/O1 /DNDEBUG")
 add_executable(${name} WIN32
 ${sources.map((source) => `  ${source}`).join('\n')})
 
-target_compile_definitions(${name} PRIVATE FORGE_SETUP${options.icons ? ' FORGE_ICONS' : ''}${options.rtl ? ' FORGE_RTL' : ''} UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
+target_compile_definitions(${name} PRIVATE FORGE_SETUP${options.icons ? ' FORGE_ICONS' : ''}${options.rtl ? ' FORGE_RTL' : ''}${options.mnemonics ? ' FORGE_MNEMONICS' : ''} UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 target_compile_options(${name} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR- /Gy /Gw /utf-8 /W4 /wd4100>)
 # A window program with a main(): the command line and the window live in the same .exe. app.rc carries the manifest.
 target_link_options(${name} PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib)

@@ -3,6 +3,9 @@
 #pragma once
 #include <string>
 #include <vector>
+#ifdef FORGE_MNEMONICS
+#include "i18n.hpp"  // forge_i18n::underline_mnemonic
+#endif
 
 namespace forge_app {
 
@@ -59,6 +62,10 @@ struct Text {
 
 // The text in the active language, English when there is no pack or no translation.
 std::string render(const Text& text);
+#ifdef FORGE_MNEMONICS
+// The text with its shortcut letter ("&x"), every other "&" doubled: for buttons. render() has no marks.
+std::string render_marked(const Text& text);
+#endif
 
 // GUI: called (on the main thread) whenever the active language or a pack's availability changes.
 void set_refresh_hook(void (*hook)());

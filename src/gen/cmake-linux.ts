@@ -9,7 +9,7 @@ const q = cppString;
 
 // CMake project for the Linux target: GTK 4 from pkg-config (never bundled), plus libsoup 3 for apps
 // that download language packs. The install rules follow the freedesktop layout; CPack is below.
-export type CmakeLinuxOptions = { appId?: string; icon?: boolean; meta?: PackageMeta; http?: boolean; rtl?: boolean };
+export type CmakeLinuxOptions = { appId?: string; icon?: boolean; meta?: PackageMeta; http?: boolean; rtl?: boolean; mnemonics?: boolean };
 
 export function generateCmakeLinux(ir: Ir, i18n = false, options: CmakeLinuxOptions = {}): string {
   const http = options.http ?? i18n; // the HTTP library (libsoup 3) only for apps that need it
@@ -51,7 +51,7 @@ add_executable(${name}
   cli_router.cpp
   ui_linux.cpp${i18nSources})
 
-${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}target_compile_options(${name} PRIVATE
+${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
   -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -fvisibility=hidden -Wall -Wextra)
 target_link_options(${name} PRIVATE -Wl,--gc-sections,--as-needed -Wl,-z,max-page-size=4096 -Wl,-z,common-page-size=4096 -s)
 target_link_libraries(${name} PRIVATE PkgConfig::GTK4${soupLink})

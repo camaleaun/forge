@@ -208,6 +208,7 @@ int main() {
 #ifdef FORGE_RTL
     } else if (command == "rtl") {
       std::puts(active_rtl() ? "yes" : "no");
+#endif
     } else if (command == "msg") {  // msg <index> <count> <argument>
       std::istringstream parts(rest);
       int index = 0;
@@ -215,6 +216,14 @@ int main() {
       std::string argument;
       parts >> index >> count >> argument;
       std::puts(render(Text::msg(index, count, {argument})).c_str());
+#ifdef FORGE_MNEMONICS
+    } else if (command == "marked") {  // the form a button gets
+      std::istringstream parts(rest);
+      int index = 0;
+      long count = 0;
+      std::string argument;
+      parts >> index >> count >> argument;
+      std::puts(render_marked(Text::msg(index, count, {argument})).c_str());
 #endif
     } else if (command == "render") {
       std::puts(render(Text::tr(rest.c_str())).c_str());

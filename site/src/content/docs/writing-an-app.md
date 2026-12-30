@@ -90,6 +90,10 @@ Text that is the same in every language (a name, a unit) is written `raw('kB/s')
 
 `forge i18n check` lists missing and unused (orphan) translations and ends with 0 unless a file is invalid. `--strict` makes both fail; `--missing-only` fails only on missing ones, for a catalog written ahead of the screens that will use it. For `forge build --strict-i18n` (which releases and forge-action use), set `"forge": { "i18n": { "allowUnused": true } }` in `package.json` to accept unused translations while missing ones still fail; remove it once every screen exists.
 
+### Shortcut letters
+
+In a translatable text, `&` marks the shortcut letter: `<button>&amp;Back</button>` or `"&Back"` shows **Back** with the B underlined on Windows and Linux (Alt+B presses it) and plain **Back** on macOS and in the preview. `&&` is one `&`, and an `&` before a space stays as it is (`Save & quit`). Translators mark their own letter (`&Voltar`); languages that add a Latin letter, as in `(&N)`, show it only where there are shortcuts. Only buttons get the underline for now. `raw()` texts and the values put into `%s` are never read this way.
+
 ## Icons
 
 Import a `.svg` file and show it:

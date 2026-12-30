@@ -44,7 +44,15 @@ class WinSurface : public Surface {
 #endif
     for (const Bound& bound : bound_) {
       const std::size_t state = static_cast<std::size_t>(bound.state);
-      const std::string value = render(bound.state < 0 ? bound.text : state < states_.size() ? states_[state] : Text());
+      const Text text = bound.state < 0 ? bound.text : state < states_.size() ? states_[state] : Text();
+#ifdef FORGE_MNEMONICS
+      if (bound.widget && bound.widget->kind == forge::win::Kind::Button) {  // Alt and the underlined letter
+        bound.widget->mnemonics = true;
+        window_.set_text(bound.widget, render_marked(text));
+        continue;
+      }
+#endif
+      const std::string value = render(text);
       if (bound.widget) window_.set_text(bound.widget, value);
       else window_.set_title(value);
     }

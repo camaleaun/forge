@@ -21,6 +21,8 @@ import { generateCmakeWindows } from './cmake-windows.ts';
 import { generateDmgSetupScript } from './dmg.ts';
 import { generateIconsHeader } from './icons-cpp.ts';
 import { hasRtlPack } from './i18n-options.ts';
+import { hasMnemonics } from '../i18n/mnemonic.ts';
+import { englishIr } from '../ir/text.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
 import { LINUX_ICON_SIZES, generateDesktopEntry, generateMetainfo } from './linux-desktop.ts';
 import type { PackageMeta } from './linux-desktop.ts';
@@ -84,10 +86,13 @@ function dmgBackground(scale: 1 | 2): Uint8Array {
 export function generateProject(source: Ir, target: string, options: { iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta } = {}): ProjectFiles {
   const i18nMode = hasPacks(options.i18n);
   // forge's own help texts become messages in i18n mode so the packs can translate them.
-  const ir = i18nMode ? withBuiltinMessages(source) : source;
+  let ir = i18nMode ? withBuiltinMessages(source) : source;
   if (!TARGETS.includes(target)) throw new Error(`unsupported target "${target}" (supported: ${TARGETS.join(', ')})`);
   if (ir.app.icon && options.iconSvg === undefined) throw new Error('the app has an icon but no icon.svg source was given');
   const i18n = hasPacks(options.i18n) ? options.i18n : undefined;
+  // Shortcut letters: the loader reads them in the translations; without packs the English texts lose them here.
+  const mnemonics = hasMnemonics(ir.messages);
+  if (mnemonics && !i18nMode) ir = englishIr(ir);
   const http = needsHttp(ir, i18n);
   if (target === 'linux') return generateLinuxProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'linux'), options.iconSvg, options.meta ?? {});
   if (target === 'windows') return generateWindowsProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'windows'), options.iconSvg, options.meta ?? {});
@@ -96,7 +101,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_macos.mm', generateMacosUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos') })],
+    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, mnemonics: !!i18n && mnemonics, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos') })],
     ['dmg/setup.applescript', generateDmgSetupScript(ir)],
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
@@ -114,7 +119,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_linux.cpp', generateLinuxUi(ir, appId, i18n)],
-    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n) })],
+    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages) })],
     [`${appId}.desktop`, generateDesktopEntry(ir, appId, meta)],
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
@@ -138,7 +143,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages) })],
     ['setup.cpp', generateSetupInfo(ir, appId, i18n)],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],

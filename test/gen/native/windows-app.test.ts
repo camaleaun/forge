@@ -11,7 +11,7 @@ import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
-import { PT_FILE, PT_PACK, optionsFor, ptName } from './i18n-app.ts';
+import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, stepsIr } from './steps-irs.ts';
 import { iconIr } from '../icon-ir.ts';
@@ -94,19 +94,21 @@ describe('given generated Windows apps', { skip }, () => {
   let translated = '';
   let bundled = '';
   let icons = '';
+  let marked = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
       build('translated', waiting, { i18n: optionsFor({ appId: APP_ID }) }),
       build('bundled', helloI18nIr(), { i18n: optionsFor({ appId: APP_ID, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
       build('icons', tallIconIr()),
+      build('marked', markedIr(), { i18n: optionsFor({ appId: APP_ID }) }),
     ]);
   });
   after(() => {
@@ -255,6 +257,14 @@ describe('given generated Windows apps', { skip }, () => {
     const lines = await app.drive('dump');
     assert.deepEqual(lines.slice(2).map((line) => line.split(' ').slice(1, 5).join(' ')), ['404 402 85 24', '501 402 85 24']);
     app.stop();
+  });
+
+  it('when a button marks a shortcut letter, then Windows gets the mark and underlines it', async () => {
+    const app = open(marked, { FORGE_LOCALE_PREFERENCE: 'en' });
+    const dump = await app.drive('dump');
+    assert.ok(dump.some((line) => /^Button .* &Greet$/.test(line)), dump.join('\n'));
+    app.stop();
+    await app.exit;
   });
 
   describe('and an app with a downloadable language', () => {

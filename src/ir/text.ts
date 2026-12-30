@@ -1,4 +1,5 @@
 import { formatPrintf } from '../i18n/format.ts';
+import { plainText } from '../i18n/mnemonic.ts';
 import { Raw } from '../i18n/message.ts';
 import type { Message } from '../i18n/message.ts';
 import type { Binding, Ir, MessageText, Node, TextValue } from './types.ts';
@@ -71,7 +72,12 @@ export function collectMessages(ir: Ir): Ir['messages'] {
 
 // A copy of the IR where every text is a literal English string: what the preview embeds for its script.
 export function englishIr(ir: Ir): Ir {
-  const literal = (value: TextValue): TextValue => ({ kind: 'literal', value: textOf(value) });
+  const literal = (value: TextValue): TextValue => {
+    if (value.kind === 'literal') return value;
+    // The shortcut marks are in the pattern, never in the arguments.
+    const plain = { ...value, text: plainText(value.text), ...(value.plural === undefined ? {} : { plural: plainText(value.plural) }) };
+    return { kind: 'literal', value: textOf(plain) };
+  };
   const node = (n: Node): Node => ({
     ...n,
     ...(n.title ? { title: literal(n.title) } : {}),

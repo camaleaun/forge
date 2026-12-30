@@ -416,12 +416,23 @@ const forge_i18n::Pack::Entry* find_entry(const std::string& context, std::strin
   return it != g_pack.entries.end() && it->context == context && it->text == text ? &*it : nullptr;
 }
 
-}  // namespace
-
-std::string render(const Text& text) {
+// `marked` keeps the shortcut letters, for a button. Only translatable patterns are read for them, never data.
+std::string render_as(const Text& text, [[maybe_unused]] bool marked) {
+#ifdef FORGE_MNEMONICS
+  const auto read = [marked](const std::string& pattern) {
+    return marked ? forge_i18n::marked_mnemonic(pattern) : forge_i18n::plain_mnemonic(pattern);
+  };
+#else
+  const auto read = [](const std::string& pattern) { return pattern; };
+#endif
   if (text.message < 0) {
-    if (text.translate && g_has_pack) return forge_i18n::lookup(g_pack, "", text.literal, 0, false);
-    return text.literal ? text.literal : "";
+    if (text.translate && g_has_pack) return read(forge_i18n::lookup(g_pack, "", text.literal, 0, false));
+    const std::string literal = text.literal ? text.literal : "";
+    if (text.translate) return read(literal);
+#ifdef FORGE_MNEMONICS
+    if (marked) return forge_i18n::escape_mnemonic(literal);
+#endif
+    return literal;
   }
   const MessageDef& def = MESSAGES[text.message];
   const bool plural = def.plural != nullptr;
@@ -437,12 +448,25 @@ std::string render(const Text& text) {
       if (form < entry->forms.size() && !entry->forms[form].empty()) pattern = entry->forms[form];
     }
   }
+  pattern = read(pattern);
+  std::vector<std::string> args = text.args;
+#ifdef FORGE_MNEMONICS
+  if (marked)
+    for (std::string& arg : args) arg = forge_i18n::escape_mnemonic(arg);
+#endif
 #ifdef FORGE_RTL
-  return forge_i18n::format(pattern, text.args, active_rtl());
+  return forge_i18n::format(pattern, args, active_rtl());
 #else
-  return forge_i18n::format(pattern, text.args);
+  return forge_i18n::format(pattern, args);
 #endif
 }
+
+}  // namespace
+
+std::string render(const Text& text) { return render_as(text, false); }
+#ifdef FORGE_MNEMONICS
+std::string render_marked(const Text& text) { return render_as(text, true); }
+#endif
 
 
 void set_refresh_hook(void (*hook)()) { g_hook = hook; }

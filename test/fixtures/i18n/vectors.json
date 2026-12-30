@@ -46,5 +46,17 @@
     { "pattern": "%s", "args": [""], "isolate": true, "expected": "\u2068\u2069" },
     { "pattern": "no arguments", "args": [], "isolate": true, "expected": "no arguments" },
     { "pattern": "%s", "args": ["/usr/bin"], "isolate": true, "expected": "\u2068/usr/bin\u2069" }
+  ],
+  "mnemonic": [
+    ["&Back", "Back", "&Back", "_Back"],
+    ["Cancel", "Cancel", "Cancel", "Cancel"],
+    ["Continue in &English", "Continue in English", "Continue in &English", "Continue in _English"],
+    ["Peers && seeds", "Peers & seeds", "Peers && seeds", "Peers & seeds"],
+    ["Save & quit", "Save & quit", "Save && quit", "Save & quit"],
+    ["R&", "R&", "R&&", "R&"],
+    ["a_b &c", "a_b c", "a_b &c", "a__b _c"],
+    ["&A &B", "A B", "&A &B", "_A B"],
+    ["次へ (&N)", "次へ", "次へ (&N)", "次へ (_N)"],
+    ["终(&F)...", "终...", "终(&F)...", "终(_F)..."]
   ]
 }

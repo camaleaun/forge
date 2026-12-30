@@ -80,6 +80,11 @@ export function pluralIr(): Ir {
   return ir;
 }
 
+// The hello app whose button marks a shortcut letter ("&Greet").
+export function markedIr(): Ir {
+  return JSON.parse(JSON.stringify(helloI18nIr()).replaceAll('"Greet"', '"&Greet"')) as Ir;
+}
+
 export interface App {
   dir: string;
   binary: string;

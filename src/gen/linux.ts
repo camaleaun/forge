@@ -1,4 +1,5 @@
 import type { Ir, Node } from '../ir/types.ts';
+import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textOf } from '../ir/text.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
@@ -79,7 +80,8 @@ class Emitter {
   bindContent(node: LayoutNode, v: string, isButton: boolean): boolean {
     const content = node.content;
     if (!this.i18n || content === undefined || content.kind === 'literal') return false;
-    const kind = isButton ? 'Button' : 'Label';
+    // The label inside a button with an icon takes the shortcut letter of the button.
+    const kind = isButton ? 'Button' : node.kind === 'button' && hasMnemonics(this.ir.messages) ? 'ButtonLabel' : 'Label';
     if (content.kind === 'state') this.emit(`g_surface.bind_state(Kind::${kind}, ${v}, StateId::${content.state});`);
     else this.emit(`g_surface.bind_text(Kind::${kind}, ${v}, ${textExpr(this.ir, content)});`);
     return true;
@@ -390,6 +392,25 @@ class Emitter {
 }
 
 // The surface of apps with language packs: texts are Text values rendered again whenever the language changes.
+// Shortcut letters (GTK's "_"): on a button's own label, or on the label inside a button with an icon.
+function withMnemonics(surface: string, on: boolean): string {
+  if (!on) return surface;
+  return surface
+    .replace('enum class Kind { Label, Button, Window', 'enum class Kind { Label, ButtonLabel, Button, Window')
+    .replace(
+      '        case Kind::Button: gtk_button_set_label(GTK_BUTTON(bound.object), value.c_str()); break;\n',
+      `        case Kind::Button:
+          gtk_button_set_use_underline(GTK_BUTTON(bound.object), TRUE);
+          gtk_button_set_label(GTK_BUTTON(bound.object), forge_i18n::underline_mnemonic(render_marked(text)).c_str());
+          break;
+        case Kind::ButtonLabel:
+          gtk_label_set_text_with_mnemonic(GTK_LABEL(bound.object), forge_i18n::underline_mnemonic(render_marked(text)).c_str());
+          gtk_label_set_mnemonic_widget(GTK_LABEL(bound.object), gtk_widget_get_ancestor(bound.object, GTK_TYPE_BUTTON));
+          break;
+`,
+    );
+}
+
 const I18N_SURFACE = `enum class Kind { Label, Button, Window };
 
 class GtkSurface : public Surface {
@@ -700,7 +721,7 @@ using namespace forge_app;
 
 namespace {
 
-${translated ? withDirection(menu ? withMenu(I18N_SURFACE) : I18N_SURFACE, emitter.rtl) : PLAIN_SURFACE}
+${translated ? withMnemonics(withDirection(menu ? withMenu(I18N_SURFACE) : I18N_SURFACE, emitter.rtl), hasMnemonics(ir.messages)) : PLAIN_SURFACE}
 GtkSurface g_surface;
 
 void on_click(GtkButton*, gpointer data) {
