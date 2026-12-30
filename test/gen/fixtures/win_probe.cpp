@@ -2,6 +2,8 @@
 // Usage: win_probe PID COMMAND...  Commands, run in order, each printing its result:
 //   dump            the title, the client size in 96 DPI pixels and every visible control: type x y w h state text
 //   click TEXT      presses the visible button with that text
+//   tick TEXT       clicks the visible check box with that text
+//   type TEXT       replaces the text of the visible edit field
 //   key NAME        sends enter, escape or tab to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
@@ -9,6 +11,7 @@
 //   until TEXT MS   waits until a visible control or the title has that text
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
+// win_probe PID setup COMMAND... takes the same commands to the install wizard.
 // win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
 //   dump            the title and the text of each button
 //   press ID        presses the button with that id
@@ -31,15 +34,20 @@ const wchar_t* g_class = L"forge-window";
 DWORD g_pid = 0;
 HWND g_window = nullptr;
 
+std::string utf8(const wchar_t* text) {
+  std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text, -1, nullptr, 0, nullptr, nullptr)), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text, -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);
+  out.pop_back();
+  return out;
+}
+
 std::string text_of(HWND window) {
   wchar_t buffer[512] = L"";
   wchar_t type[64] = L"";
   GetClassNameW(window, type, 64);
   if (lstrcmpiW(type, L"ComboBox") == 0) SendMessageW(window, CB_GETLBTEXT, static_cast<WPARAM>(SendMessageW(window, CB_GETCURSEL, 0, 0)), reinterpret_cast<LPARAM>(buffer));
   else SendMessageW(window, WM_GETTEXT, 512, reinterpret_cast<LPARAM>(buffer));
-  char out[1536] = "";
-  WideCharToMultiByte(CP_UTF8, 0, buffer, -1, out, sizeof out, nullptr, nullptr);
-  return out;
+  return utf8(buffer);
 }
 
 BOOL CALLBACK find_window(HWND window, LPARAM) {
@@ -137,23 +145,32 @@ int drive_dialog(int argc, char** argv) {
   return 0;
 }
 
-}  // namespace
-
-int main(int argc, char** argv) {
+int drive(int argc, char** argv) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   if (argc < 3) return 2;
   g_pid = static_cast<DWORD>(std::strtoul(argv[1], nullptr, 10));
   const bool dialog = std::strcmp(argv[2], "dialog") == 0;
+  const bool setup = std::strcmp(argv[2], "setup") == 0;
   if (dialog) g_class = L"#32770";
+  if (setup) g_class = L"forge-setup";
   for (int tries = 0; tries < 200 && !g_window; ++tries) {
     EnumWindows(find_window, 0);
     if (!g_window) Sleep(50);
   }
   if (!g_window) return std::puts("no window"), 1;
   if (dialog) return drive_dialog(argc, argv);
-  for (int i = 2; i < argc; ++i) {
+  for (int i = setup ? 3 : 2; i < argc; ++i) {
     const std::string command = argv[i];
     if (command == "dump") dump();
+    else if (command == "tick" || command == "type") {
+      const std::string text = argv[++i];
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (command == "tick" && text_of(child) == text) SendMessageW(child, BM_CLICK, 0, 0);
+        if (command == "type" && lstrcmpiA(type, "Edit") == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
+      }
+    }
     else if (command == "wait") Sleep(static_cast<DWORD>(std::atoi(argv[++i])));
     else if (command == "until") {
       const std::string text = argv[++i];
@@ -200,4 +217,15 @@ int main(int argc, char** argv) {
     std::fflush(stdout);
   }
   return 0;
+}
+
+}  // namespace
+
+// The arguments as UTF-8, whatever the code page of the machine: texts are compared in it.
+int wmain(int argc, wchar_t** wide) {
+  std::vector<std::string> values;
+  std::vector<char*> argv;
+  for (int i = 0; i < argc; ++i) values.push_back(utf8(wide[i]));
+  for (std::string& value : values) argv.push_back(value.data());
+  return drive(argc, argv.data());
 }

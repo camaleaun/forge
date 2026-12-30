@@ -24,7 +24,7 @@ describe('given the hello IR and the windows target', () => {
     assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'setup.cpp', 'ui_windows.cpp']);
   });
   it('when the runtime files are listed, then the window, the layout, the console and the setup are there, and no HTTP', () => {
-    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp']);
+    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp']);
   });
 });
 
@@ -132,6 +132,12 @@ describe('given the installers of a Windows app', () => {
     const cmake = generateCmakeWindows(helloIr());
     assert.ok(cmake.includes('set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)'));
     assert.ok(cmake.includes('/NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib'));
+  });
+  it('when the app speaks other languages, then the setup knows their names, and which one the program carries', () => {
+    const source = generateSetupInfo(helloI18nIr(), 'local.forge.hello', helloI18nOptions({ bundle: { tag: 'pt-BR', text: 'x' } }));
+    assert.match(source, /\{"en", "English"\},\s+\{"pt-BR", "Portugu/);
+    assert.match(source, /, languages, 2, "pt-BR"\};/);
+    assert.match(generateSetupInfo(helloIr(), 'local.forge.hello'), /, nullptr, 0, ""\};/);
   });
   it('when the program knows itself, then a newer version has a bigger number', () => {
     const number = (version: string) => {

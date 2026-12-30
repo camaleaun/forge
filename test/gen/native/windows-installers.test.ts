@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from '../../../src/gen/index.ts';
-import { ROOT, helloIr } from '../helpers.ts';
-import { svgOf } from '../../icon/helpers.ts';
+import { ROOT, helloI18nIr } from '../helpers.ts';
+import { optionsFor } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 
 const mode = process.env.FORGE_INSTALL_TESTS;
@@ -44,13 +44,14 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
   before(() => {
     base = mkdtempSync(join(tmpdir(), 'forge installers '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+    const i18n = optionsFor({ appId: APP_ID });
     for (const version of ['1.2.0-rc.1', '1.2.0-rc.2']) {
-      const ir = helloIr();
+      const ir = helloI18nIr();
       Object.assign(ir.app, { name: NAME, version, icon: 'AppIcon.icns' });
       const source = join(base, `${version} source`);
       const out = join(base, `${version} build`);
-      writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, iconSvg: svgOf('<rect width="100" height="100" fill="orange"/>') }), source);
-      for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
+      writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, i18n, iconSvg: readFileSync(join(ROOT, 'test/fixtures/hello-icon.svg'), 'utf8') }), source);
+      for (const name of runtimeFilesFor(i18n, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
       run('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles'], { env: msvcEnvironment() });
       run('cmake', ['--build', out], { env: msvcEnvironment() });
       if (mode === '1') {
@@ -72,9 +73,11 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     const temporary = () => readdirSync(tmpdir()).filter((name) => name.startsWith(`${NAME}-uninstall-`));
     const drive = (pid: number | undefined, ...commands: string[]) => run(probe, [String(pid), ...commands]).trim().split(/\r?\n/);
     const open = (path: string, args: string[] = []) => {
-      const child = spawn(path, args, { stdio: 'ignore', env: { ...env, FORGE_LOCALE: 'en' } });
+      const child = spawn(path, args, { stdio: 'ignore', env: { ...env, FORGE_LOCALE: 'en', FORGE_I18N_BASE_URL: 'http://127.0.0.1:9/' } });
       return { child, exit: new Promise<number | null>((resolve) => child.on('exit', resolve)) };
     };
+    const desktop = join(spawnSync('powershell', ['-NoProfile', '-Command', "[Environment]::GetFolderPath('Desktop')"], { encoding: 'utf8' }).stdout.trim(), `${NAME}.lnk`);
+    const language = () => /REG_SZ\s+(\S+)/.exec(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`, '/v', 'language'], { encoding: 'utf8' }).stdout)?.[1];
     after(() => {
       if (existsSync(program)) spawnSync(program, ['--forge-uninstall', '--quiet']);
       spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
@@ -134,6 +137,37 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.equal(registered('DisplayName'), undefined);
       assert.ok(!existsSync(settings), settings);
       assert.notEqual(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`]).status, 0);
+    });
+
+    it('when a new file is opened, then a wizard asks the language, the folder and the shortcuts, installs and opens the app', async () => {
+      const own = join(base, 'my apps', NAME);
+      const first = open(file('1.2.0-rc.1', 'exe'));
+      const setup = (...commands: string[]) => drive(first.child.pid, 'setup', ...commands);
+      const languages = setup('dump');
+      assert.equal(languages[0], 'window 404 144 Choose the language');
+      assert.ok(languages.includes('Button 215 113 88 26 on+focus OK') || languages.includes('Button 215 113 88 26 on OK'), languages.join('\n'));
+      assert.equal(setup('select', '1', 'wait', '200', 'dump')[0], 'window 404 144 Escolha o idioma');
+      setup('click', 'OK');
+      assert.ok(setup('dump').some((line) => line.endsWith(` Bem-vindo à instalação do ${NAME}`)));
+      const location = setup('click', '&Avançar', 'dump').join('\n');
+      assert.ok(location.includes(`Edit 44 146 376 23 on ${folder}`), location);
+      setup('type', 'relative', 'click', '&Instalar');
+      assert.ok(!existsSync(folder), 'a folder without its drive is not accepted');
+      setup('type', own, 'click', '&Voltar', 'click', '&Avançar', 'click', '&Instalar');
+      assert.equal(await first.exit, 0);
+      assert.deepEqual([existsSync(join(own, `${NAME}.exe`)), existsSync(shortcut), existsSync(desktop), language()], [true, true, true, 'pt-BR']);
+      run('taskkill', ['/f', '/im', `${NAME}.exe`]); // opened by the wizard; Windows keeps its file busy for some seconds
+      rmSync(desktop);
+      run(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+      assert.equal(run(join(own, `${NAME}.exe`), ['--version']).trim(), '1.2.0-rc.2', 'the update goes to the same folder');
+      assert.ok(!existsSync(desktop), 'an update does not bring back a shortcut that the user deleted');
+      const remove = spawn(join(own, `${NAME}.exe`), ['--forge-uninstall'], { stdio: 'ignore', env: { ...env, FORGE_LOCALE: '' } });
+      assert.deepEqual(drive(remove.pid, 'dialog', 'dump').slice(1), ['Button Remover', 'Button Cancelar'], 'in the language chosen in the wizard');
+      const removed = new Promise((resolve) => remove.on('exit', resolve));
+      drive(remove.pid, 'dialog', 'press', '101');
+      assert.equal(await removed, 0);
+      await eventually('the chosen folder stayed', () => !existsSync(own));
+      assert.ok(!existsSync(shortcut));
     });
 
     it('when it is removed without questions, then the settings stay', async () => {

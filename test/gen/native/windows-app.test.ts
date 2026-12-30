@@ -11,7 +11,6 @@ import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT, helloI18nIr, helloIr } from '../helpers.ts';
-import { svgOf } from '../../icon/helpers.ts';
 import { PT_FILE, PT_PACK, optionsFor, ptName } from './i18n-app.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, stepsIr } from './steps-irs.ts';
@@ -34,10 +33,11 @@ function start(command: string, args: string[], env = process.env): Promise<{ st
 }
 
 // Generates and builds an app. NMake is the quickest generator; the default one is what users get.
-async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; iconSvg?: string } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
   const source = join(base, `${name} source`);
   const out = join(base, `${name} build`);
-  writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, ...options }), source);
+  ir.app.icon = 'AppIcon.icns';
+  writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, iconSvg: readFileSync(join(ROOT, 'test/fixtures/hello-icon.svg'), 'utf8'), ...options }), source);
   for (const file of runtimeFilesFor(options.i18n, 'windows', ir)) writeFileSync(join(source, file), readFileSync(join(RUNTIME_DIR, file)));
   const configured = await start('cmake', ['-S', source, '-B', out, ...generator], msvcEnvironment());
   assert.equal(configured.status, 0, configured.output);
@@ -78,12 +78,10 @@ describe('given generated Windows apps', { skip }, () => {
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
-    const withIcon = helloIr();
-    withIcon.app.icon = 'AppIcon.icns';
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
     [hello, steps, footer, translated, bundled] = await Promise.all([
-      build('hello', withIcon, { iconSvg: svgOf('<rect width="100" height="100" fill="orange"/>') }, []),
+      build('hello', helloIr(), {}, []),
       build('steps', stepsIr()),
       build('footer', footerIr()),
       build('translated', waiting, { i18n: optionsFor({ appId: APP_ID }) }),
@@ -129,18 +127,22 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal(await app.exit, 0);
   });
 
-  for (const [locale, title, buttons] of [['en', 'hello', ['Install', 'Just open']], ['pt-BR', 'hello', ['Instalar', 'Só abrir']]] as const) {
+  for (const [locale, title, buttons] of [['en', 'Welcome to the hello setup', ['Just &open', '&Next', 'Cancel']], ['pt-BR', 'Bem-vindo à instalação do hello', ['Só a&brir', '&Avançar', 'Cancelar']]] as const) {
     it(`when the release file is opened in ${locale}, then it offers to install, and just opening shows the app`, async () => {
       const app = open(releaseFile(hello), { FORGE_LOCALE: locale });
-      assert.deepEqual(await app.drive('dialog', 'dump'), [`dialog ${title}`, ...buttons.map((text) => `Button ${text}`)]);
-      await app.drive('dialog', 'press', '102');
+      const page = await app.drive('setup', 'dump');
+      assert.equal(page[0], 'window 581 401 hello');
+      assert.ok(page.some((line) => line.endsWith(` ${title}`)), page.join('\n'));
+      assert.deepEqual(page.filter((line) => line.startsWith('Button')).map((line) => line.replace(/^Button( \d+){4} \S+ /, '')), buttons);
+      assert.ok(page.some((line) => line.startsWith('Button 378 362 88 26 on')), page.join('\n'));
+      await app.drive('setup', 'click', buttons[0]);
       assert.equal((await app.drive('dump'))[0], 'window 320 120 Hello, forge');
       app.stop();
     });
   }
-  it('when the question is closed, then nothing opens', async () => {
+  it('when the install wizard is closed, then nothing opens', async () => {
     const app = open(releaseFile(hello), { FORGE_LOCALE: 'en' });
-    await app.drive('dialog', 'press', '2');
+    await app.drive('setup', 'close');
     assert.equal(await app.exit, 0);
   });
 

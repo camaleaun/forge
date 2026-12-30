@@ -117,7 +117,7 @@ Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The he
 
 ## Windows
 
-`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it asks **Install** or **Just open**. Installing needs no administrator: it copies the program to `%LOCALAPPDATA%\Programs\<app>`, adds it to the Start menu and to the list of installed apps, and opens it. A newer file offers to update, and closes the open app first. A file named exactly `<app>.exe` never asks. The questions are in Portuguese on a Portuguese Windows and in English on the others.
+`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it shows a small wizard: the language (when the app has more than one), a welcome page and the install location, with the Start menu and desktop shortcuts as check boxes. **Just open** runs it without installing. Installing needs no administrator: it copies the program to `%LOCALAPPDATA%\Programs\<app>` or the folder that the user chose, adds it to the list of installed apps, and opens it in the chosen language. Windows removes it from that list; a check box also deletes its settings and downloaded languages. A newer file offers to update, and closes the open app first. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
 
 | Command | What it does |
 |---|---|
