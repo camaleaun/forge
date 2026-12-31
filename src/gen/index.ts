@@ -134,7 +134,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (options.glassLayers) for (const [name, content] of buildGlassIcon(options.glassLayers)) files.set(name, content);
-  if (ir.app.icon && options.iconSvg !== undefined) files.set(ir.app.icon, buildIcns(options.iconSvg));
+  if (ir.app.icon && options.iconSvg !== undefined) files.set(ir.app.icon, buildIcns(options.iconSvg, undefined, { paired: ir.windows !== undefined }));
   return files;
 }
 

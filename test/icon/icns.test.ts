@@ -47,6 +47,20 @@ describe('given encodeIcns with two entries', () => {
   });
 });
 
+describe('given buildIcns asked to keep equal pictures together', () => {
+  const svg = svgOf('<circle cx="50" cy="50" r="40" fill="orange"/>');
+  const paired = readIcns(buildIcns(svg, rasterizeSvg, { paired: true })).chunks;
+
+  it('when built then each picture that repeats comes right after its twin, so a zip stores it once', () => {
+    assert.deepEqual(paired.map((c) => c.type), ['icp4', 'icp5', 'ic11', 'icp6', 'ic12', 'ic07', 'ic08', 'ic13', 'ic09', 'ic14', 'ic10']);
+  });
+
+  it('when built then it holds the same chunks as the other order', () => {
+    const chunks = (list: Chunk[]) => list.map((c) => `${c.type} ${c.data.toString('base64')}`).toSorted();
+    assert.deepEqual(chunks(paired), chunks(readIcns(buildIcns(svg)).chunks));
+  });
+});
+
 describe('given buildIcns on a sample icon', () => {
   const svg = svgOf('<rect width="100" height="100" rx="22" fill="orange"/><circle cx="50" cy="50" r="20" fill="white"/>');
   const icns = buildIcns(svg);

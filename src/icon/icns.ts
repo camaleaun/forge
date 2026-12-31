@@ -33,12 +33,16 @@ const ICNS_TYPES: [string, number][] = [
 
 export type Renderer = (svg: SvgDocument, size: number) => Uint8Array;
 
-/** Rasterizes the SVG once per distinct size and writes all PNG-based icns types. */
-export function buildIcns(svg: string, render: Renderer = rasterizeSvg): Uint8Array {
+/**
+ * Rasterizes the SVG once per distinct size and writes all PNG-based icns types. `paired` puts the two types of a size
+ * one after the other: a .zip only finds a repeat within 32 KB, so it then stores each picture once.
+ */
+export function buildIcns(svg: string, render: Renderer = rasterizeSvg, { paired = false } = {}): Uint8Array {
   const doc = parseSvg(svg);
   const pngs = new Map<number, Uint8Array>();
   for (const [, size] of ICNS_TYPES) {
     if (!pngs.has(size)) pngs.set(size, encodePng(size, size, render(doc, size)));
   }
-  return encodeIcns(ICNS_TYPES.map(([type, size]) => ({ type, png: pngs.get(size)! })));
+  const types = paired ? ICNS_TYPES.toSorted(([, a], [, b]) => a - b) : ICNS_TYPES;
+  return encodeIcns(types.map(([type, size]) => ({ type, png: pngs.get(size)! })));
 }

@@ -85,3 +85,23 @@ describe('given a Liquid Glass icon (AppIcon.icon next to the sources)', () => {
     }
   });
 });
+
+describe('given an app with more than one window', () => {
+  const ir = helloIr();
+  ir.windows = [{ name: 'about', root: ir.root }];
+  const cmake = generateCmake(ir);
+
+  it('when generating, then what the windows repeat is merged at link time', () => {
+    assert.match(cmake, /target_compile_options\(hello PRIVATE\n  -Os -flto /);
+    assert.ok(cmake.includes('target_link_options(hello PRIVATE -Wl,-dead_strip -flto)'));
+  });
+
+  it('when generating, then the .dmg is compressed with LZMA', () => {
+    assert.ok(cmake.includes('set(CPACK_DMG_FORMAT "ULMO")'));
+  });
+
+  it('when there is one window only, then neither is asked for', () => {
+    const single = generateCmake(helloIr());
+    assert.ok(!single.includes('-flto') && !single.includes('CPACK_DMG_FORMAT'));
+  });
+});
