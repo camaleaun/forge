@@ -26,6 +26,11 @@ describe('given a Windows window written as tables and states it does not all sh
     assert.match(window(true), /changed \|= show_texts\(h, shown_texts, \d+, g_states\);/);
     assert.doesNotMatch(window(true), /for \(const auto& item : shown_texts\)|Text filled\(/);
   });
+  it('when one is typed, and when the fonts are set, then the shared code does it', () => {
+    assert.match(window(true), /take_typed\(field, g_typed\[at\], g_states\[at\], false\);/);
+    assert.match(window(true), /set_fonts\(h, fonts, kFonts, \d+\);/);
+    assert.match(window(false), /g_typed\[at\] = utf8_of\(field\);/);
+  });
   it('when an action sets one, then only the place of a shown one takes it', () => {
     assert.match(window(true), /kHeld\[\] = \{StateId::\w+(, StateId::\w+)*\};/);
     assert.doesNotMatch(window(true), /kHeld\[\] = \{[^}]*StateId::other/);

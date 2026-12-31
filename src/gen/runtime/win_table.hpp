@@ -123,6 +123,17 @@ bool show_lists(const HWND* h, const ListValue* values, const ListOf* lists, int
   return changed;
 }
 
+// What is typed in a field is its state from then on; a Text points at what was typed.
+template <class Text>
+void take_typed(HWND field, std::string& typed, Text& state, bool lines) {
+  typed = utf8_of(field, lines);
+  state = Text(typed.c_str());
+}
+// {control, font}
+FORGE_ONCE void set_fonts(const HWND* h, const HFONT* fonts, const unsigned short (*of)[2], int count) {
+  for (int i = 0; i < count; ++i) set_font(h[of[i][0]], fonts[of[i][1]]);
+}
+
 inline const wchar_t* next_name(const wchar_t* name) { return name + lstrlenW(name) + 1; }
 
 FORGE_ONCE void load_flags_of(const wchar_t* key, const wchar_t* names, const unsigned short* of, int count, bool* flags) {

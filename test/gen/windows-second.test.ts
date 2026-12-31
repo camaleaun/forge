@@ -40,3 +40,19 @@ describe('given a Windows app with a second window', () => {
     assert.doesNotMatch(text('ui_windows.cpp', helloIr()), /saved_changed|kKeyMessage|g_main_window/);
   });
 });
+
+// Each window reads and writes what it reaches: a copy of the whole list of the app in every one is weight, and what a
+// window cannot change is left as it is stored.
+describe('given a saved box that only the preferences show', () => {
+  const ir = () => {
+    const app = windowIr();
+    app.flags!.push({ id: 'f3', initial: false, save: 'quiet' });
+    app.windows![0].root.children.push({ ...app.windows![0].root.children[0], id: 'checkbox_16', checked: 'f3' });
+    return app;
+  };
+  it('when the app is generated, then the main window neither reads nor writes it, and the preferences do', () => {
+    assert.doesNotMatch(text('ui_windows.cpp', ir()), /quiet/);
+    assert.match(text('ui_windows.cpp', ir()), /load_flag\(kValues, L"big"/);
+    assert.match(text('ui_window_preferences.cpp', ir()), /quiet/);
+  });
+});

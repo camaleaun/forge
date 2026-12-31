@@ -47,10 +47,34 @@ const indices = (name: string, list: { i: number }[]): string => (list.length > 
 
 // `primary`: the C++ of the default button. `translated`: a download may also disable a control. `held`: a second
 // window, which stores nothing before saveSettings(). `shared`: the app has windows, which read what another stored.
+// The flags a window can reach, by their place: what anything in its tree or its handlers names, what the ones computed
+// there are made of, the whole of a choice, and those that storing acts on. Naming one too many only keeps it.
+function reached(ir: Ir): Set<number> {
+  const flags = ir.flags!;
+  const named = new Set<string>();
+  const read = (value: unknown): void => {
+    if (typeof value === 'string') named.add(value);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(read);
+  };
+  read([ir.root, ir.handlers]);
+  const out = new Set(flags.flatMap((flag, i) => (named.has(flag.id) || flag.autostart || flag.unsaved ? [i] : [])));
+  for (const i of out) {  // a set visits what is added while it is walked
+    const { derived, choice } = flags[i];
+    if (derived) for (const id of derived.op === 'not' ? [derived.of] : derived.of) out.add(flagIndex(ir, id));
+    if (choice) flags.forEach((other, j) => other.choice?.group === choice.group && out.add(j));
+  }
+  return out;
+}
+
 export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; menu?: { checks: boolean; radios: boolean }; held: boolean; drafting?: boolean; shared: boolean; tabled?: boolean; idOf: (widget: Widget) => string }): FlagCode {
   const flags = ir.flags!;
   const tabled = options.tabled === true;
-  const saved = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
+  // A window of an app with others reads and writes only what it reaches. One that reaches nothing stored still saves,
+  // for the language it keeps as a draft: it has the whole list.
+  const stored = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
+  const own = options.shared ? reached(ir) : undefined;
+  const mine = stored.filter(({ i }) => own?.has(i) !== false);
+  const saved = mine.length > 0 ? mine : stored;
   const fields = controls.filter((widget) => isNumberField(widget) && !widget.gone);
   const chosen = saved.filter(({ flag }) => flag.choice);
   const plain = saved.filter(({ flag }) => !flag.choice && !flag.number);

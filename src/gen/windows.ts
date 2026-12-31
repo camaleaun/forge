@@ -371,7 +371,10 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   if (textControls.length > 0) {
     globals.push(`HFONT fonts[${app.fontSpecs.length}];`);
     app.fontSpecs.forEach((spec, i) => fontLines.push(`fonts[${i}] = make_font(fonts[${i}], g_dpi, ${spec});`));
-    if (textControls.length > 4) {
+    if (tabled) {
+      globals.push(`constexpr unsigned short kFonts[][2] = {${textControls.map((widget, i) => `{${widget.control}, ${fontOf[i].slice(6, -1)}}`).join(', ')}};`);
+      fontLines.push(`set_fonts(h, fonts, kFonts, ${textControls.length});`);
+    } else if (textControls.length > 4) {
       fontLines.push(`static constexpr unsigned short of[][2] = {${textControls.map((widget, i) => `{${widget.control}, ${fontOf[i].slice(6, -1)}}`).join(', ')}};`, 'for (const auto& [control, font] : of) set_font(h[control], fonts[font]);');
     } else textControls.forEach((widget, i) => fontLines.push(`set_font(h[${widget.control}], ${fontOf[i]});`));
     functions.push(fn('void update_fonts()', fontLines));
@@ -524,8 +527,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       ]));
       functions.push(fn(held ? 'void on_typed(int at, HWND field)' : 'void on_typed(StateId id, HWND field)', [
         ...(held ? [] : ['const std::size_t at = static_cast<std::size_t>(id);']),
-        `g_typed[at] = utf8_of(field${tabled ? `, ${multilines.length > 0}` : ''});`,
-        'g_states[at] = Text(g_typed[at].c_str());',
+        ...(tabled ? [`take_typed(field, g_typed[at], g_states[at], ${multilines.length > 0});`] : ['g_typed[at] = utf8_of(field);', 'g_states[at] = Text(g_typed[at].c_str());']),
         'refresh_all();',
       ]));
     } else {
