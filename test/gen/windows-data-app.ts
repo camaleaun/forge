@@ -17,3 +17,14 @@ export default function App() { return (<window title="M"><button onClick={() =>
 `
   : `export default function App() { return (<window title="M">${body}</window>); }
 `}`, options.css ?? '');
+
+const TEXTS = `import { __ } from 'forge';
+const dir = state('C:\\\\Downloads', { save: 'dataDir' });
+`;
+export const textsIr = (body: string, options: { window?: boolean; css?: string; head?: string } = {}): Promise<Ir> => irOf(`${TEXTS}${options.head ?? ''}${options.window
+  ? `function W() { return (<window title="W">${body}</window>); }
+export const windows = { w: W };
+export default function App() { return (<window title="M"><button onClick={() => openWindow('w')}>O</button></window>); }
+`
+  : `export default function App() { return (<window title="M">${body}</window>); }
+`}`, options.css ?? '');

@@ -13,6 +13,7 @@ import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
 import { flagCode, flagIndex, isMultiline, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
+import { savedTexts } from './extra-windows.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import { tableLayout } from './windows-table.ts';
@@ -75,6 +76,7 @@ class App {
   readonly fontSpecs: string[] = [];
   readonly ownFonts: Widget[] = [];  // controls whose font an @media rule changes
   readonly states: string[];
+  readonly saved: string[];  // the stored texts of the window, as g_text numbers them
   readonly variants: boolean;
   readonly titles: number;  // the menus of the menu bar
   readonly views: number[][] = [];  // of each view that scrolls: {bar, first, count, box, boxes, parent}
@@ -91,6 +93,7 @@ class App {
     const layout = layoutOf(ir.root, languageChoices(i18n));
     this.size = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
     this.states = ir.states.map((state) => state.id);
+    this.saved = savedTexts(ir, ir.root).map((state) => state.id);
     this.titles = layout.menubar?.length ?? 0;
     this.root = this.visit(layout, undefined, false);
     if (this.widgets.some((widget) => widget.node.languages !== undefined) && !this.translated) throw new Error('<select language> needs at least one language pack');
@@ -193,10 +196,15 @@ class App {
     return node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '';
   }
 
+  isSaved(value: LayoutNode['content']): boolean {
+    return value?.kind === 'state' && this.saved.includes(value.state);
+  }
+
   // The text a control is made with: a literal, or the first value of a state; bound texts come from refresh_all().
   initialText(widget: Widget): string {
     const { content } = widget.node;
     if (isNumberField(widget)) return String(this.ir.flags![flagIndex(this.ir, widget.node.number!)].number!.initial);
+    if (this.isSaved(content) || (widget.node.kind === 'input' && this.saved.includes(widget.node.value!))) return '';
     if (widget.node.kind === 'input') {
       const initial = this.translated ? undefined : this.ir.states.find((state) => state.id === widget.node.value)?.initial;
       return initial ? textOf(initial).replace(/\r?\n/g, '\r\n') : '';
@@ -233,7 +241,7 @@ class App {
   // Without language packs the generator knows the text of a label or a button: a constant, or the buffer of a state.
   knownText(widget: Widget): string | undefined {
     const { content, kind } = widget.node;
-    if (this.translated || (kind !== 'text' && kind !== 'button' && kind !== 'frame' && !isToggle(widget))) return undefined;
+    if (this.translated || this.isSaved(content) || (kind !== 'text' && kind !== 'button' && kind !== 'frame' && !isToggle(widget))) return undefined;
     return content?.kind === 'state' ? `text_${content.state}` : wide(this.initialText(widget));
   }
 
@@ -316,7 +324,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const customs = buttons.filter((widget) => app.custom(widget));
   const stepped = steps.length > 0;
   const second = of?.name;
-  const shared = of !== undefined && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  const shared = of !== undefined && [...(ir.flags ?? []), ...ir.states].some((made) => made.save !== undefined);
   const tabled = tables ?? (screens || second !== undefined || controls.length >= TABLE_AT);
   const toggles = controls.filter(isToggle);
   const rows = controls.filter(isRow);
@@ -327,7 +335,9 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const followed = lists.some((list) => list.followed);
   const scrolled = views.length > 0;
   const inputs = controls.filter((widget) => widget.node.kind === 'input');
-  const typedFields = inputs.filter((widget) => widget.node.number === undefined && !widget.gone);
+  const textFields = inputs.filter((widget) => widget.node.number === undefined && !widget.gone);
+  const typedFields = textFields.filter((widget) => !app.saved.includes(widget.node.value!));
+  const savedFields = textFields.filter((widget) => app.saved.includes(widget.node.value!));
   const multilines = inputs.filter(isMultiline);
   const hasPainting = boxes.length > 0;
   const menus = menusOf(app.root, app.widgets);
@@ -448,14 +458,14 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (ownKeys) functions.push(`HWND primary_button() { return ${app.buttonOfScreen('primary')}; }\n`);
   const defaulted = buttons.find((widget) => widget.node.primary);
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
-  const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && (app.saved.length > 0 || ir.flags?.some((flag) => flag.save !== undefined) === true);
   // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
-  const flagged = drafting || menuFlags.any || followed || usesFlags(controls, app.widgets);
+  const flagged = drafting || menuFlags.any || followed || app.saved.length > 0 || usesFlags(controls, app.widgets);
   const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, menu: menuFlags, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
     if (drafting) globals.push('std::string g_before, g_picked;  // the language when the window opened, and the one chosen in it', 'void sync_flags();');
-    if (ir.flags!.some((flag) => flag.autostart)) includes.add('#include "win_system.hpp"');
+    if (ir.flags?.some((flag) => flag.autostart)) includes.add('#include "win_system.hpp"');
     functions.push(...[states.storage, states.functions].filter(Boolean));
   }
 
@@ -497,24 +507,29 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (!isRow(widget)) return [`SetWindowTextW(h[${widget.control}], text_${id});`];
     return [widget.node.content, widget.node.count].flatMap((value, part) => (follows(value, id) ? [`put_row(h[${widget.control}], text_${id}, ${part === 1});`] : []));
   };
+  // A stored text goes its own way, whatever shows it.
+  const storedSet = (text: string): string[] => app.saved.map((id, at) => `if (id == StateId::${id}) return text_set(${at}, ${text});`);
   const shownHere = translated && tabled ? shownStates(app) : undefined;
   const held = shownHere && shownHere.length < app.states.length ? shownHere : undefined;
   if (translated) {
     functions.push(...refresh(app, words, drafting, tabled, held, lists.map((list) => list.fill!)));
     const room = held?.length ?? app.states.length;
-    functions.push(room === 0 ? 'void set_state(StateId, const Text&) {}\n' : fn('void set_state(StateId id, const Text& text)', [
+    functions.push(room === 0 && app.saved.length === 0 ? 'void set_state(StateId, const Text&) {}\n' : fn('void set_state(StateId id, const Text& text)', [
+      ...storedSet('render(text)'),
       ...(held ? [`static constexpr StateId kHeld[] = {${held.map((id) => `StateId::${id}`).join(', ')}};`, `for (int i = 0; i < ${room}; ++i)`, '  if (kHeld[i] == id) g_states[i] = text;'] : ['g_states[static_cast<std::size_t>(id)] = text;']),
       'refresh_all();',
     ]));
   } else {
-    const cases = app.states.flatMap((id) => {
+    const cases = app.states.filter((id) => !app.saved.includes(id)).flatMap((id) => {
       const widgets = stateWidgets(id);
       const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], text);`);
       if (widgets.length === 0) return held.length > 0 ? [{ id, lines: held }] : [];
       globals.push(`wchar_t text_${id}[${app.room(id)}] = ${wide(textOf(ir.states.find((state) => state.id === id)!.initial))};`);
       return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.flatMap(putState(id)), ...held] }];
     });
-    if (cases.length === 1 && app.states.length === 1) functions.push(fn('void set_state(StateId, const char* text)', [...cases[0].lines, 'layout();']));
+    if (app.saved.length > 0) {
+      functions.push(fn('void set_state(StateId id, const char* text)', [...storedSet('text'), ...(cases.length === 0 ? [] : ['switch (id) {', ...cases.flatMap(({ id, lines }) => [`  case StateId::${id}:`, ...lines.map((line) => `    ${line}`), '    break;']), '  default: return;', '}', 'layout();'])]));
+    } else if (cases.length === 1 && app.states.length === 1) functions.push(fn('void set_state(StateId, const char* text)', [...cases[0].lines, 'layout();']));
     else if (cases.length === 0) functions.push('void set_state(StateId, const char*) {}\n');
     else {
       functions.push(fn('void set_state(StateId id, const char* text)', [
@@ -594,7 +609,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
 
   // --- menus ---
-  const flagsOf = states ? 'g_flags' : 'nullptr';
+  const flagsOf = states && ir.flags?.length ? 'g_flags' : 'nullptr';
   const menuWords = menus && translated && menus.rows.some((row) => row.entry.kind !== 'separator') ? 'menu_text' : 'nullptr';
   if (menus) {
     const valueOf = (entry: (typeof menus.rows)[number]['entry']): TextValue | undefined => (entry.kind === 'item' ? entry.text : entry.kind === 'menu' ? entry.title : undefined);
@@ -685,7 +700,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // The focus alone must not choose a row: Tab, and a window that gets its focus back, leave the choice as it is.
   for (const widget of rows) create.push(`SendMessageW(h[${widget.control}], BM_SETDONTCLICK, TRUE, 0);`);
   for (const widget of [...frames].reverse()) create.push(`frame_group(h[${widget.control}]);`);
-  for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? (isMultiline(widget) ? 4095 : 255) : 10});`);
+  // A stored text is often a path or an address: as much can be typed as a path holds.
+  for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? (isMultiline(widget) || app.saved.includes(widget.node.value) ? 4095 : 255) : 10});`);
   create.push(...lists.map((list) => list.make));
   if (textControls.length > 0) create.push('update_fonts();');
 
@@ -819,6 +835,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
   handlers.push(...(states?.cases ?? []));
   handlers.push(...typedFields.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == EN_CHANGE && h[${widget.control}]) on_typed(${held ? placeOf(held, widget.node.value!) : `StateId::${widget.node.value}`}, h[${widget.control}]); break;`));
+  handlers.push(...savedFields.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == EN_CHANGE && h[${widget.control}]) text_typed(${app.saved.indexOf(widget.node.value!)}, h[${widget.control}], ${isMultiline(widget)}); break;`));
   const cancel = app.buttonOfScreen('cancel');
   if (only && handlers.length === 1) commands.push(`if (LOWORD(wparam) == ${idOf(only)}) action_${only.node.handler}(g_surface);`);
   else {
@@ -1133,7 +1150,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
-${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${lists.length > 0 ? '#include "win_list.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
+${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${lists.length > 0 ? '#include "win_list.hpp"\n' : ''}${app.saved.length > 0 ? '#include "win_texts.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 ${named !== undefined && (tabled || naming) ? '\nnamespace forge_app {\nvoid open_named_window(const char* name);\n}\n' : ''}
@@ -1192,7 +1209,7 @@ function shownStates(app: App): string[] {
     for (const one of values) if (one?.kind === 'state') read.add(one.state);
     if (kind === 'input' && value !== undefined && languages === undefined && !widget.gone) read.add(value);
   }
-  return app.states.filter((id) => read.has(id));
+  return app.states.filter((id) => read.has(id) && !app.saved.includes(id));
 }
 // Where a window keeps a state: under its id, or in its place among those the window holds.
 const placeOf = (held: string[] | undefined, id: string): string => (held ? String(held.indexOf(id)) : `static_cast<std::size_t>(StateId::${id})`);
@@ -1251,7 +1268,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
     if (isRow(widget)) {
       // The text and the count are rendered apart, each into its part of the row.
       [content, count].forEach((value, part) => {
-        if (value === undefined || value.kind === 'literal' || entry(widget, value, true, part === 1)) return;
+        if (value === undefined || value.kind === 'literal' || app.isSaved(value) || entry(widget, value, true, part === 1)) return;
         const marked = part === 0 && app.marks(widget);
         const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[${placeOf(held, value.state)}]).c_str()` : words(value, marked);
         lines.push(`changed |= put_row(h[${widget.control}], ${text}, ${part === 1});`);
@@ -1259,7 +1276,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       continue;
     }
     if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
-    if (entry(widget, content, false, false)) continue;
+    if (app.isSaved(content) || entry(widget, content, false, false)) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[${placeOf(held, content.state)}]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
@@ -1280,7 +1297,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
     );
   }
   for (const widget of controls) {
-    if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone) continue;
+    if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone || app.saved.includes(widget.node.value)) continue;
     if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, ${held ? placeOf(held, widget.node.value) : `static_cast<unsigned short>(StateId::${widget.node.value})`}, kTextState}`);
     else lines.push(`changed |= ${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], render(g_states[${placeOf(held, widget.node.value)}]).c_str());`);
   }

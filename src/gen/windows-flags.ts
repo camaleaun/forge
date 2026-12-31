@@ -1,6 +1,8 @@
 // What is on or off in a Windows window: the values of its check boxes and radios, what they enable and show, and the
 // ones that are kept in the registry, under a key of the app's own.
 import type { Ir } from '../ir/types.ts';
+import { textOf } from '../ir/text.ts';
+import { savedTexts } from './extra-windows.ts';
 import { cppString } from './escape.ts';
 import { choiceTable } from './choices.ts';
 import { numberTables } from './numbers.ts';
@@ -50,7 +52,7 @@ const indices = (name: string, list: { i: number }[]): string => (list.length > 
 // The flags a window can reach, by their place: what anything in its tree or its handlers names, what the ones computed
 // there are made of, the whole of a choice, and those that storing acts on. Naming one too many only keeps it.
 function reached(ir: Ir): Set<number> {
-  const flags = ir.flags!;
+  const flags = ir.flags ?? [];
   const named = new Set<string>();
   const read = (value: unknown): void => {
     if (typeof value === 'string') named.add(value);
@@ -67,8 +69,13 @@ function reached(ir: Ir): Set<number> {
 }
 
 export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; menu?: { checks: boolean; radios: boolean }; held: boolean; drafting?: boolean; shared: boolean; tabled?: boolean; idOf: (widget: Widget) => string }): FlagCode {
-  const flags = ir.flags!;
+  const flags = ir.flags ?? [];
   const tabled = options.tabled === true;
+  const n = flags.length;
+  // The stored texts of the window (runtime/win_texts.hpp): g_text numbers them.
+  const texts = savedTexts(ir, ir.root);
+  const t = texts.length;
+  const textName = (i: number): string => wide(texts[i].save!);
   // A window of an app with others reads and writes only what it reaches. One that reaches nothing stored still saves,
   // for the language it keeps as a draft: it has the whole list.
   const stored = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
@@ -86,46 +93,46 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
   const list = ({ name, control, node }: Widget): string => `h[${control}], of_${name}, ${node.options!.length}`;
   const radios = controls.some((widget) => widget.node.kind === 'radio');
   const chooses = radios || options.menu?.radios === true || picks.length > 0 || chosen.length > 0;
-  const shared = options.shared && saved.length > 0;
+  const stores = saved.length > 0 || t > 0;
+  const shared = options.shared && stores;
   // unsaved() is off where changes are stored at once.
   const waiting = options.held ? flags.findIndex((flag) => flag.unsaved) : -1;
 
   const autostarts = flags.map((flag, i) => (flag.autostart ? `  set_autostart(${wide(options.appId)}, g_flags[${i}]);\n` : '')).join('');
   const held = saved.filter(({ flag }) => !flag.number);
+  const loadTexts = texts.map((_, i) => `  load_text(kValues, ${textName(i)}, g_text[${i}]);\n`).join('');
+  const keepTexts = texts.map((_, i) => `  keep_text(kValues, ${textName(i)}, g_text[${i}]);\n`).join('');
   const values = `constexpr wchar_t kValues[] = ${wide(`Software\\${options.appId}\\values`)};\n`;
   const call = (list: { i: number }[], text: string): string => (list.length > 0 ? `  ${text};\n` : '');
   const tabledStorage = (): string => `${values}${indices('kPlain', plain)}${indices('kChosen', chosen)}${indices('kNumbered', numbers)}${shared && waiting >= 0 ? indices('kHeld', held) : ''}
 void load_flags() {
-${call(plain, `load_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `load_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, choose_flag)`)}${call(numbers, `load_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_min, g_max, g_number)`)}}
+${call(plain, `load_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `load_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, choose_flag)`)}${call(numbers, `load_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_min, g_max, g_number)`)}${loadTexts}}
 
 void save_flags() {
-${call(plain, `keep_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `keep_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, g_flags)`)}${call(numbers, `keep_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_number)`)}${autostarts}}
+${call(plain, `keep_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `keep_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, g_flags)`)}${call(numbers, `keep_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_number)`)}${keepTexts}${autostarts}}
 `;
-  const storage = saved.length === 0 ? '' : tabled ? tabledStorage() : `${values}
+  const storage = !stores ? '' : tabled ? tabledStorage() : `${values}
 void load_flags() {
-${plain.map(({ i, name }) => `  load_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (kept_value(kValues, ${name}, ${wide(flag.choice!.value)})) choose_flag(${i});\n`).join('')}${numbers.map(({ i, name }) => `  load_number(kValues, ${name}, g_min[${i}], g_max[${i}], g_number[${i}]);\n`).join('')}}
+${plain.map(({ i, name }) => `  load_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (kept_value(kValues, ${name}, ${wide(flag.choice!.value)})) choose_flag(${i});\n`).join('')}${numbers.map(({ i, name }) => `  load_number(kValues, ${name}, g_min[${i}], g_max[${i}], g_number[${i}]);\n`).join('')}${loadTexts}}
 
 void save_flags() {
-${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}${autostarts}}
+${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}${keepTexts}${autostarts}}
 `;
 
   // Each window has its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
   // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
-  const n = flags.length;
-  const each = (body: string[]): string => `  for (int i = 0; i < ${n}; ++i) {\n${body.map((line) => `    ${line}\n`).join('')}  }\n`;
+  const each = (body: string[], count = n): string => (count === 0 ? '' : `  for (int i = 0; i < ${count}; ++i) {\n${body.map((line) => `    ${line}\n`).join('')}  }\n`);
   const counted = numbers.length > 0;
-  const sharing = !shared ? '' : `bool g_base[${n}];
-${counted ? `long g_base_number[${n}];\n` : ''}
+  const sharing = !shared ? '' : `${n > 0 ? `bool g_base[${n}];\n` : ''}${t > 0 ? `std::string g_base_text[${t}];\n` : ''}${counted ? `long g_base_number[${n}];\n` : ''}
 void keep_base() {
-${each(['g_base[i] = g_flags[i];', ...(counted ? ['g_base_number[i] = g_number[i];'] : [])])}}
+${each(['g_base[i] = g_flags[i];', ...(counted ? ['g_base_number[i] = g_number[i];'] : [])])}${each(['g_base_text[i] = g_text[i];'], t)}}
 
 void refresh_saved() {
-  bool mine[${n}], before[${n}];
-${counted ? `  long typed[${n}], old[${n}];\n` : ''}${each(['mine[i] = g_flags[i];', 'g_flags[i] = before[i] = g_base[i];', ...(counted ? ['typed[i] = g_number[i];', 'g_number[i] = old[i] = g_base_number[i];'] : [])])}  load_flags();
+${n > 0 ? `  bool mine[${n}], before[${n}];\n` : ''}${t > 0 ? `  std::string mine_text[${t}], before_text[${t}];\n` : ''}${counted ? `  long typed[${n}], old[${n}];\n` : ''}${each(['mine[i] = g_flags[i];', 'g_flags[i] = before[i] = g_base[i];', ...(counted ? ['typed[i] = g_number[i];', 'g_number[i] = old[i] = g_base_number[i];'] : [])])}${each(['mine_text[i] = g_text[i];', 'g_text[i] = before_text[i] = g_base_text[i];'], t)}  load_flags();
   keep_base();
-${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (typed[i] != old[i]) g_number[i] = typed[i];'] : [])])}${chooses ? each(['if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);']) : ''}}
+${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (typed[i] != old[i]) g_number[i] = typed[i];'] : [])])}${each(['if (mine_text[i] != before_text[i]) g_text[i] = mine_text[i];'], t)}${chooses ? each(['if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);']) : ''}}
 
-void save_and_tell() {
+[[maybe_unused]] void save_and_tell() {
   refresh_saved();
   save_flags();
   keep_base();
@@ -147,6 +154,16 @@ void save_and_tell() {
     lines.push(`g_flags[${i}] = ${value};`);
   });
   const live = controls.filter((widget) => !widget.gone);
+  const shownTexts = live.flatMap((widget) => {
+    const { node, control } = widget;
+    const at = (id: string | undefined): number => texts.findIndex((text) => text.id === id);
+    const entry = (id: string | undefined, how: string): string[] => (at(id) < 0 ? [] : [`{${control}, ${at(id)}, ${how}}`]);
+    if (node.kind === 'input') return entry(node.value, isMultiline(widget) ? 'kShownLines' : 'kShownField');
+    const bound = (value: typeof node.content): string | undefined => (value?.kind === 'state' ? value.state : undefined);
+    if (isRow(widget)) return [...entry(bound(node.content), 'kShownRow'), ...entry(bound(node.count), 'kShownCount')];
+    return entry(bound(node.content), 'kShownLabel');
+  });
+  if (shownTexts.length > 0) lines.push(`if (show_saved(h, kShown, ${shownTexts.length}, g_text, g_typing)) layout();`);
   if (tabled) {
     const checks = live.filter(isToggle).map(({ node, control }) => `{${control}, ${flagIndex(ir, node.checked!)}}`);
     if (checks.length > 0) lines.push(`static constexpr Shows checks[] = {${checks.join(', ')}};`, 'for (const Shows& check : checks) SendMessageW(h[check.control], BM_SETCHECK, g_flags[check.flag], 0);');
@@ -212,9 +229,10 @@ void take_number(int flag, HWND field) {
     : fields.map((widget) => { const at = flagIndex(ir, widget.node.number!); return flags[at].save === undefined ? '' : `  {\n    long typed = 0;\n    if ((number_in(h[${widget.control}], ${at}, &typed) ? typed : g_number[${at}]) != g_base_number[${at}]) return true;\n  }\n`; }).join('');
   const compared = !shared || kept.length === 0 ? '' : tabled ? '  for (const unsigned short i : kHeld)\n    if (g_flags[i] != g_base[i]) return true;\n' : '';
   const unkept = shared && tabled && fields.some((widget) => flags[flagIndex(ir, widget.node.number!)].save === undefined);
+  const retyped = shared && t > 0 ? `  for (int i = 0; i < ${t}; ++i)\n    if (g_text[i] != g_base_text[i]) return true;\n` : '';
   const answer = tabled ? (options.drafting ? 'g_picked != g_before' : 'false') : `${(shared && kept.join(' || ')) || 'false'}${options.drafting ? ' || g_picked != g_before' : ''}`;
   const differs = waiting < 0 ? [] : [`${unkept ? `constexpr bool g_kept[] = {${flags.map((flag) => flag.save !== undefined).join(', ')}};\n` : ''}bool differs() {
-${typed}${compared}  return ${answer};
+${typed}${compared}${retyped}  return ${answer};
 }
 `];
   const changes = toggles.length > 0 || picks.length > 0 || fields.length > 0 || options.menu?.checks === true;
@@ -227,7 +245,16 @@ ${typed}${compared}  return ${answer};
     '  flags_changed();',
     '}',
   ])];
-  const functions = [...(fieldTable ? [fieldTable] : []), ...shown, ...differs, fn('void sync_flags()', lines), ...(changes ? [fn('void flags_changed()', after)] : []), ...toggled, ...taking].join('\n');
+  // A stored text has one way in: typing, set_state() and the file dialogs.
+  const keep = options.held ? [] : [shared ? 'save_and_tell();' : 'save_flags();'];
+  const ways = t === 0 ? [] : [
+    fn('void text_set(int at, const std::string& value)', ['if (g_text[at] == value) return;', 'g_text[at] = value;', 'sync_flags();', ...keep]),
+  ];
+  const typing = live.some((widget) => widget.node.kind === 'input' && texts.some((text) => text.id === widget.node.value))
+    ? [fn('void text_typed(int at, HWND field, bool lines)', ['g_typing = field;', 'text_set(at, field_text(field, lines));', 'g_typing = nullptr;'])]
+    : [];
+  const shownTable = shownTexts.length > 0 ? [`constexpr TextShown kShown[] = {${shownTexts.join(', ')}};\n`] : [];
+  const functions = [...(fieldTable ? [fieldTable] : []), ...shown, ...differs, ...shownTable, fn('void sync_flags()', lines), ...(changes ? [fn('void flags_changed()', after)] : []), ...ways, ...typing, ...toggled, ...taking].join('\n');
 
   const cases = (byTable ? [] : toggles).map((widget) => {
     const index = flagIndex(ir, widget.node.checked!);
@@ -249,13 +276,16 @@ ${typed}${compared}  return ${answer};
     commands: byTable ? ['if (lparam && HIWORD(wparam) == BN_CLICKED) toggled(LOWORD(wparam));'] : [],
     saves: shared,
     // Back to where each state starts, then what is stored: what was not saved is gone.
-    reload: [...(tabled ? [`static constexpr bool kInitial[] = {${flags.map((flag) => flag.initial).join(', ')}};`, 'memcpy(g_flags, kInitial, sizeof(kInitial));'] : []), ...flags.flatMap((flag, i) => [...(tabled ? [] : [`g_flags[${i}] = ${flag.initial};`]), ...(fields.length > 0 && flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]), ...(saved.length > 0 ? ['load_flags();'] : []), ...(shared ? ['keep_base();'] : []), 'sync_flags();'],
-    globals: `bool g_flags[${flags.length}] = {${flags.map((flag) => flag.initial).join(', ')}};`,
+    reload: [...texts.map((state, i) => `g_text[${i}] = ${cppString(textOf(state.initial))};`), ...(tabled && n > 0 ? [`static constexpr bool kInitial[] = {${flags.map((flag) => flag.initial).join(', ')}};`, 'memcpy(g_flags, kInitial, sizeof(kInitial));'] : []), ...flags.flatMap((flag, i) => [...(tabled ? [] : [`g_flags[${i}] = ${flag.initial};`]), ...(fields.length > 0 && flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]), ...(stores ? ['load_flags();'] : []), ...(shared ? ['keep_base();'] : []), 'sync_flags();'],
+    globals: [
+      ...(n > 0 ? [`bool g_flags[${n}] = {${flags.map((flag) => flag.initial).join(', ')}};`] : []),
+      ...(t > 0 ? [`std::string g_text[${t}] = {${texts.map((state) => cppString(textOf(state.initial))).join(', ')}};`, 'HWND g_typing;  // the field being typed in'] : []),
+    ].join('\n'),
     // choose_flag() only where something calls it: the compiler warns about a function that nothing does.
     storage: (fields.length > 0 ? numberTables(ir) : '') + (chooses ? choiceTable(ir) : '') + tables + storage + sharing,
     functions,
     starts: [
-      ...(saved.length > 0 ? ['load_flags();'] : []),
+      ...(stores ? ['load_flags();'] : []),
       ...(shared ? ['keep_base();', `forge_app::add_saved_hook([] {\n    refresh_saved();\n    sync_flags();${options.shows ? '\n    layout();' : ''}\n  });`] : []),
       'sync_flags();',
     ],

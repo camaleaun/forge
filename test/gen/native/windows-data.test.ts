@@ -1,4 +1,4 @@
-// The tables of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
+// The tables and stored texts of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { ROOT } from '../helpers.ts';
-import { tableIr } from '../windows-data-app.ts';
+import { tableIr, textsIr } from '../windows-data-app.ts';
 import { bundledArabic } from './rtl-irs.ts';
 
 const hasCmake = spawnSync('cmake', ['--version']).status === 0;
@@ -73,6 +73,10 @@ const BODY = `<table group={picked} contextMenu={<menu><item enabled={is(picked,
 <table><column width={120}>Other</column><row cells={['x']} /></table>
 <button enabled={not(is(picked, 'none'))} onClick={() => saveSettings()}>Remove</button>
 <text visible={is(picked, 'b')}>The second</text>`;
+// A stored text in a field and in a label, in the app's window and in another one that waits to be saved.
+const TEXTS = `<input value={dir} /><text>{dir}</text><button onClick={() => dir.set('D:\\\\set')}>Set</button>`;
+const WAITS = `<input value={dir} /><button enabled={unsaved()} onClick={() => saveSettings()}>Apply</button>`;
+const stored = () => spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}\\values`, '/v', 'dataDir'], { encoding: 'utf8' }).stdout.replace(/\s+$/, '').split('REG_SZ').at(-1)!.trim();
 const CSS = 'window { width: 260px; height: 340px; padding: 8px; gap: 6px; }';
 
 describe('given the tables of a Windows app', { skip }, () => {
@@ -91,6 +95,9 @@ describe('given the tables of a Windows app', { skip }, () => {
       ['light', build('list-light', light)],
       ['rtl', build('list-rtl', await main(), { i18n: bundledArabic(), windowsTables: true })],
       ['window', build('list-window', await tableIr(BODY, { window: true, css: CSS }))],
+      ['texts', build('texts', await textsIr(TEXTS, { css: CSS }))],
+      ['texts-rtl', build('texts-rtl', await textsIr(TEXTS.replace("'D:\\\\set'", "__('Name')"), { css: CSS }), { i18n: bundledArabic(), windowsTables: true })],
+      ['waits', build('waits', await textsIr(WAITS, { window: true, css: CSS }))],
     ];
     for (const [name, binary] of builds) made[name] = await binary;
   });
@@ -129,6 +136,44 @@ describe('given the tables of a Windows app', { skip }, () => {
       app.stop();
     });
   }
+
+  for (const how of ['texts', 'texts-rtl']) {
+    it(`when a stored text is typed or set (${how}), then it is shown and stored at once`, async () => {
+      spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+      let app = open(made[how]);
+      const shown = async (...commands: string[]) => controls(await app.drive(...commands, 'wait', '200', 'dump')).filter((c) => c.type === 'Edit' || c.type === 'Static').map((c) => c.text);
+      assert.deepEqual(await shown('wait', '300'), ['C:\\Downloads', 'C:\\Downloads']);
+      assert.deepEqual(await shown('fill', '0', 'E:\\typed'), ['E:\\typed', 'E:\\typed']);
+      assert.equal(stored(), 'E:\\typed');
+      if (how === 'texts') {
+        assert.deepEqual(await shown('click', 'Set'), ['D:\\set', 'D:\\set']);
+        assert.equal(stored(), 'D:\\set');
+      }
+      app.stop();
+      const kept = stored();
+      app = open(made[how]);
+      assert.deepEqual(await shown('wait', '300'), [kept, kept]);
+      app.stop();
+    });
+  }
+
+  it('when a window holds a stored text back, then only saving stores it', async () => {
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+    const app = open(made.waits);
+    const now = async (...commands: string[]) => {
+      const all = controls(await app.drive('title', 'W', ...commands, 'wait', '200', 'dump'));
+      return [all.find((c) => c.type === 'Edit')!.text, all.find((c) => c.type === 'Button')!.state.split('+')[0]];
+    };
+    await app.drive('wait', '300', 'click', 'O', 'wait', '300');
+    assert.deepEqual(await now('fill', '0', 'E:\\held'), ['E:\\held', 'on']);
+    assert.equal(stored(), '');
+    // Closed without saving: what was typed is gone.
+    await app.drive('title', 'W', 'close', 'title', 'M', 'click', 'O', 'wait', '300');
+    assert.deepEqual(await now(), ['C:\\Downloads', 'off']);
+    assert.deepEqual(await now('fill', '0', 'E:\\held', 'click', 'Apply'), ['E:\\held', 'off']);
+    assert.equal(stored(), 'E:\\held');
+    app.stop();
+  });
 
   it('when the window of a table is closed and opened again, then it starts as at first', async () => {
     const app = open(made.window, { FORGE_APPEARANCE: 'light' });
