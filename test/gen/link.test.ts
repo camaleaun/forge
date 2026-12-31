@@ -55,3 +55,12 @@ describe('given a <link>', () => {
     assert.match(renderPage(linkIr()), /<a id="link" href="https:\/\/example\.com\/" target="_blank" rel="noopener noreferrer"[^>]*>Project page<\/a>/);
   });
 });
+
+describe('given a <link> under a paragraph, on macOS', () => {
+  it('when the app is generated, then its words start where the text above starts (a button keeps 2 pt aside)', () => {
+    const text = source('macos');
+    assert.match(text, /@interface ForgeLink : NSButton/);
+    assert.match(text, /NSButton\* w_\w+ = \[\[ForgeLink alloc\] init\];/);
+    assert.match(text, /alignmentRectInsets/);
+  });
+});

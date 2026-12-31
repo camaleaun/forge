@@ -16,7 +16,7 @@ const INDENT = '    ';
 type Axis = { horizontal: boolean };
 
 // '#rrggbbaa' -> an sRGB NSColor expression.
-const MAC_COLORS: Record<string, string> = { window: 'windowBackgroundColor', field: 'textBackgroundColor', text: 'labelColor', 'muted-text': 'secondaryLabelColor', line: 'separatorColor' };
+const MAC_COLORS: Record<string, string> = { window: 'windowBackgroundColor', text: 'labelColor', 'muted-text': 'secondaryLabelColor', line: 'separatorColor' };
 const isSystem = (color: string | undefined): boolean => color?.startsWith('system:') === true;
 
 // A layer keeps the color it was given; this box asks for its system color again when the theme changes.
@@ -36,10 +36,30 @@ const SYSTEM_BOX = `@interface ForgeBox : NSStackView
 }
 @end
 `;
+// macOS answers windowBackgroundColor and textBackgroundColor with one and the same color, so a band of `field`
+// on the window would not be seen: it is given here as a gray, a step away from the window in light and in dark.
+const MAC_SHADES: Record<string, string> = { field: 'forge_shade(0.95, 0.17)' };
+const SHADE = `static NSColor* forge_shade(CGFloat light, CGFloat dark) {
+  return [NSColor colorWithName:nil
+                dynamicProvider:^NSColor*(NSAppearance* appearance) {
+                  NSAppearanceName name = [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
+                  return [NSColor colorWithWhite:[name isEqualToString:NSAppearanceNameDarkAqua] ? dark : light alpha:1];
+                }];
+}
+`;
+// A button keeps 2 pt beside its words even without a border: a link lines up by its words, like the text around it.
+const LINK_BOX = `@interface ForgeLink : NSButton
+@end
+@implementation ForgeLink
+- (NSEdgeInsets)alignmentRectInsets {
+  return NSEdgeInsetsMake(0, 2, 0, 2);
+}
+@end
+`;
 const systemBackground = (node: LayoutNode): boolean => isSystem(node.paint.background) || (node.variants ?? []).some((variant) => isSystem(variant.set.background));
 
 function colorExpr(hex: string): string {
-  if (isSystem(hex)) return `[NSColor ${MAC_COLORS[hex.slice(7)]}]`;
+  if (isSystem(hex)) return MAC_SHADES[hex.slice(7)] ?? `[NSColor ${MAC_COLORS[hex.slice(7)]}]`;
   const channel = (offset: number) => Number((parseInt(hex.slice(offset, offset + 2), 16) / 255).toFixed(4));
   const [r, g, b, a] = [1, 3, 5, 7].map(channel);
   return `[NSColor colorWithSRGBRed:${r} green:${g} blue:${b} alpha:${a}]`;
@@ -367,7 +387,7 @@ class Emitter {
     const v = `w_${node.id}`;
     const tag = this.buttonHandlers.length;
     this.buttonHandlers.push(node.handler);
-    this.emit(`NSButton* ${v} = [[NSButton alloc] init];`);
+    this.emit(`NSButton* ${v} = [[${node.link !== undefined ? 'ForgeLink' : 'NSButton'} alloc] init];`);
     if (node.link !== undefined) this.emit(`[${v} setBordered:NO];`, `[${v} setContentTintColor:[NSColor linkColor]];`);
     this.emit(`[${v} setBezelStyle:NSBezelStyleRounded];`);
     this.font(node, v);
@@ -627,8 +647,10 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   if (emitter.rtl) emitter.mirror('forge_rtl::menu([NSApp mainMenu], rtl);');
   const applied = emitter.variantLines.length === 0 && !emitter.rtl ? ui : withVariants(ui, emitter);
   const mirrored = emitter.rtl ? withMirroring(applied) : applied;
-  const source = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
-  const flagged = ir.flags ? withFlags(source, ir) : source;
+  const boxed = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
+  const source = boxed.includes('forge_shade(') ? boxed.replace('@interface ForgeTarget', `${SHADE}\n@interface ForgeTarget`) : boxed;
+  const linked = source.includes('[[ForgeLink alloc]') ? source.replace('@interface ForgeTarget', `${LINK_BOX}\n@interface ForgeTarget`) : source;
+  const flagged = ir.flags ? withFlags(linked, ir) : linked;
   const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
