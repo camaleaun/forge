@@ -207,6 +207,7 @@ describe('given an app whose screens drive the installation', { skip }, () => {
   it('when no administrator comes, then the screen says so, nothing is stored and it can be asked again; the shield shows', async () => {
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);  // the settings that an earlier removal kept
     const app = await limited(files['0.2.0']);
+    if (env.FORGE_SHOTS) mkdirSync(env.FORGE_SHOTS, { recursive: true });
     if (env.FORGE_SHOTS) drive(app.pid, 'wait', '500', 'shot', join(env.FORGE_SHOTS, 'installer-shield.bmp'));
     for (let time = 0; time < 2; time++) {
       await declined(() => later(app.pid, 'click', 'Install'));
