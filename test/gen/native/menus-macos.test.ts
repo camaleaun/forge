@@ -86,6 +86,10 @@ describe('given a tray app with a one-colour tray icon on macOS, running', { ski
   it('when it opens, then the status item shows that drawing as a template, sharp on a Retina screen', () => {
     assert.deepEqual(drive(binary, dir, 'trayimage'), ['trayimage 1 18x18 18 36']);
   });
+  // A menu popped up by hand in the button lands above the screen, with a scroll arrow in place of its first item.
+  it('when it is right clicked, then the status item opens its menu as the system does, and lets it go after', () => {
+    assert.deepEqual(drive(binary, dir, 'trayrightclick'), ['opened Show', 'held 1', 'after 0']);
+  });
 });
 
 for (const [how, i18n] of [['', undefined], [', with a language pack', helloI18nOptions()]] as const) describe(`given a generated macOS app with menus${how}, running in a real window`, { skip: !canRun && 'needs macOS with clang++' }, () => {
