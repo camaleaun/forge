@@ -14,7 +14,7 @@ export const PIECES: Record<string, readonly Piece[]> = {
   linux: ['radio-row', 'derived-state', 'select-group', 'scroll', 'multiline-input', 'menubar', 'context-menu', 'table', 'choose-path', 'saved-text', 'tray'],
 
   // Win32, src/gen/windows*.ts
-  windows: ['radio-row', 'select-group', 'derived-state', 'multiline-input', 'scroll', 'menubar', 'context-menu', 'tray', 'table', 'saved-text', 'choose-path'],
+  windows: ['radio-row', 'select-group', 'derived-state', 'multiline-input', 'scroll', 'menubar', 'context-menu', 'tray', 'table', 'saved-text', 'choose-path', 'program-rows', 'program-values', 'when'],
 };
 
 export function checkPieces(ir: Ir, target: string, have: readonly Piece[] = PIECES[target] ?? []): void {

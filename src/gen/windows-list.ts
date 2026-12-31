@@ -17,6 +17,7 @@ export type List = {
   globals: string[];
   make: string;         // for WM_CREATE
   fill?: string;        // in an app with language packs: its texts in the language in use
+  rows?: string;        // what the program gives it (gen/program.ts)
 };
 
 // A title or a cell as runtime/win_list.hpp reads it with language packs: {message or -1, count, the arguments}.
@@ -40,6 +41,7 @@ export function listsOf(ir: Ir, controls: readonly Widget[], translated: boolean
       ? `constexpr TableWords ${what}_${name}[] = {${values.map((value) => words(ir, value)).join(', ')}};`
       : `constexpr const wchar_t* ${what}_${name}[] = {${values.map((value) => wide(textOf(value))).join(', ')}};`;
     const titles = `titles_${name}`;
+    const given = table.program === undefined ? undefined : `forge_app::rows_${widget.node.id}`;
     const data = cells.length > 0 ? `cells_${name}` : 'nullptr';
     return {
       control,
@@ -49,11 +51,12 @@ export function listsOf(ir: Ir, controls: readonly Widget[], translated: boolean
       globals: [
         `constexpr TableColumn columns_${name}[] = {${table.columns.map((column) => `{${column.width}, ${column.align ? ALIGN[column.align] : 'LVCFMT_LEFT'}}`).join(', ')}};`,
         ...(flags.length > 0 ? [`constexpr TableFlag flags_${name}[] = {${flags.map(({ flag, row }) => `{${flag}, ${row}}`).join(', ')}};`] : []),
-        `Table table_${name} = {columns_${name}, ${flags.length > 0 ? `flags_${name}` : 'nullptr'}, ${table.columns.length}, ${table.rows.length}, ${flags.length}, ${picked}, ${table.group !== undefined}};`,
+        `Table table_${name} = {columns_${name}, ${flags.length > 0 ? `flags_${name}` : 'nullptr'}, ${table.columns.length}, ${table.rows.length}, ${flags.length}, ${picked}, ${table.group !== undefined || given !== undefined}${given === undefined ? '' : `, &${given}`}};`,
         array('titles', table.columns.map((column) => column.title)),
         ...(cells.length > 0 ? [array('cells', cells)] : []),
       ],
       make: `make_list(h[${control}], table_${name}, ${flags.length > 0 ? 'g_flags, table_picked' : 'nullptr, nullptr'}, ${translated ? 'nullptr, nullptr' : `${titles}, ${data}`});`,
+      ...(given === undefined ? {} : { rows: given }),
       ...(translated ? { fill: `fill_list<Text>(h[${control}], table_${name}, ${titles}, ${data});` } : {}),
     };
   });
