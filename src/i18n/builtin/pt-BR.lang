@@ -4,3 +4,13 @@ Show this help	Mostra esta ajuda
 Language	Idioma
 Auto (system language)	Automático (idioma do sistema)
  (offline)	 (sem conexão)
+# "forge": { "uninstall": true }
+Uninstall %s…	Desinstalar o %s…
+Remove %s?	Remover o %s?
+Also delete the settings and the downloaded languages	Apagar também as configurações e os idiomas baixados
+Remove	Remover
+Cancel	Cancelar
+%s is running from a disk image or from a temporary copy. Move it to the Applications folder, open it from there and try again.	O %s está rodando de uma imagem de disco ou de uma cópia temporária. Mova-o para a pasta Aplicativos, abra-o de lá e tente de novo.
+You do not have permission to move %s to the Trash. Nothing was removed.	Você não tem permissão para mover o %s para o Lixo. Nada foi removido.
+%s could not be moved to the Trash. Drag it there from the Finder.	Não foi possível mover o %s para o Lixo. Arraste-o para lá no Finder.
+OK	OK

@@ -30,6 +30,19 @@ export type Catalog = { locales: { tag: string; file: LangFile }[]; errors: stri
 // Texts of the interface that forge adds by itself (the Language menu). forge translates them (builtin.ts); an app may do it in its own words.
 export const RUNTIME_TEXTS: ReadonlySet<string> = new Set(['Language', 'Auto (system language)', ' (offline)']);
 
+// The texts of "forge": { "uninstall": true }: only the packs of an app that has it carry them.
+export const UNINSTALL_TEXTS: ReadonlySet<string> = new Set([
+  'Uninstall %s…',
+  'Remove %s?',
+  'Also delete the settings and the downloaded languages',
+  'Remove',
+  'Cancel',
+  '%s is running from a disk image or from a temporary copy. Move it to the Applications folder, open it from there and try again.',
+  'You do not have permission to move %s to the Trash. Nothing was removed.',
+  '%s could not be moved to the Trash. Drag it there from the Finder.',
+  'OK',
+]);
+
 const key = (context: string | undefined, text: string): string => `${context ?? ''}\0${text}`;
 
 function placeholders(text: string): { raw: string[]; keys: string[] } {
@@ -81,7 +94,7 @@ function checkEntry(name: string, tag: string, nplurals: number, e: LangEntry, p
   }
 }
 
-export function loadCatalog(files: { name: string; text: string }[], opts?: { appPhrases?: AppPhrase[] }): Catalog {
+export function loadCatalog(files: { name: string; text: string }[], opts?: { appPhrases?: AppPhrase[]; ownWords?: ReadonlySet<string> }): Catalog {
   const errors: string[] = [];
   const warnings: string[] = [];
   const found = new Map<string, { name: string; file: LangFile }>();
@@ -135,7 +148,7 @@ export function loadCatalog(files: { name: string; text: string }[], opts?: { ap
         }
       }
       for (const e of file.entries) {
-        if (!phraseByKey.has(key(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text)) {
+        if (!phraseByKey.has(key(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text) && !opts?.ownWords?.has(e.text)) {
           warnings.push(`${name}:${e.line}: orphan "${e.text}" (the app no longer uses it)`);
         }
       }

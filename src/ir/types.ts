@@ -114,7 +114,7 @@ export type Opens = { scheme: string } | { extension: string; type: string; name
 export type Ir = {
   irVersion: 2;
   // displayName is what people read ("fTorrent"); name stays the technical one (program, files, folders).
-  app: { name: string; version: string; icon?: string; displayName?: string; install?: false; darkMode?: false; firewall?: true; standardUser?: 'run' | 'per-user'; opens?: Opens[]; compress?: 'upx' | 'xz' | 'lzms' };
+  app: { name: string; version: string; icon?: string; displayName?: string; install?: false; darkMode?: false; firewall?: true; standardUser?: 'run' | 'per-user'; opens?: Opens[]; compress?: 'upx' | 'xz' | 'lzms'; uninstall?: true };
   root: Node;
   // export const setup: the app's own first-run screens, a second <window> with <steps>. Absent when it has none.
   setup?: Node;

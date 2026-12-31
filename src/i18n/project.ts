@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import type { Ir } from '../ir/types.ts';
 import { projectPaths } from '../project/paths.ts';
 import { builtinEntries } from './builtin.ts';
-import { RUNTIME_TEXTS, loadCatalog } from './catalog.ts';
+import { RUNTIME_TEXTS, UNINSTALL_TEXTS, loadCatalog } from './catalog.ts';
 import type { Catalog } from './catalog.ts';
 import { MAX_LANG_BYTES, decodeUtf8, encodeLang, escapeField, escapeKey } from './lang.ts';
 
@@ -92,10 +92,12 @@ function readLangFiles(projectDir: string): { files: { name: string; text: strin
   return { files, errors };
 }
 
+const featureTexts = (ir: Ir): ReadonlySet<string> | undefined => (ir.app.uninstall ? UNINSTALL_TEXTS : undefined);
+
 // `phrases` is every phrase of the app over all targets (see project/messages.ts); it defaults to the IR's own.
 function catalogOf(projectDir: string, ir: Ir, phrases: Ir['messages'] = ir.messages): { catalog: Catalog; errors: string[] } {
   const read = readLangFiles(projectDir);
-  const catalog = loadCatalog(read.files, { appPhrases: phrases });
+  const catalog = loadCatalog(read.files, { appPhrases: phrases, ownWords: featureTexts(ir) });
   return { catalog, errors: [...read.errors, ...catalog.errors] };
 }
 
@@ -109,7 +111,7 @@ export function loadProjectI18n(projectDir: string, ir: Ir, pkg: PackageInfo, ph
     try {
       // forge's own texts (--help) come translated; anything the translator wrote wins.
       const written = new Set(file.entries.map((e) => `${e.context ?? ''}\0${e.text}`));
-      const own = builtinEntries(tag).filter((e) => !written.has(`${e.context ?? ''}\0${e.text}`));
+      const own = builtinEntries(tag, featureTexts(ir)).filter((e) => !written.has(`${e.context ?? ''}\0${e.text}`));
       const text = encodeLang({ tag, app: pkg.name, version: pkg.version, entries: [...file.entries, ...own] });
       const bytes = Buffer.from(text, 'utf8');
       packs.push({ tag, file: `${pkg.name}-${pkg.version}-${tag}.lang`, text, sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length });
@@ -163,7 +165,7 @@ export function checkProjectI18n(projectDir: string, ir: Ir, appPhrases: Ir['mes
       translated: appPhrases.filter((m) => translated.has(keyOf(m.context, m.text))).length,
       total: appPhrases.length,
       missing: appPhrases.filter((m) => !translated.has(keyOf(m.context, m.text))).map((m) => m.text),
-      orphans: file.entries.filter((e) => !phrases.has(keyOf(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text)).map((e) => e.text),
+      orphans: file.entries.filter((e) => !phrases.has(keyOf(e.context, e.text)) && !RUNTIME_TEXTS.has(e.text) && !featureTexts(ir)?.has(e.text)).map((e) => e.text),
     };
   });
   return { locales, errors };

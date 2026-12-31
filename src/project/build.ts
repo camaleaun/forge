@@ -54,6 +54,9 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
     if (settings[name] === false) built.ir.app[name] = false;
     else if (settings[name] !== undefined && settings[name] !== true) errors.push(`package.json: forge.${name} must be true or false, got ${JSON.stringify(settings[name])}`);
   }
+  // An item of the application menu that takes the app out of a Mac. Only `true` is kept.
+  if (settings.uninstall === true) built.ir.app.uninstall = true;
+  else if (settings.uninstall !== undefined && settings.uninstall !== false) errors.push(`package.json: forge.uninstall must be true or false, got ${JSON.stringify(settings.uninstall)}`);
   if (target === 'windows' && built.ir.setup && built.ir.app.install === false) errors.push('package.json: forge.install false leaves no first run on Windows: remove it or the setup export of App.tsx');
   // An inbound rule of the Windows firewall, added by an installation for all users. Only `true` is kept.
   if (settings.firewall === true) built.ir.app.firewall = true;
