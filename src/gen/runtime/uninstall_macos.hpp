@@ -39,6 +39,7 @@ enum class Answer { Cancel, Remove, RemoveAll };
 
 // Whether the bundle can go to the Trash. A mounted .dmg is a read-only volume.
 inline Block blocked(NSString* app) {
+  if (app.length == 0) return Block::Denied;  // no file system path can be made of it
   struct statfs volume;
   const bool read_only = statfs(app.fileSystemRepresentation, &volume) == 0 && (volume.f_flags & MNT_RDONLY) != 0;
   if (read_only || [app containsString:@"/AppTranslocation/"]) return Block::Disk;

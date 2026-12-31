@@ -92,6 +92,11 @@ describe('given an app to be removed from a temporary home', { skip }, () => {
     assert.deepEqual(drive('run', w.home, join(w.home, 'Applications'), ID, 'all'), ['tell denied', 'end=0']);
     assert.ok(existsSync(w.app) && existsSync(w.agent));
   });
+  it('when the program is not in its own bundle (no path to remove), then it explains and removes nothing', () => {
+    const w = world();
+    assert.deepEqual(drive('run', w.home, '', ID, 'all'), ['tell denied', 'end=0']);
+    assert.ok(existsSync(w.app) && existsSync(w.agent));
+  });
   it('when the app id is empty or a path, then it removes nothing', () => {
     for (const id of ['', '..', 'a/b']) {
       const w = world();
