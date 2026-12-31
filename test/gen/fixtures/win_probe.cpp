@@ -294,6 +294,23 @@ void press_row(int index, int row, bool right) {
 }
 
 // The system dialog the program has open: `text` goes into its field, then it is accepted or left.
+// What a dialog holds that could take the name, so a failure says which one was written to.
+void print_edits(HWND dialog) {
+  static HWND focused;
+  GUITHREADINFO info{sizeof(info)};
+  focused = GetGUIThreadInfo(GetWindowThreadProcessId(dialog, nullptr), &info) ? info.hwndFocus : nullptr;
+  EnumChildWindows(dialog, [](HWND child, LPARAM) -> BOOL {
+    char type[16] = "", parent[32] = "", text[512] = "";
+    GetClassNameA(child, type, 16);
+    if (lstrcmpiA(type, "Edit") != 0) return TRUE;
+    GetClassNameA(GetParent(child), parent, 32);
+    SendMessageA(child, WM_GETTEXT, 512, reinterpret_cast<LPARAM>(text));
+    std::printf("edit id=%d in=%s:%d visible=%d focus=%d text=%s\n", GetDlgCtrlID(child), parent,
+                GetDlgCtrlID(GetParent(child)), IsWindowVisible(child) ? 1 : 0, child == focused ? 1 : 0, text);
+    return TRUE;
+  }, 0);
+}
+
 void answer_dialog(const char* text, int button) {
   static HWND found;
   found = nullptr;
@@ -323,6 +340,7 @@ void answer_dialog(const char* text, int button) {
     }, 0);
     SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
   }
+  if (*text) print_edits(found);
   PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
   for (int left = 10000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
   std::puts(IsWindow(found) && IsWindowVisible(found) ? "dialog open" : "dialog closed");

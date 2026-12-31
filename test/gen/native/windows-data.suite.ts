@@ -208,7 +208,7 @@ describe('given the tables of a Windows app', { skip }, () => {
     app.stop();
   });
 
-  it('when a file or a folder is chosen, then it goes into the state; leaving changes nothing', async () => {
+  it('when a file or a folder is chosen, then it goes into the state; leaving changes nothing', async (t) => {
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
     const torrent = join(base, 'one.torrent');
     writeFileSync(torrent, '');
@@ -219,7 +219,11 @@ describe('given the tables of a Windows app', { skip }, () => {
     const first = await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300', 'dump');
     assert.equal(first[0], 'dialog closed');
     assert.deepEqual(texts(first), ['C:\\Downloads', 'none']);
-    assert.deepEqual(texts(await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump')), ['C:\\Downloads', long()]);
+    const chosen = await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump');
+    const said = chosen.slice(0, chosen.findIndex((line) => line.startsWith('window '))).join('\n');
+    t.diagnostic(said);
+    assert.ok(said.endsWith('dialog closed'), said);
+    assert.deepEqual(texts(chosen), ['C:\\Downloads', long()]);
     // A folder dialog accepted as it opens gives the folder it shows.
     const [folder] = texts(await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump'));
     assert.notEqual(folder, 'C:\\Downloads');
