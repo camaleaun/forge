@@ -25,7 +25,11 @@
 - (void)click:(NSStatusBarButton*)button {
   NSEvent* event = [NSApp currentEvent];
   if ([event type] == NSEventTypeRightMouseUp || ([event modifierFlags] & NSEventModifierFlagControl)) {
-    [self.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight([button bounds]) + 4) inView:button];
+    // As the system opens it, under the menu bar: the item holds the menu only meanwhile, or a left click would open
+    // it too.
+    self.item.menu = self.menu;
+    [button performClick:nil];  // returns when the menu closes
+    self.item.menu = nil;
   } else {
     [self show];
   }
