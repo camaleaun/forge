@@ -79,8 +79,8 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
   };
   // The same without an administrator: a restricted token (see the probe).
   const limited = (path: string, args: string[]) => spawnSync(probe, ['0', 'limited', path, ...args], { encoding: 'utf8', env: appEnv(), timeout: 60000 });
-  const openLimited = async (path: string) => {
-    const child = spawn(probe, ['0', 'limited', path], { stdio: ['ignore', 'pipe', 'inherit'], env: appEnv() });
+  const openLimited = async (path: string, args: string[] = []) => {
+    const child = spawn(probe, ['0', 'limited', path, ...args], { stdio: ['ignore', 'pipe', 'inherit'], env: appEnv() });
     const exit = new Promise<number | null>((resolve) => child.on('exit', resolve));
     const line = await new Promise<string>((resolve) => child.stdout.once('data', (data) => resolve(String(data))));
     const pid = /pid (\d+)/.exec(line)?.[1];
@@ -126,15 +126,19 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     ['HKCU\\Software\\Classes\\.forgetest\\OpenWithProgids', `${APP_ID}-other.torrent`],
     [`HKCU\\Software\\Classes\\${APP_ID}-other.torrent`, null],
     ['HKCU\\Software\\RegisteredApplications', `${APP_ID}-other`],
+    // An app whose id is this one and a dot more.
+    [`HKCU\\Software\\Classes\\${APP_ID}.other.torrent`, null],
+    ['HKCU\\Software\\Classes\\.forgetest\\OpenWithProgids', `${APP_ID}.other.torrent`],
   ];
   const writeAsTheApp = () => {
     for (const [key, name] of written) run('reg', ['add', key, ...(name ? ['/v', name] : ['/ve']), '/d', 'x', '/f']);
   };
   const stillWritten = () => written.map(([key, name]) => spawnSync('reg', ['query', key, ...(name ? ['/v', name] : [])]).status === 0);
-  const ONLY_THE_OTHERS = [false, false, false, false, false, false, true, true, true];
+  const ONLY_THE_OTHERS = [false, false, false, false, false, false, true, true, true, true, true];
   const forgetOthers = () => {
     spawnSync('reg', ['delete', 'HKCU\\Software\\Classes\\.forgetest', '/f']);
     spawnSync('reg', ['delete', `HKCU\\Software\\Classes\\${APP_ID}-other.torrent`, '/f']);
+    spawnSync('reg', ['delete', `HKCU\\Software\\Classes\\${APP_ID}.other.torrent`, '/f']);
     spawnSync('reg', ['delete', 'HKCU\\Software\\RegisteredApplications', '/v', `${APP_ID}-other`, '/f']);
   };
   // The question of Windows for an administrator, declined by ending the program that shows it.
@@ -260,8 +264,12 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       run(file('user', 'exe'), ['--forge-install', '--quiet', '--current-user']);
       run('reg', ['add', `HKCU\\Software\\${APP_ID}`, '/v', 'language', '/d', 'en', '/f']);
       writeAsTheApp();
+      // A link scheme may have a dot: its key is known to be of this app because it opens this program.
+      const dotted = `HKCU\\Software\\Classes\\${APP_ID}.web.thing`;
+      run('reg', ['add', `${dotted}\\shell\\open\\command`, '/ve', '/d', `"${program}" "%1"`, '/f']);
       run(program, ['--forge-uninstall', '--quiet']);
       await eventually('the folder stayed', () => !existsSync(folder));
+      assert.equal(hasKey(dotted), false);
       assert.equal(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}`]).status, 0);
       assert.deepEqual(stillWritten(), ONLY_THE_OTHERS, 'what the app wrote for this account goes, and only that');
       forgetOthers();
@@ -422,6 +430,13 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       const result = limited(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
       assert.equal(result.status, 1, result.stdout);
       assert.match(result.stderr, /administrator/);
+      nothingInstalled();
+    });
+
+    it('when they decline the administrator that --forge-install asks for, then it ends as cancelled, with nothing installed', async () => {
+      const app = await openLimited(file('1.2.0-rc.1', 'exe'), ['--forge-install']);
+      await decline();
+      assert.equal(await app.exit, 2);
       nothingInstalled();
     });
 

@@ -272,10 +272,16 @@ bool write_self(const std::wstring& path) {
 }
 
 // Keeps the downloaded file as it is while the setup runs: nobody can write, rename or delete it, so the elevated step
-// reads what the user opened. Held until the program ends.
-void hold_self() {
+// reads what the user opened. Held until the program ends. False when it cannot be held.
+bool hold_self() {
   static HANDLE held = INVALID_HANDLE_VALUE;
-  if (held == INVALID_HANDLE_VALUE) held = CreateFileW(own_path().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  // Something may be writing or moving it for a moment, such as an antivirus.
+  for (int tries = 0; held == INVALID_HANDLE_VALUE && tries < 20; ++tries) {
+    held = CreateFileW(own_path().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (held == INVALID_HANDLE_VALUE && GetLastError() != ERROR_SHARING_VIOLATION) break;
+    if (held == INVALID_HANDLE_VALUE) Sleep(100);
+  }
+  return held != INVALID_HANDLE_VALUE;
 }
 
 bool start(const std::wstring& path, const std::wstring& arguments, DWORD flags, HANDLE token = nullptr) {
@@ -504,9 +510,14 @@ DWORD put(bool start_menu, bool desktop) {
   const bool update = ours && present, copy = !same_path(own_path(), target);
   if (copy) {
     SHCreateDirectoryExW(nullptr, folder().c_str(), nullptr);
-    if (!write_self(fresh)) return last_error();
+    if (!write_self(fresh)) {
+      const DWORD error = last_error();
+      RemoveDirectoryW(folder().c_str());  // only when empty: a first install leaves nothing
+      return error;
+    }
     if (!close_program()) {
       DeleteFileW(fresh.c_str());
+      RemoveDirectoryW(folder().c_str());
       return kStillOpen;
     }
     if (!MoveFileExW(fresh.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING)) {
@@ -551,7 +562,7 @@ std::wstring reason(DWORD code) {
 
 // The elevated step for all users, from a window or a question: 0, or why not.
 DWORD install_for_all(bool start_menu, bool desktop, HWND owner) {
-  hold_self();
+  if (!hold_self()) return last_error();
   return run_elevated(std::wstring(L"--forge-elevated install") + (start_menu ? L" --start-menu" : L"") + (desktop ? L" --desktop" : L""), owner);
 }
 
@@ -560,6 +571,7 @@ int install(bool quiet) {
   const Texts& t = texts();
   hold_self();
   const DWORD code = g_all_users && !quiet ? install_for_all(true, false, nullptr) : put(true, false);
+  if (!quiet && refused(code)) return kCancelled;
   if (code != 0) return failure(t.install_failed, reason(code), quiet);
   if (!quiet) start_app();
   return 0;
@@ -589,18 +601,28 @@ void delete_registrations() {
   RegDeleteTreeW(HKEY_CURRENT_USER, (settings_key() + L"\\Capabilities").c_str());
   HKEY classes = nullptr;
   if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, KEY_READ | DELETE, &classes) != ERROR_SUCCESS) return;
+  // "<app id>.<what it opens>". With another dot it may be of an app whose id is longer: then only when it opens this
+  // program, as the key of a scheme with a dot does.
+  const auto named = [&prefix](const wchar_t* name, DWORD size) { return size > prefix.size() && same_path(std::wstring(name, prefix.size()), prefix); };
+  const auto plain = [&prefix](const wchar_t* name) { return std::wcschr(name + prefix.size(), L'.') == nullptr; };
+  const std::wstring quoted = L"\"" + program() + L"\"";
   std::vector<std::wstring> own;
   wchar_t key[256];
   for (DWORD i = 0, size = 256; RegEnumKeyExW(classes, i, key, &size, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++i, size = 256) {
-    if (size > prefix.size() && same_path(std::wstring(key, prefix.size()), prefix)) own.emplace_back(key);
+    if (named(key, size)) {
+      wchar_t command[1024] = L"";
+      DWORD length = sizeof command;
+      RegGetValueW(classes, (std::wstring(key) + L"\\shell\\open\\command").c_str(), nullptr, RRF_RT_REG_SZ, nullptr, command, &length);
+      if (plain(key) || same_path(std::wstring(command).substr(0, quoted.size()), quoted)) own.emplace_back(key);
+    }
     if (key[0] != L'.') continue;
-    // An extension: the values that offer the app for it.
+    // An extension, which has no dot of its own: the values that offer the app for it.
     HKEY offers = nullptr;
     if (RegOpenKeyExW(classes, (std::wstring(key) + L"\\OpenWithProgids").c_str(), 0, KEY_READ | KEY_SET_VALUE, &offers) != ERROR_SUCCESS) continue;
     std::vector<std::wstring> ours;
     wchar_t value[256];
     for (DWORD j = 0, length = 256; RegEnumValueW(offers, j, value, &length, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS; ++j, length = 256) {
-      if (length > prefix.size() && same_path(std::wstring(value, prefix.size()), prefix)) ours.emplace_back(value);
+      if (named(value, length) && plain(value)) ours.emplace_back(value);
     }
     for (const std::wstring& found : ours) RegDeleteValueW(offers, found.c_str());
     RegCloseKey(offers);
