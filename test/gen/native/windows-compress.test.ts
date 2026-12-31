@@ -33,6 +33,8 @@ async function eventually(what: string, check: () => boolean): Promise<void> {
 const run = (command: string, args: string[], options: SpawnSyncOptions = {}) => spawnSync(command, args, { timeout: 60000, ...options, encoding: 'utf8' });
 
 type Built = { out: string; program: string; release: string };
+// A name of its own: the other test files run at the same time, and this one installs and ends programs by name.
+const PROGRAM = 'forge-zipped';
 let base = '';
 const folderOfTests = () => (base ||= mkdtempSync(join(tmpdir(), 'forge-compress-')));
 
@@ -47,7 +49,7 @@ const configure = (source: string, out: string, extra: string[] = []) => cmake([
 
 function build(name: string, options: Partial<Ir['app']>, appId = APP_ID): Built {
   const ir = helloIr();
-  Object.assign(ir.app, options);
+  Object.assign(ir.app, options, { name: PROGRAM });
   const source = generate(name, ir, appId);
   const out = join(base, `${name} build`);
   const configured = configure(source, out, options.compress === 'upx' ? [`-DFORGE_UPX=${upx}`] : []);
@@ -263,10 +265,9 @@ const install = process.env.FORGE_INSTALL_TESTS;
 for (const method of ['lzms', 'xz', 'upx'] as const) {
   const why = skip || (install !== '1' && 'installs programs: set FORGE_INSTALL_TESTS=1') || (method === 'upx' && !upx && 'needs UPX: set FORGE_UPX');
   describe(`given an installable app built with "compress": "${method}"`, { skip: why }, () => {
-    const NAME = 'hello';
     const id = `${APP_ID}-${method}`;
-    const machine = join(process.env.ProgramFiles ?? '', NAME, `${NAME}.exe`);
-    const user = join(process.env.LOCALAPPDATA ?? '', 'Programs', NAME, `${NAME}.exe`);
+    const machine = join(process.env.ProgramFiles ?? '', PROGRAM, `${PROGRAM}.exe`);
+    const user = join(process.env.LOCALAPPDATA ?? '', 'Programs', PROGRAM, `${PROGRAM}.exe`);
     let app: Built;
     before(() => {
       folderOfTests();
@@ -302,8 +303,8 @@ for (const method of ['lzms', 'xz', 'upx'] as const) {
 // The windows of the setup and of the app, opened through the stub: the window is of the program inside it.
 describe('given the windows of an app built with "compress": "lzms"', { skip: skip || (install !== '1' && 'installs programs: set FORGE_INSTALL_TESTS=1') }, () => {
   const id = `${APP_ID}-windows`;
-  const machine = join(process.env.ProgramFiles ?? '', 'hello', 'hello.exe');
-  const user = join(process.env.LOCALAPPDATA ?? '', 'Programs', 'hello', 'hello.exe');
+  const machine = join(process.env.ProgramFiles ?? '', PROGRAM, `${PROGRAM}.exe`);
+  const user = join(process.env.LOCALAPPDATA ?? '', 'Programs', PROGRAM, `${PROGRAM}.exe`);
   const RUN = 'Run &without installing';
   let app: Built;
   let probe = '';
@@ -313,14 +314,14 @@ describe('given the windows of an app built with "compress": "lzms"', { skip: sk
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
   });
   after(() => {
-    spawnSync('taskkill', ['/f', '/fi', 'IMAGENAME eq hello*']);
+    spawnSync('taskkill', ['/f', '/fi', `IMAGENAME eq ${PROGRAM}*`]);
     for (const program of [machine, user]) if (existsSync(program)) spawnSync(program, ['--forge-uninstall', '--quiet']);
   });
 
   // The program that the stub of `pid` started.
   async function inside(pid: number | string): Promise<string> {
     let child = '';
-    await eventually('the stub started nothing', () => (child = String(run('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name LIKE 'hello%'" | ForEach-Object { $_.ProcessId }`]).stdout).trim()) !== '');
+    await eventually('the stub started nothing', () => (child = String(run('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name LIKE '${PROGRAM}%'" | ForEach-Object { $_.ProcessId }`]).stdout).trim()) !== '');
     return child;
   }
   const drive = (pid: string, ...commands: string[]) => {
@@ -340,7 +341,7 @@ describe('given the windows of an app built with "compress": "lzms"', { skip: sk
   };
 
   it('when the file is named as the app, then the app opens, with no setup', async () => {
-    const named = join(base, 'named', 'hello.exe');
+    const named = join(base, 'named', `${PROGRAM}.exe`);
     mkdirSync(dirname(named), { recursive: true });
     copyFileSync(app.release, named);
     const opened = open(named);
@@ -368,7 +369,7 @@ describe('given the windows of an app built with "compress": "lzms"', { skip: sk
     drive(pid, 'setup', 'click', '&Next', 'click', '&Install');
     assert.equal(await opened.exit, 0);
     assert.ok(readFileSync(machine).equals(readFileSync(app.program)), 'the installed program');
-    spawnSync('taskkill', ['/f', '/im', 'hello.exe']);
+    spawnSync('taskkill', ['/f', '/im', `${PROGRAM}.exe`]);
     assert.equal(run(machine, ['--forge-uninstall', '--quiet']).status, 0);
     await eventually('it stayed', () => !existsSync(machine));
     assert.deepEqual(folders(id), []);
