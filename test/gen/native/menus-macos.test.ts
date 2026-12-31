@@ -2,12 +2,12 @@
 // macOS desktop session (a window server) and clang++.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
-import { ROOT } from '../helpers.ts';
+import { helloI18nOptions, ROOT } from '../helpers.ts';
 import { APP, CSS, menusIr } from '../macos-menus-app.ts';
 
 const canRun = process.platform === 'darwin' && spawnSync('clang++', ['--version']).status === 0;
@@ -23,21 +23,24 @@ const DELETE_SHORTCUT = 'shortcut::51';
 const ENTER = 'key::36';
 const ESCAPE = 'key::53';
 const TAB = 'key::48';
+const SHIFT_TAB = 'key:s:48';
 
-describe('given a generated macOS app with menus, running in a real window', { skip: !canRun && 'needs macOS with clang++' }, () => {
+for (const [how, i18n] of [['', undefined], [', with a language pack', helloI18nOptions()]] as const) describe(`given a generated macOS app with menus${how}, running in a real window`, { skip: !canRun && 'needs macOS with clang++' }, () => {
   let dir = '';
   let binary = '';
   before(async () => {
     // The setup screens and the other window are left out: the driver runs the app's window.
     const app = APP.replace('export const setup = Setup;\n', '');
-    const ir = await menusIr(app, CSS);
+    const ir = await menusIr(app, CSS, i18n !== undefined);
     dir = mkdtempSync(join(tmpdir(), 'forge-gen-menus-'));
-    writeProjectFiles(generateProject(ir, 'macos'), dir);
-    for (const name of runtimeFilesFor(undefined, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
+    writeProjectFiles(generateProject(ir, 'macos', { i18n }), dir);
+    for (const name of runtimeFilesFor(i18n, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
     binary = join(dir, 'app');
     const result = spawnSync('clang++', [
-      '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-Wno-unused-parameter', '-I', dir,
-      join(ROOT, 'test/gen/fixtures/ui_menus_driver.mm'), join(dir, 'ui_macos.mm'), join(dir, 'ui_window_prefs.mm'), join(dir, 'actions.cpp'),
+      '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-Wno-unused-parameter', '-Wno-unused-function', ...(i18n ? ['-DFORGE_MNEMONICS'] : []), '-I', dir,  // as its CMakeLists.txt does
+      join(ROOT, 'test/gen/fixtures/ui_menus_driver.mm'),
+      // Every source of the app but its command line, which the driver takes the place of.
+      ...readdirSync(dir).filter((name) => /\.(mm|cpp)$/.test(name) && !['main.cpp', 'cli_router.cpp'].includes(name)).map((name) => join(dir, name)),
       '-framework', 'Cocoa', '-o', binary,
     ], { encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
@@ -48,13 +51,15 @@ describe('given a generated macOS app with menus, running in a real window', { s
     // Its own preferences: nothing of a run is found by the next.
     const result = spawnSync(binary, steps, { encoding: 'utf8', timeout: 30000, env: { ...process.env, CFFIXED_USER_HOME: dir } });
     assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /Exception|observer|KVO/i);
     return result.stdout.trim().split('\n');
   };
 
   it('when it opens, then the menus are there, with their marks', () => {
     const lines = run('menu');
     const titles = lines.map((line) => line.split('|')[0]);
-    assert.deepEqual(titles.filter((title) => !title.startsWith(' ')).slice(1), ['File', 'Options', 'Help']);
+    // forge's Language menu goes after the app's menus.
+    assert.deepEqual(titles.filter((title) => !title.startsWith(' ')).slice(1), ['File', 'Options', 'Help', ...(i18n ? ['Language'] : [])]);
     assert.deepEqual(titles.slice(1, 6), ['  About', '  -', titles[3], '  -', '  Exit']);
     assert.match(titles[3], /^ {2}(Preferences|Settings…)$/);  // macOS renames it since Ventura
     assert.ok(lines.includes('  Status bar|0062|1|1'), lines.join('\n'));
@@ -95,5 +100,19 @@ describe('given a generated macOS app with menus, running in a real window', { s
   });
   it('when the menu key is pressed, then the menu of what holds the focus opens', () => {
     assert.deepEqual(run('focus:button', 'key::110'), ['opened Bar']);
+  });
+  it('when a right click lands on it, then the innermost menu opens, or that of what holds it', () => {
+    assert.deepEqual(run('rightclick:Own', 'rightclick:Button 1'), ['opened Own', 'opened Bar']);
+  });
+  it('when Shift+Tab is pressed in a field of several lines, then the focus goes back to the field before it', () => {
+    assert.deepEqual(run('focus:area', SHIFT_TAB, 'focused').map((line) => line.split(' ').slice(0, 2).join(' ')), ['focused field']);
+  });
+  it('when a page that scrolls is hidden and shown again, then it still brings the focus into sight', () => {
+    const lines = run(...Array(6).fill(COMMAND_B), 'focus:area', TAB, 'focused', 'scroll');
+    assert.match(lines[0], /^focused field 1$/);
+    assert.ok(Number(lines[1].split(' ')[1]) > 0, lines[1]);
+  });
+  it('when text is typed in a field of several lines and a handler writes, then both are seen', () => {
+    assert.deepEqual(run('focus:area', ENTER, 'area', COMMAND_O, 'log'), ['area one/', 'log open']);
   });
 });

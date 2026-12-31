@@ -3,6 +3,7 @@
 //   key:MODS:CODE        a key typed (MODS: c command, s shift; CODE: the virtual key code)
 //   shortcut:MODS:CODE   the same, matched against the key equivalents
 //   offer:delete         Delete offered to the menu bar: whether it takes it
+//   rightclick:TITLE     a right click on the button of that title; the menu that opens is told and closed
 //   log                  the text of the first label, which the handlers write
 //   menu                 the menu bar: title|key|state|enabled, submenus indented
 //   focus:area|field|button|none   the first field of several lines, or of one, or a button of the group
@@ -62,7 +63,7 @@ void print_menu(NSMenu* menu, int depth) {
     }
     NSString* key = [item keyEquivalent];
     const unichar first = [key length] > 0 ? [key characterAtIndex:0] : 0;
-    NSString* title = [item submenu] && [[item title] length] == 0 ? [[item submenu] title] : [item title];
+    NSString* title = depth == 0 && [item submenu] ? [[item submenu] title] : [item title];  // the bar shows the menu's title
     std::printf("%*s%s|%04x|%d|%d\n", depth * 2, "", [title UTF8String], first, (int)[item state], (int)[item isEnabled]);
     if ([item submenu] && depth >= 0) print_menu([item submenu], depth + 1);
   }
@@ -108,6 +109,21 @@ void run(const std::string& step) {
     CGEventSetIntegerValueField(key, (CGEventField)51, window.windowNumber);
     std::printf("taken %d\n", (int)[[NSApp mainMenu] performKeyEquivalent:[NSEvent eventWithCGEvent:key]]);
     CFRelease(key);
+  } else if (step.rfind("rightclick:", 0) == 0) {
+    NSString* title = [NSString stringWithUTF8String:step.substr(11).c_str()];
+    for (NSView* view in views()) {
+      if (![view isKindOfClass:[NSButton class]] || ![[(NSButton*)view title] isEqualToString:title]) continue;
+      const NSPoint at = [view convertPoint:NSMakePoint(NSMidX([view bounds]), NSMidY([view bounds])) toView:nil];
+      [NSApp sendEvent:[NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                          location:at
+                                     modifierFlags:0
+                                         timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                      windowNumber:window.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                        clickCount:1
+                                          pressure:1]];
+    }
   } else if (step == "log") {
     std::printf("log %s\n", [[text_field(NO) stringValue] UTF8String]);
   } else if (step == "menu") {

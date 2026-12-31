@@ -14,6 +14,7 @@ const notes = state('one');
 const bar = state(true);
 const off = state(false);
 const last = state('');
+const first = state('');
 const mode = choice('a', { save: 'mode' });
 const buttons = [1, 2, 3, 4, 5, 6, 7, 8];
 function Prefs() {
@@ -57,9 +58,11 @@ export default function App() {
       </menu>
     </menubar>
     <text class="log" contextMenu={<menu><item onClick={() => log.set('context')}>Act</item></menu>}>{log}</text>
-    <view class="page">
+    <input value={first} />
+    <view class="page" visible={bar}>
       <input value={notes} lines={3} />
       <group title="More" contextMenu={<menu><item checked={bar}>Bar</item></menu>}>
+        <button contextMenu={<menu><item>Own</item></menu>}>Own</button>
         {buttons.map((n) => <button onClick={() => log.set('button')}>{'Button ' + n}</button>)}
       </group>
       <input value={last} />

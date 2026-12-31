@@ -257,11 +257,17 @@ const clipClass = (name: string): string => `@interface ForgeClip_${name} : NSCl
 - (BOOL)isFlipped {
   return YES;
 }
-- (void)viewDidMoveToWindow {
-  [super viewDidMoveToWindow];
-  [[self window] addObserver:self forKeyPath:@"firstResponder" options:0 context:nullptr];
+// A hidden page leaves the window and comes back: it is watched only while it is in one.
+- (void)viewWillMoveToWindow:(NSWindow*)window {
+  [[self window] removeObserver:self forKeyPath:@"firstResponder"];
+  [super viewWillMoveToWindow:window];
+  [window addObserver:self forKeyPath:@"firstResponder" options:0 context:nullptr];
 }
 - (void)observeValueForKeyPath:(NSString*)path ofObject:(id)window change:(NSDictionary*)change context:(void*)context {
+  if (![path isEqualToString:@"firstResponder"]) {
+    [super observeValueForKeyPath:path ofObject:window change:change context:context];
+    return;
+  }
   NSView* focus = (NSView*)[(NSWindow*)window firstResponder];
   if (![focus isKindOfClass:[NSView class]] || ![focus isDescendantOf:[self documentView]]) return;
   // Of a field that is typed in, the whole field is shown: what has the focus is the text inside it.
@@ -1194,6 +1200,11 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.node(layout, undefined);
   if (layout.menubar) emitter.menubar(layout, quitItem(ir, i18n));
+  // A view that scrolls has no size of its own: without this the window would shrink when it is hidden, and it would
+  // come back with no room. The window is never smaller than its CSS size, as when the person resizes it.
+  if (stepIds(ir).length === 0 && [...emitter.classes.keys()].some((name) => name.startsWith('ForgeClip_'))) {
+    emitter.emit(`[[[content widthAnchor] constraintGreaterThanOrEqualToConstant:${width}] setActive:YES];`, `[[[content heightAnchor] constraintGreaterThanOrEqualToConstant:${height}] setActive:YES];`);
+  }
   const cases = emitter.buttonHandlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
