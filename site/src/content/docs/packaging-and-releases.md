@@ -116,14 +116,55 @@ Tags with a hyphen (such as `v0.1.0-rc.1`) are published as pre-releases. The he
 
 ## Windows
 
-`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it shows a small wizard: the language (when the app has more than one), a welcome page and the install location, with the Start menu and desktop shortcuts as check boxes. **Just open** runs it without installing. Installing needs no administrator: it copies the program to `%LOCALAPPDATA%\Programs\<app>` or the folder that the user chose, adds it to the list of installed apps, and opens it in the chosen language. Windows removes it from that list; a check box also deletes its settings and downloaded languages. A newer file offers to update, and closes the open app first. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
+`<app>-<version>-windows-<arch>.exe` is the app itself, not a separate installer. Opened from the downloads folder, it shows a small wizard: the language (when the app has more than one), a welcome page, and a last page with where it goes, the Start menu and desktop shortcuts, and **Install**.
+
+**Install** has the shield of Windows: the app is installed for all users, in `Program Files\<app>`, with the entry in the list of installed apps and the shortcuts of everybody. Windows asks for permission only when that button is pressed, and the app that opens at the end runs without it. The folder cannot be chosen: a folder that other accounts can write to must not hold a program that everybody runs.
+
+Somebody who is not an administrator also gets **Run without installing**, which opens the app, asks for nothing and writes nothing. The author of the app chooses what they are offered, in `package.json`:
+
+```json
+"forge": { "standardUser": "run" }
+```
+
+| `standardUser` | An account that is not an administrator sees |
+|---|---|
+| `"elevate"` (default) | **Install** (Windows asks for an administrator's password) and **Run without installing** |
+| `"run"` | only **Run without installing** |
+| `"per-user"` | **Install**, **Install only for me** (in `%LOCALAPPDATA%\Programs\<app>`, no administrator) and **Run without installing** |
+
+An administrator always sees only **Install**. Each program carries only the code of its choice.
+
+A newer file offers to update what is installed, in the same place, and closes the open app first; **Just open** runs it instead. With `"run"`, an account that is not an administrator is not asked about an installation for all users: the file just opens. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
+
+**An app already installed for one account** (by an earlier version of forge, or with `"per-user"`) stays there: its updates and its removal need no administrator, and no second copy is made.
+
+Windows removes the app from the list of installed apps, asking for an administrator when it was installed for all users; a check box also deletes the settings and downloaded languages of the account that removes it. Those of other accounts stay.
+
+Removing also takes away what the app itself may have written for the account that removes it: the value named after the app id in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (start with Windows), the keys `HKCU\Software\Classes\<app id>.*`, their values under `OpenWithProgids`, its `Capabilities` and the value in `HKCU\Software\RegisteredApplications` (the files and links it offers to open). This is never done by the elevated step, which may run as another account. What the app wrote for other accounts cannot be reached and stays.
 
 | Command | What it does |
 |---|---|
-| `<file>.exe --forge-install --quiet` | installs or updates without questions |
+| `<file>.exe --forge-install --quiet` | updates what is installed where it is; else installs for all users. Run it as an administrator |
+| `<file>.exe --forge-install --quiet --current-user` | with `"per-user"` only: installs for this account, without an administrator |
 | `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
 
-Without `--quiet` the first one opens the app at the end, and the second one asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled. The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
+With `--quiet` nothing is ever asked: what needs an administrator and does not have one ends with exit code 1 and says why on the error output. Without `--quiet`, `--forge-install` asks Windows for the permission and opens the app at the end, and `--forge-uninstall` asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled.
+
+A script that ran `--forge-install --quiet` without an administrator on a machine without the app installed it for that account before. It now fails: run it as an administrator, or set `"standardUser": "per-user"` and add `--current-user`.
+
+The `.msi` also installs in `Program Files\<app>`. The `.exe` does not install over it: it says so and stops.
+
+### Firewall
+
+An app that waits for connections from other computers can ask for an inbound rule:
+
+```json
+"forge": { "firewall": true }
+```
+
+The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). An update leaves the rule as it is, and removing the app removes it. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
+
+The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
 
 ## Language variants
 

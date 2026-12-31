@@ -52,6 +52,8 @@ An app gets every feature of forge by default. Two of them cost code on some sys
 | `install` | The Windows `.exe` is only the program: it never offers to install, and `--forge-install` and `--forge-uninstall` are unknown options. It stays portable, and the `.msi` can still be built. macOS and Linux do not change. |
 | `darkMode` | Windows and Linux are always light: no theme code is compiled, the Linux app does not ask the desktop for its choice, and the [system colors](../css-reference/) are the light ones (a high contrast theme of Windows is still followed). macOS follows the system as before, because AppKit does it without any code in the app. |
 
+Two more options are about the Windows installer: `"firewall": true` asks for an inbound rule of the firewall, and `"standardUser"` chooses what somebody who is not an administrator is offered. See [Windows in Packaging and releases](../packaging-and-releases/#windows).
+
 The sources of an app that sets neither do not change. [fTorrent](https://github.com/camaleaun/ftorrent) keeps both features; [forge-hello-world](https://github.com/camaleaun/forge-hello-world) leaves both out, to be compared with the same program written by hand.
 
 ## App.tsx
@@ -284,7 +286,7 @@ Errors (with `App.tsx:line:column`): `<steps>` outside the window, a child of `<
 
 `export const setup = Setup` in `App.tsx` gives the app screens of its own for the first run: a component that returns a `<window>` with `<steps>`, styled by the same CSS. Its last screen uses `finish` and, if it likes, `openWithoutInstalling`.
 
-On Windows the screens take the place of the install wizard when the downloaded release file is opened: `finish` installs the app for the current user, with the Start menu and desktop shortcuts; `openWithoutInstalling` runs it as it is; closing the window does nothing.
+On Windows the screens take the place of the install wizard when the downloaded release file is opened: `finish` installs the app for all users, with the Start menu and desktop shortcuts, asking Windows for an administrator at that moment; `openWithoutInstalling` runs it as it is; closing the window does nothing. When no administrator comes, a question offers to try again or to run without installing. With `"standardUser": "run"`, `finish` only runs the app for an account that is not an administrator; with `"per-user"`, such an account is first asked how: for all users, only for itself, or running without installing.
 
 On macOS and Linux, which have no installer, the screens show on the first run: `finish` notes that they are done and starts the app; closing the window or quitting leaves them, and they come back the next time. Leaving saves no language choice. Command line options skip them.
 
