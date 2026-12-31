@@ -410,8 +410,7 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   const HDC dc = BeginPaint(group, &info);
   RECT area;
   GetClientRect(group, &area);
-  const HBRUSH behind = behind_brush(group, dc);
-  FillRect(dc, &area, behind);
+  FillRect(dc, &area, behind_brush(group, dc));
   const HGDIOBJ previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(group, WM_GETFONT, 0, 0)));
   const Text16 title(group);
   RECT text = area;
@@ -427,7 +426,7 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   }
   const int indent = text.bottom / 2 + 2;
   RECT line = {indent, 0, indent + text.right + 4, text.bottom};
-  FillRect(dc, &line, behind);
+  FillRect(dc, &line, behind_brush(group, dc));
   line.left += 2;
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, theme::color(IsWindowEnabled(group) ? COLOR_BTNTEXT : COLOR_GRAYTEXT));

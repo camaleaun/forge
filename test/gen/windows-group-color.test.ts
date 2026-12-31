@@ -21,5 +21,7 @@ describe('given a group box inside a box with a background', () => {
   it('when it paints, then it asks the window for that color, as a check box in the dark does', () => {
     for (const name of ['group_procedure', 'draw_check']) assert.match(body(name), /behind_brush\(/, name);
     assert.match(body('behind_brush'), /WM_CTLCOLORSTATIC/);
+    // The brush is the DC's own: drawing the frame changes its color, so the title asks again.
+    assert.match(body('group_procedure'), /FillRect\(dc, &line, behind_brush\(group, dc\)\);/);
   });
 });
