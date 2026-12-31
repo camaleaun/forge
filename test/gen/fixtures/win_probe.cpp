@@ -263,6 +263,11 @@ void press_row(int index, int row, bool right) {
   const auto tall = [list](int rows) { return static_cast<int>(HIWORD(SendMessageW(list, LVM_APPROXIMATEVIEWRECT, static_cast<WPARAM>(rows), MAKELPARAM(-1, -1)))); };
   const int height = tall(2) - tall(1);
   const LPARAM at = MAKELPARAM(height, top.bottom - top.top + height * row + height / 2);
+  // The pointer goes there too: a list view asks for its menu where the pointer is, not where the message says, and a
+  // pointer elsewhere over the list can pass for a drag.
+  POINT pointer = {static_cast<short>(LOWORD(at)), static_cast<short>(HIWORD(at))};
+  ClientToScreen(list, &pointer);
+  SetCursorPos(pointer.x, pointer.y);
   PostMessageW(list, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, right ? MK_RBUTTON : MK_LBUTTON, at);
   PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
   Sleep(300);
