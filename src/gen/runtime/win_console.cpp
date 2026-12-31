@@ -13,27 +13,33 @@ namespace {
 
 UINT g_code_page = 0;
 
-void connect(DWORD id, FILE* stream) {
-  if (GetFileType(GetStdHandle(id)) == FILE_TYPE_UNKNOWN) {
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-      g_code_page = GetConsoleOutputCP();
-      SetConsoleOutputCP(CP_UTF8);
-      std::atexit([] {
-        std::fflush(nullptr);
-        SetConsoleOutputCP(g_code_page);  // the console belongs to the shell
-      });
-    }
-    FILE* reopened = nullptr;
-    if (freopen_s(&reopened, "CONOUT$", "w", stream) != 0) return;
-  }
+bool missing(DWORD id) { return GetFileType(GetStdHandle(id)) == FILE_TYPE_UNKNOWN; }
+
+void borrow_console() {
+  if (!AttachConsole(ATTACH_PARENT_PROCESS)) return;
+  g_code_page = GetConsoleOutputCP();
+  SetConsoleOutputCP(CP_UTF8);
+  std::atexit([] {
+    std::fflush(nullptr);
+    SetConsoleOutputCP(g_code_page);  // the console belongs to the shell
+  });
+}
+
+void connect(bool to_console, FILE* stream) {
+  FILE* reopened = nullptr;
+  if (to_console && freopen_s(&reopened, "CONOUT$", "w", stream) != 0) return;
   _setmode(_fileno(stream), _O_BINARY);  // "\n" stays "\n", as on macOS and Linux
 }
 
 }  // namespace
 
 void use_parent_console() {
-  connect(STD_OUTPUT_HANDLE, stdout);
-  connect(STD_ERROR_HANDLE, stderr);
+  // Both are asked before borrowing: attaching gives a handle to each missing one, which no longer looks missing
+  // while its C stream still has nowhere to write.
+  const bool out = missing(STD_OUTPUT_HANDLE), error = missing(STD_ERROR_HANDLE);
+  if (out || error) borrow_console();
+  connect(out, stdout);
+  connect(error, stderr);
 }
 
 }  // namespace forge_app
