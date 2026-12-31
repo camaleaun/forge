@@ -22,6 +22,10 @@ describe('given a Windows window written as tables and states it does not all sh
     assert.doesNotMatch(code, /g_states\[static_cast<std::size_t>\(StateId::/);
     assert.match(code, /on_typed\(\d+, h\[\d+\]\)/);
   });
+  it('when its texts are shown, then the loops that show them are the shared ones', () => {
+    assert.match(window(true), /changed \|= show_texts\(h, shown_texts, \d+, g_states\);/);
+    assert.doesNotMatch(window(true), /for \(const auto& item : shown_texts\)|Text filled\(/);
+  });
   it('when an action sets one, then only the place of a shown one takes it', () => {
     assert.match(window(true), /kHeld\[\] = \{StateId::\w+(, StateId::\w+)*\};/);
     assert.doesNotMatch(window(true), /kHeld\[\] = \{[^}]*StateId::other/);

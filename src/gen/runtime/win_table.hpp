@@ -3,6 +3,7 @@
 // after win_kit.hpp. Names are packed one after another, each ended by \0.
 #pragma once
 #include <string>
+#include <vector>
 
 namespace forge::win {
 
@@ -41,6 +42,85 @@ FORGE_ONCE std::string utf8_of(HWND field, bool lines) {
     out.resize(kept);
   }
   return out;
+}
+
+// --- The texts, in the language in use ----------------------------------------------------------
+// Templates: an app without language packs has no Text, and makes none of these.
+
+enum : unsigned char { kTextMarked = 1, kTextInRow = 2, kTextCount = 4, kTextState = 8 };
+struct ShownText {
+  unsigned short control, message;  // the message, or the place of the state
+  unsigned char how;
+};
+struct FilledText {  // a message with up to two arguments
+  unsigned short control, message;
+  bool marked;
+  long count;
+  const char* args[2];
+};
+struct ListValue {
+  short message;  // -1: the text as it is
+  const char* text;  // else the argument of the message
+  long count;
+};
+struct ListOf {
+  unsigned short control, count;
+  const unsigned short* of;  // the flag each value is
+};
+
+// Each returns whether a text changed, which lays the window out again.
+template <class Text>
+bool show_texts(const HWND* h, const ShownText* items, int count, const Text* states) {
+  bool changed = false;
+  for (int i = 0; i < count; ++i) {
+    const ShownText& item = items[i];
+    const Text message = item.how & kTextState ? states[item.message] : Text::msg(item.message);
+#ifdef FORGE_MNEMONICS
+    const auto shown = item.how & kTextMarked ? render_marked(message) : render(message);
+#else
+    const auto shown = render(message);
+#endif
+    if (item.how & kTextInRow) changed |= put_row(h[item.control], shown.c_str(), (item.how & kTextCount) != 0);
+    else changed |= put_text(h[item.control], shown.c_str());
+  }
+  return changed;
+}
+template <class Text>
+Text filled_message(int message, long count, const char* first, const char* second) {
+  std::vector<std::string> args;
+  if (first) args.emplace_back(first);
+  if (second) args.emplace_back(second);
+  return Text::msg(message, count, args);
+}
+template <class Text>
+bool show_filled(const HWND* h, const FilledText* items, int count) {
+  bool changed = false;
+  for (int i = 0; i < count; ++i) {
+    const Text message = filled_message<Text>(items[i].message, items[i].count, items[i].args[0], items[i].args[1]);
+#ifdef FORGE_MNEMONICS
+    const auto shown = items[i].marked ? render_marked(message) : render(message);
+#else
+    const auto shown = render(message);
+#endif
+    changed |= put_text(h[items[i].control], shown.c_str());
+  }
+  return changed;
+}
+// The values of the lists, one list after the other; then the chosen one again.
+template <class Text>
+bool show_lists(const HWND* h, const ListValue* values, const ListOf* lists, int count, const bool* flags) {
+  bool changed = false;
+  for (int at = 0, l = 0; l < count; ++l) {
+    const ListOf& list = lists[l];
+    std::vector<std::string> names;
+    std::vector<const char*> shown;
+    for (int i = 0; i < list.count; ++i, ++at)
+      names.push_back(values[at].message < 0 ? std::string(values[at].text) : render(filled_message<Text>(values[at].message, values[at].count, values[at].text, nullptr)));
+    for (const std::string& name : names) shown.push_back(name.c_str());
+    changed |= set_choices(h[list.control], shown.data(), list.count, 0);
+    show_option(h[list.control], flags, list.of, list.count);
+  }
+  return changed;
 }
 
 inline const wchar_t* next_name(const wchar_t* name) { return name + lstrlenW(name) + 1; }

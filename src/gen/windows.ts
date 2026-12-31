@@ -545,10 +545,15 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // saveSettings() keeps the window when a number in it is wrong, so that it is seen.
   const uses = (op: string): boolean => of !== undefined && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
   const checked = second !== undefined && uses('save') && states?.numbers === true && states.saves;
-  if (uses('window')) {
+  // Every window opens the others by name: written as tables, they share one function, kept with the main one.
+  const named = uses('window') ? of!.windows.map((name) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ') : undefined;
+  if (named !== undefined && tabled) surface.push('.open_window = forge_app::open_named_window');
+  else if (named !== undefined) {
     includes.add('#include <cstring>');
-    surface.push(`.open_window = [](const char* name) { ${of!.windows.map((name) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ')} }`);
+    surface.push(`.open_window = [](const char* name) { ${named} }`);
   }
+  const naming = named !== undefined && second === undefined && tables !== false;
+  if (naming) includes.add('#include <cstring>');
   if (uses('close')) surface.push(second === undefined ? '.close_window = [] {}' : `.close_window = [] { ${checked ? 'if (!g_refused) ' : ''}PostMessageW(g_window, WM_CLOSE, 0, 0); }`);
   if (uses('save')) {
     if (checked) {
@@ -1101,7 +1106,7 @@ ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp
 ${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
-
+${named !== undefined && (tabled || naming) ? '\nnamespace forge_app {\nvoid open_named_window(const char* name);\n}\n' : ''}
 namespace {
 
 ${globals.join('\n')}
@@ -1119,7 +1124,7 @@ void forge_app::saved_changed() {
   for (int i = 0; i < g_saved_count; ++i) g_saved_hooks[i]();
 }
 ` : ''}
-${head} {
+${naming ? `void forge_app::open_named_window(const char* name) {\n  ${named}\n}\n\n` : ''}${head} {
 ${block(run)}}
 `;
 }
@@ -1207,7 +1212,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       if (filled) formatted.push(`{${widget.control}, ${filled.message}, ${app.marks(widget)}, ${filled.count}, {${filled.args.join(', ') || 'nullptr'}}}`);
       return filled !== undefined;
     }
-    const how = [!count && app.marks(widget) ? 'kMarked' : '', row ? 'kInRow' : '', count ? 'kCount' : '', state !== undefined ? 'kState' : ''].filter(Boolean).join(' | ') || '0';
+    const how = [!count && app.marks(widget) ? 'kTextMarked' : '', row ? 'kTextInRow' : '', count ? 'kTextCount' : '', state !== undefined ? 'kTextState' : ''].filter(Boolean).join(' | ') || '0';
     shownBy.push(`{${widget.control}, ${id}, ${how}}`);
     return true;
   };
@@ -1246,33 +1251,17 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   }
   for (const widget of controls) {
     if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone) continue;
-    if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, ${held ? placeOf(held, widget.node.value) : `static_cast<unsigned short>(StateId::${widget.node.value})`}, kState}`);
+    if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, ${held ? placeOf(held, widget.node.value) : `static_cast<unsigned short>(StateId::${widget.node.value})`}, kTextState}`);
     else lines.push(`changed |= ${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], render(g_states[${placeOf(held, widget.node.value)}]).c_str());`);
   }
   if (shownBy.length > 0) {
-    const marks = shownBy.some((line) => line.includes('kMarked'));
-    const states = shownBy.some((line) => line.includes('kState'));
-    const rows = shownBy.some((line) => line.includes('kInRow'));
-    const counts = shownBy.some((line) => line.includes('kCount'));
+    const states = shownBy.some((line) => line.includes('kTextState'));
     lines.push(
-      `enum : unsigned char { ${[marks && 'kMarked = 1', rows && 'kInRow = 2', counts && 'kCount = 4', states && 'kState = 8'].filter(Boolean).join(', ') || 'kPlainText = 0'} };`,
-      `static constexpr struct { unsigned short control, message; unsigned char how; } shown_texts[] = {${shownBy.join(', ')}};`,
-      'for (const auto& item : shown_texts) {',
-      `  const Text message = ${states ? 'item.how & kState ? g_states[item.message] : Text::msg(item.message)' : 'Text::msg(item.message)'};`,
-      `  const auto shown = ${marks ? 'item.how & kMarked ? render_marked(message) : render(message)' : 'render(message)'};`,
-      ...(rows ? [`  if (item.how & kInRow) changed |= put_row(h[item.control], shown.c_str(), ${counts ? '(item.how & kCount) != 0' : 'false'});`, '  else changed |= put_text(h[item.control], shown.c_str());'] : ['  changed |= put_text(h[item.control], shown.c_str());']),
-      '}',
+      `static constexpr ShownText shown_texts[] = {${shownBy.join(', ')}};`,
+      states ? `changed |= show_texts(h, shown_texts, ${shownBy.length}, g_states);` : `changed |= show_texts<Text>(h, shown_texts, ${shownBy.length}, nullptr);`,
     );
   }
-  if (formatted.length > 0) {
-    lines.push(
-      `static constexpr struct { unsigned short control, message; bool marked; long count; const char* args[2]; } filled_texts[] = {${formatted.join(', ')}};`,
-      'for (const auto& item : filled_texts) {',
-      '  const Text message = filled(item.message, item.count, item.args);',
-      '  changed |= put_text(h[item.control], (item.marked ? render_marked(message) : render(message)).c_str());',
-      '}',
-    );
-  }
+  if (formatted.length > 0) lines.push(`static constexpr FilledText filled_texts[] = {${formatted.join(', ')}};`, `changed |= show_filled<Text>(h, filled_texts, ${formatted.length});`);
   // The values of a list, in the language in use; then the chosen one again.
   const listed = controls.filter((widget) => widget.node.options !== undefined && !widget.gone);
   // Of all the lists, one after the other: {message or -1, the text of a literal or the argument of the message, count}.
@@ -1291,27 +1280,11 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   });
   if (lists.length > 0) {
     lines.push(
-      `static constexpr struct { short message; const char* text; long count; } values[] = {${values.join(', ')}};`,
-      `static constexpr struct { unsigned short control, count; const unsigned short* of; } lists[] = {${lists.join(', ')}};`,
-      'for (int at = 0; const auto& list : lists) {',
-      '  std::vector<std::string> names;',
-      '  std::vector<const char*> shown;',
-      '  for (int i = 0; i < list.count; ++i, ++at) {',
-      '    const char* const args[2] = {values[at].text, nullptr};',
-      '    names.push_back(values[at].message < 0 ? std::string(values[at].text) : render(filled(values[at].message, values[at].count, args)));',
-      '  }',
-      '  for (const std::string& name : names) shown.push_back(name.c_str());',
-      '  changed |= set_choices(h[list.control], shown.data(), list.count, 0);',
-      '  show_option(h[list.control], g_flags, list.of, list.count);',
-      '}',
+      `static constexpr ListValue values[] = {${values.join(', ')}};`,
+      `static constexpr ListOf lists[] = {${lists.join(', ')}};`,
+      `changed |= show_lists<Text>(h, values, lists, ${lists.length}, g_flags);`,
     );
   }
-  if (lists.length > 0 || formatted.length > 0) out.push(fn('Text filled(int message, long count, const char* const (&args)[2])', [
-    'std::vector<std::string> list;',
-    'for (const char* arg : args)',
-    '  if (arg) list.emplace_back(arg);',
-    'return Text::msg(message, count, list);',
-  ]));
   for (const widget of written) {
     const { name, control, node } = widget;
     const count = node.options!.length;

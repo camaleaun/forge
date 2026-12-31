@@ -16,6 +16,18 @@ describe('given the windows of a Windows app written as tables', () => {
     assert.match(code, /if \(shown_again\(kParts, /);
     assert.match(code, /if \(!open_window\(kParts, procedure, /);
   });
+  // window-ir.ts has no window that opens another: the main one alone does, so give the preferences such a button.
+  const opening = () => {
+    const ir = windowIr();
+    ir.handlers.push({ id: 'again', effects: [{ op: 'window', name: 'preferences' }] });
+    return ir;
+  };
+  it('when windows open others, then one function finds them by name, kept with the main window', () => {
+    const made = files(true, opening());
+    assert.match(made.get('ui_windows.cpp') as string, /void forge_app::open_named_window\(const char\* name\) \{\n.*strcmp\(name, "preferences"\)/);
+    assert.match(made.get('ui_window_preferences.cpp') as string, /\.open_window = forge_app::open_named_window/);
+    assert.doesNotMatch(made.get('ui_window_preferences.cpp') as string, /strcmp/);
+  });
   it('when the app is generated, then the shared parts come with it', () => {
     assert.match(files(true).get('win_table.hpp') as string, /common_message\(const WindowParts& parts/);
   });
