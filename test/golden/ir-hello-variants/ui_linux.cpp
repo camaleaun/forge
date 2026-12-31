@@ -197,6 +197,7 @@ void activate(GtkApplication* app, gpointer) {
 
   GtkWidget* w_centered = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_halign(w_centered, GTK_ALIGN_FILL);
+  gtk_widget_set_vexpand(w_centered, FALSE);
   gtk_box_append(GTK_BOX(w_window_0), w_centered);
   GtkWidget* inner_centered = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_valign(inner_centered, GTK_ALIGN_CENTER);

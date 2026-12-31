@@ -63,6 +63,12 @@ function descendants(node: LayoutNode): LayoutNode[] {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
 
+// Something in it takes the free space of that direction.
+function expands(node: LayoutNode, horizontal: boolean): boolean {
+  return node.children.some((child) => (child.grow && node.horizontal === horizontal) || expands(child, horizontal))
+    || (node.kind === 'box' && node.justify !== 'start' && node.horizontal === horizontal);
+}
+
 function hasVariants(node: LayoutNode): boolean {
   return node.variants !== undefined || node.children.some(hasVariants);
 }
@@ -250,6 +256,8 @@ class Emitter {
       this.emit(`gtk_widget_set_size_request(${v}, ${node.width ?? -1}, ${node.height ?? -1});`);
     }
     if (node.grow) this.emit(`gtk_widget_set_${main}expand(${v}, TRUE);`);
+    // GTK hands it up: without this a box that does not grow would take free space for what grows in it.
+    else if (expands(node, parent.horizontal)) this.emit(`gtk_widget_set_${main}expand(${v}, FALSE);`);
     // With space-between the box has no spacing (spacers sit between children), so the gap is a margin.
     if (parent.justify === 'space-between' && !first && parent.gap > 0) {
       this.emit(`gtk_widget_set_margin_${parent.horizontal ? 'start' : 'top'}(${v}, ${parent.gap});`);

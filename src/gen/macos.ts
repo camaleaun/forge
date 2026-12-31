@@ -472,6 +472,14 @@ function sizeConstraints(node: LayoutNode, v: string): string[] {
   return lines;
 }
 
+// Above what every stack and text of a window pulls with (250) and the natural size of a table, below what resizes it.
+const FIRM = 300;
+
+// Something in `parent` grows and has content, which pulls to be small like any other.
+function hasFullGrower(parent: LayoutNode): boolean {
+  return parent.children.some((child) => (child.grow || varies(child, 'grow')) && (child.children.length > 0 || child.table !== undefined));
+}
+
 function descendants(node: LayoutNode): LayoutNode[] {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
@@ -497,6 +505,8 @@ const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => 
 class Emitter {
   readonly ir: Ir;
   stepsSeen = 0;
+  // The views that hold() holds, and the direction: "ID true" for the width.
+  firm = new Set<string>();
   // What the classes of the <radio row>s of this file are named after: the first one, which no other file has.
   rowsName: string | undefined;
   rows = 0;
@@ -708,6 +718,21 @@ class Emitter {
     return varies(parent, 'horizontal') || varies(node, 'width') || varies(node, 'height') || varies(node, 'grow') || (parent.align === 'stretch' && (varies(parent, 'padding') || (this.rtl && paddingMirrors(parent))));
   }
 
+  // Beside what grows, a view holds its own size harder than the content of the other pulls; so does what is in it, up
+  // to a fixed size. Otherwise the free space goes to either, and it changes sides with what is shown.
+  hold(node: LayoutNode, v: string, parent: LayoutNode): void {
+    if (node.scroll || varies(node, 'grow') || varies(parent, 'horizontal')) return;
+    for (const horizontal of [true, false]) {
+      if (node[horizontal ? 'width' : 'height'] !== undefined || (node.grow && parent.horizontal === horizontal)) continue;
+      const side = `${horizontal}`;
+      if (!(parent.horizontal === horizontal && hasFullGrower(parent)) && !this.firm.has(`${parent.id} ${side}`)) continue;
+      this.firm.add(`${node.id} ${side}`);
+      const axis = `forOrientation:NSLayoutConstraintOrientation${orientation({ horizontal })}`;
+      if (node.kind === 'box') this.emit(`[w_${node.id} setHuggingPriority:${FIRM} ${axis}];`);
+      else if (horizontal && !node.table && node.kind !== 'input') this.emit(`[${v} setContentHuggingPriority:${FIRM} ${axis}];`);
+    }
+  }
+
   attachVariants(node: LayoutNode, v: string, parent: LayoutNode, p: string): void {
     const id = node.id;
     for (const key of ['width', 'height'] as const) {
@@ -802,6 +827,7 @@ class Emitter {
         : `[[[${v} centerXAnchor] constraintEqualToAnchor:[${p} centerXAnchor] constant:${(left - right) / 2}] setActive:YES];`);
     }
 
+    this.hold(node, v, parent);
     if (this.followsWindow(node, parent)) {
       this.attachVariants(node, v, parent, p);
       return;
@@ -1183,7 +1209,7 @@ class Emitter {
       if (node[side] !== undefined) continue;
       const grows = (node.grow || varies(node, 'grow')) && (along || varies(parent, 'horizontal'));
       this.emit('{', `  NSLayoutConstraint* natural = [[${v} ${side}Anchor] constraint${grows ? 'GreaterThanOrEqualTo' : 'EqualTo'}Constant:${size}];`,
-        '  [natural setPriority:NSLayoutPriorityDefaultLow + 10];', '  [natural setActive:YES];', '}');
+        `  [natural setPriority:${this.firm.has(`${node.id} ${side === 'width'}`) ? FIRM : 'NSLayoutPriorityDefaultLow + 10'}];`, '  [natural setActive:YES];', '}');
     }
   }
 
