@@ -20,15 +20,16 @@ std::wstring default_folder(bool all_users) {
 }
 
 // The rules of a chosen folder of Program Files, for the step that runs as an administrator, which checks them itself
-// whatever the screens did. Only a folder that this step makes, or the one where the app is: what is under a new folder
-// takes the permissions of Program Files, and nobody but an administrator can change what runs elevated to remove it.
+// whatever the screens did. Only one folder directly in it that this step makes, or the one where the app is: a new
+// folder there takes the permissions of Program Files, so nobody but an administrator can change what runs elevated to
+// remove it; and removing it leaves nothing that would keep it from being chosen again.
 bool own_folder_of_program_files(const std::wstring& relative) {
   if (!safe_relative(relative)) return false;
   const std::wstring base = known(FOLDERID_ProgramFiles), path = base + L"\\" + relative;
   if (base.empty() || path.size() + name().size() + 16 >= MAX_PATH) return false;
   const std::wstring installed = registered(L"InstallLocation");
   if (!installed.empty() && exists(installed + L"\\" + name() + L".exe")) return same_path(installed, path);
-  return same_path(path, default_folder(true)) || !exists(base + L"\\" + relative.substr(0, relative.find(L'\\')));
+  return relative.find(L'\\') == std::wstring::npos && (same_path(path, default_folder(true)) || !exists(path));
 }
 
 // Takes the folder chosen on the screens into the current scope. False when it cannot be used.
@@ -163,6 +164,7 @@ void install_remove(HWND window) {
   if (g_busy || g_done || g_situation != Situation::Remove) return;
   g_busy = true;
   const bool settings = g_install_screens->choices().delete_settings;
+  folder();  // read while the entry is there: what delete_registrations() looks for names the program in it
   report(InstallState::Installing);
   UpdateWindow(window);
   DWORD code = 0;

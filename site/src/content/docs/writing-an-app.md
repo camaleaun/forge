@@ -520,7 +520,7 @@ const busy = is(installStatus(), 'installing');
 | `'firewall'` | The inbound rule of the firewall (needs `"firewall": true`). Updates keep the answer. |
 | `'deleteSettings'` | On the remove screen: the settings and downloaded languages go too. |
 
-**The folder.** For all users it must be in Program Files: a new folder there, the usual one, or where the app already is. Anything else fails, saying why. The step that runs as an administrator checks this itself, because the installed program runs elevated to remove itself, so nobody but an administrator may be able to change it. With `"standardUser": "per-user"`, an installation for one account takes any full path of a drive.
+**The folder.** For all users it must be directly in Program Files: a folder that is not there yet, the usual one, or where the app already is. Anything else (another drive, an existing folder, a folder inside a folder) fails, saying why. The step that runs as an administrator checks this itself, because the installed program runs elevated to remove itself, so nobody but an administrator may be able to change it. With `"standardUser": "per-user"`, an installation for one account takes any full path of a drive.
 
 **Buttons and status.** `install` installs while the screens stay open; pressing it again tries again. `finish` installs first if that was not done yet, then opens the installed app. `is(installStatus(), …)` is `'ready'`, `'installing'`, `'done'`, `'refused'` (no administrator) or `'failed'`, and `installError()` is why. While installing the window takes no command and does not close. There is no percentage: use `<progress indeterminate>`. `<button shield>` shows the shield of Windows when an administrator will be asked for; it needs a button without colors or icon.
 

@@ -74,7 +74,7 @@ constexpr Texts kEnglish = {
 #endif
 #endif
 #ifdef FORGE_INSTALL_SCREENS
-    L"Choose a new folder in Program Files for {}: this one cannot be used when it is installed for all users.", L"This folder cannot be used for {}. Choose a folder of a drive, with a full path.",
+    L"Choose a new folder directly in Program Files for {}: this one cannot be used when it is installed for all users.", L"This folder cannot be used for {}. Choose a folder of a drive, with a full path.",
 #endif
 };
 constexpr Texts kPortuguese = {
@@ -93,7 +93,7 @@ constexpr Texts kPortuguese = {
 #endif
 #endif
 #ifdef FORGE_INSTALL_SCREENS
-    L"Escolha uma pasta nova em Arquivos de Programas para {}: esta não pode ser usada na instalação para todos os usuários.", L"Esta pasta não pode ser usada para {}. Escolha uma pasta de um disco, com o caminho completo.",
+    L"Escolha uma pasta nova direto em Arquivos de Programas para {}: esta não pode ser usada na instalação para todos os usuários.", L"Esta pasta não pode ser usada para {}. Escolha uma pasta de um disco, com o caminho completo.",
 #endif
 };
 
@@ -713,6 +713,7 @@ int uninstall(bool quiet) {
   set_scope(for_all || (!for_me && installed(true)));
 #ifdef FORGE_INSTALL_SCREENS
   if (!quiet && (SETUP_SITUATIONS & (1u << static_cast<int>(Situation::Remove)))) {
+    folder();  // read while the entry is there
     return ask_screens(Situation::Remove, registered(L"DisplayVersion")) == kInstalled ? 0 : kCancelled;
   }
 #endif
@@ -925,7 +926,8 @@ bool elevated_folder(int at) {
 
 #endif
 // The step that runs as an administrator. It does files, the registry of the computer, the shortcuts of everybody and the
-// firewall, and shows nothing. It takes fixed words only: no path or text of whoever started it.
+// firewall, and shows nothing. It takes fixed words only: no path or text of whoever started it, except that screens
+// which drive the installation may give one folder of Program Files (--folder), checked again here.
 int elevated_step(int argc, char** argv) {
   SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
   set_scope(true);

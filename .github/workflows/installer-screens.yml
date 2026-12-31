@@ -138,8 +138,7 @@ jobs:
             & "$forge\bin\forge.cmd" build --target windows --project $project --out "$env:RUNNER_TEMP\$name-src"
             cmake -S "$env:RUNNER_TEMP\$name-src" -B "$env:RUNNER_TEMP\$name-build" | Out-Null
             cmake --build "$env:RUNNER_TEMP\$name-build" --config Release | Out-Null
-            $exe = Get-ChildItem "$env:RUNNER_TEMP\$name-build\Release\hello.exe"
-            "SIZE $name $($exe.Length)"
+            Get-ChildItem "$env:RUNNER_TEMP\$name-build" -Recurse -Filter *.exe | Where-Object FullName -notmatch 'CMakeFiles' | ForEach-Object { "SIZE $name $($_.Name) $($_.Length)" }
           }
           Measure-App "$env:RUNNER_TEMP\trunk" "$env:RUNNER_TEMP\trunk\test\fixtures\hello-app" hello-trunk
           Measure-App $PWD "$PWD\test\fixtures\hello-app" hello-branch

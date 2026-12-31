@@ -32,7 +32,8 @@ extern const SetupInfo SETUP;  // the generated setup.cpp
 //                                     quiet, without an administrator and without the app: for this account
 //   --forge-install --current-user    (FORGE_PER_USER_INSTALL) installs for this account only, without an administrator
 //   --forge-uninstall [--quiet]       removes it; quiet asks nothing and keeps the settings
-//   --forge-elevated ...              the step that the program starts as an administrator; it takes no paths
+//   --forge-elevated ...              the step that the program starts as an administrator; the one path it may take is
+//                                     --folder, a folder of Program Files chosen on setup screens, which it checks itself
 // Quiet never asks for permission: without an administrator, what needs one fails and says why.
 bool run_setup(int argc, char** argv, int& code);
 
