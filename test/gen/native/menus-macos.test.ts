@@ -9,6 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import { helloI18nOptions, ROOT } from '../helpers.ts';
 import { APP, CSS, menusIr } from '../macos-menus-app.ts';
+import { app } from '../../ir/menu-app.ts';
+import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
+import type { Ir } from '../../../src/ir/types.ts';
 
 const canRun = process.platform === 'darwin' && spawnSync('clang++', ['--version']).status === 0;
 
@@ -25,35 +28,64 @@ const ESCAPE = 'key::53';
 const TAB = 'key::48';
 const SHIFT_TAB = 'key:s:48';
 
+// The window is called Main, as the driver looks for it.
+const TABLE_APP = `const picked = choice('a');
+export default function App() { return (<window title="Main">
+  <table group={picked} contextMenu={<menu><item>Start</item></menu>}>
+    <column width={120}>Name</column><row value="a" cells={['One']} /><row value="b" cells={['Two']} />
+  </table>
+</window>); }`;
+
+// The app of `ir` with the driver in the place of its command line, built in `dir`.
+function build(ir: Ir, dir: string, i18n?: I18nGenOptions): string {
+  writeProjectFiles(generateProject(ir, 'macos', { i18n }), dir);
+  for (const name of runtimeFilesFor(i18n, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
+  const binary = join(dir, 'app');
+  const result = spawnSync('clang++', [
+    '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-Wno-unused-parameter', '-Wno-unused-function', ...(i18n ? ['-DFORGE_MNEMONICS'] : []), '-I', dir,  // as its CMakeLists.txt does
+    join(ROOT, 'test/gen/fixtures/ui_menus_driver.mm'),
+    // Every source of the app but its command line, which the driver takes the place of.
+    ...readdirSync(dir).filter((name) => /\.(mm|cpp)$/.test(name) && !['main.cpp', 'cli_router.cpp'].includes(name)).map((name) => join(dir, name)),
+    '-framework', 'Cocoa', '-o', binary,
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return binary;
+}
+
+function drive(binary: string, home: string, ...steps: string[]): string[] {
+  // Its own preferences: nothing of a run is found by the next.
+  const result = spawnSync(binary, steps, { encoding: 'utf8', timeout: 30000, env: { ...process.env, CFFIXED_USER_HOME: home } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /Exception|observer|KVO|unrecognized selector/i);
+  return result.stdout.trim().split('\n');
+}
+
+describe('given a table with a context menu on macOS, running in a real window', { skip: !canRun && 'needs macOS with clang++' }, () => {
+  let dir = '';
+  let binary = '';
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'forge-gen-table-menu-'));
+    binary = build(await app(TABLE_APP, 'macos'), dir);
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  it('when a row is right clicked, then it is picked and the menu opens', () => {
+    assert.deepEqual(drive(binary, dir, 'rightclickrow:1'), ['opened Start', 'selected 1']);
+  });
+});
+
 for (const [how, i18n] of [['', undefined], [', with a language pack', helloI18nOptions()]] as const) describe(`given a generated macOS app with menus${how}, running in a real window`, { skip: !canRun && 'needs macOS with clang++' }, () => {
   let dir = '';
   let binary = '';
   before(async () => {
     // The setup screens and the other window are left out: the driver runs the app's window.
-    const app = APP.replace('export const setup = Setup;\n', '');
-    const ir = await menusIr(app, CSS, i18n !== undefined);
+    const source = APP.replace('export const setup = Setup;\n', '');
+    const ir = await menusIr(source, CSS, i18n !== undefined);
     dir = mkdtempSync(join(tmpdir(), 'forge-gen-menus-'));
-    writeProjectFiles(generateProject(ir, 'macos', { i18n }), dir);
-    for (const name of runtimeFilesFor(i18n, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
-    binary = join(dir, 'app');
-    const result = spawnSync('clang++', [
-      '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-Wno-unused-parameter', '-Wno-unused-function', ...(i18n ? ['-DFORGE_MNEMONICS'] : []), '-I', dir,  // as its CMakeLists.txt does
-      join(ROOT, 'test/gen/fixtures/ui_menus_driver.mm'),
-      // Every source of the app but its command line, which the driver takes the place of.
-      ...readdirSync(dir).filter((name) => /\.(mm|cpp)$/.test(name) && !['main.cpp', 'cli_router.cpp'].includes(name)).map((name) => join(dir, name)),
-      '-framework', 'Cocoa', '-o', binary,
-    ], { encoding: 'utf8' });
-    assert.equal(result.status, 0, result.stderr);
+    binary = build(ir, dir, i18n);
   });
   after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const run = (...steps: string[]): string[] => {
-    // Its own preferences: nothing of a run is found by the next.
-    const result = spawnSync(binary, steps, { encoding: 'utf8', timeout: 30000, env: { ...process.env, CFFIXED_USER_HOME: dir } });
-    assert.equal(result.status, 0, result.stderr);
-    assert.doesNotMatch(result.stderr, /Exception|observer|KVO/i);
-    return result.stdout.trim().split('\n');
-  };
+  const run = (...steps: string[]): string[] => drive(binary, dir, ...steps);
 
   it('when it opens, then the menus are there, with their marks', () => {
     const lines = run('menu');
