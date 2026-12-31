@@ -13,6 +13,7 @@ import type { Align, Changes, LayoutNode } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { endingWithMain, savedTexts, withWindowMembers } from './extra-windows.ts';
 import { TABLE_CSS, tableLines, tableSized, withTables } from './linux-table.ts';
+import { conditions, isOnBody, programFlagLines, programTexts } from './program.ts';
 import { chooserLines, guardWrites, loadTexts, saveTexts, textGlobals, withChoosers, withTexts, WRITING } from './linux-texts.ts';
 import { textExpr } from './text-cpp.ts';
 import { Menus, takesCtrlQ, withMenus } from './linux-menus.ts';
@@ -1081,7 +1082,7 @@ ${hasChoices(ir) ? `  if (g_choice[flag] != 0) {
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
 ${picks ? 'std::vector<std::pair<GtkWidget*, std::vector<int>>> g_picks;\n' : ''}${actionLists.length > 0 ? `std::vector<std::pair<GSimpleAction*, int>> ${actionLists.join(', ')};\n` : ''}
 ${textGlobals(texts, translated)}${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
+${programFlagLines(ir).map((line) => `  ${line}\n`).join('')}${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (gtk_widget_get_state_flags(field.first) & GTK_STATE_FLAG_FOCUS_WITHIN) continue;  // being typed in
@@ -1237,7 +1238,9 @@ function withFields(source: string, ir: Ir, translated: boolean): string {
 }
 
 // `quitKey`: forge's own Ctrl+Q, which an app whose menu bar uses those keys does not get, in any of its windows.
-export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false, quitKey = !takesCtrlQ(ir.root)): string {
+export function generateLinuxUi(whole: Ir, appId: string, i18n?: I18nGenOptions, screens = false, quitKey = !takesCtrlQ(whole.root)): string {
+  // The program does not run in the screens of setup, whose window is gone when the app opens.
+  const ir = screens && whole.program ? { ...whole, flags: whole.flags?.map((flag) => ({ ...flag, program: undefined })) } : whole;
   const { root } = ir;
   if (hasLanguageList(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   const translated = i18n !== undefined && i18n.packs.length > 0;
@@ -1361,10 +1364,45 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
   const flagged = withAreas(withFields(ir.flags || texts.size > 0 ? withFlags(framed, ir, appId, translated) : framed, ir, translated), ir, translated);
   const stored = withChoosers(withTexts(flagged, ir, translated), ir, translated);
   const menued = withMenus(withTables(stored, translated), ir, layout.menubar?.length ?? 0);
-  const trayed = layout.tray ? withTray(menued) : menued;
+  const programmed = withProgram(menued, ir, translated, ir.flags !== undefined || texts.size > 0, texts.size > 0);
+  const trayed = layout.tray ? withTray(programmed) : programmed;
   const source = screens ? asSetupScreens(trayed, ir, 'linux', appId, translated) : trayed;
   const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
   return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
+}
+
+// What the program of the app gives this window (see program.ts), and the conditions its actions ask it about.
+function withProgram(source: string, ir: Ir, translated: boolean, flagged: boolean, stored: boolean): string {
+  let out = source;
+  const asked = conditions(ir);
+  if (ir.flags?.some((flag) => asked.has(flag.id))) {
+    out = out
+      .replace(/class GtkSurface : public Surface \{\n public:\n/, (head) => `${head}  bool is_on(FlagId id) override;\n`)
+      .replace('void activate(', () => `bool GtkSurface::is_on(FlagId id) { ${isOnBody(ir)} }\n\nvoid activate(`);
+  }
+  const texts = programTexts(ir, ir.root);
+  const listed = out.includes('void refresh_listings()');
+  if (!listed && texts.length === 0 && programFlagLines(ir).length === 0) return out;
+  // Stored texts have a way to be set without drawing, and sync_flags() then draws them all.
+  const drawn = stored ? 'hold' : 'keep';
+  if (translated && texts.length > 0 && !stored) {
+    out = out.replace('  void set_state(StateId id, const Text& text) override {\n', (line) => `  // For the next refresh_all().
+  void keep(StateId id, const Text& text) {
+    const std::size_t index = static_cast<std::size_t>(id);
+    if (states_.size() <= index) states_.resize(index + 1);
+    states_[index] = text;
+  }
+${line}`);
+  }
+  const lines = [
+    ...(listed ? ['refresh_listings();'] : []),
+    ...texts.map((id) => (translated ? `g_surface.${drawn}(StateId::${id}, Text(program_text(StateId::${id})));` : `g_surface.set_state(StateId::${id}, program_text(StateId::${id}));`)),
+    ...(translated && texts.length > 0 && !stored ? ['g_surface.refresh_all();'] : []),
+    ...(flagged ? ['sync_flags();'] : []),
+  ];
+  return out
+    .replace('void activate(', () => `void from_program() {\n${lines.map((line) => `  ${line}`).join('\n')}\n}\n\nvoid activate(`)
+    .replace('  gtk_window_present(GTK_WINDOW(window));', (line) => `  forge::add_hook(from_program);\n${line}`);
 }
 
 // <tray>: the runtime, the icon's pixels, and one window however often the app is opened.
