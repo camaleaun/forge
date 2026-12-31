@@ -620,7 +620,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   if (asked) {
     functions.push(fn('bool may_leave()', [
-      `return g_answer != SetupAnswer::Cancel || ${drives ? 'install_done() || ' : ''}confirm(g_window, ${words(asked.text)}, ${words(asked.yes, true)}, ${words(asked.no, true)}, ${rtl ? 'g_rtl' : 'false'});`,
+      `return g_answer != SetupAnswer::Cancel || ${drives ? 'install_done() || ' : ''}confirm(g_window, ${words(asked.text)}, ${words(asked.yes, app.mnemonics)}, ${words(asked.no, app.mnemonics)}, ${rtl ? 'g_rtl' : 'false'});`,
     ]));
   }
 

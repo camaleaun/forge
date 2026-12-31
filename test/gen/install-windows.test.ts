@@ -1,9 +1,14 @@
 // What Windows generates for setup screens that drive the installation, and nothing for every other app.
 import { before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { generateProject, runtimeFilesFor } from '../../src/gen/index.ts';
 import type { Ir } from '../../src/ir/types.ts';
-import { helloIr } from './helpers.ts';
+import { buildProjectIr } from '../../src/project/build.ts';
+import { ROOT, helloIr } from './helpers.ts';
+import { optionsFor } from './native/i18n-app.ts';
 import { setupIr } from './native/setup-irs.ts';
 import { installerIr } from './installer-ir.ts';
 
@@ -67,4 +72,19 @@ describe('given apps that do not drive the installation', () => {
       assert.ok(!runtimeFilesFor(undefined, 'windows', ir).some((file) => /win_install|win_folder/.test(file)));
     });
   }
+});
+
+describe('given translated screens without a shortcut letter that ask before they are left', () => {
+  it('when they are generated for Windows, then the question does not use what only shortcut letters bring', async () => {
+    const project = mkdtempSync(join(tmpdir(), 'forge-asks-'));
+    cpSync(join(ROOT, 'test/fixtures/installer-app'), project, { recursive: true });
+    const app = readFileSync(join(project, 'App.tsx'), 'utf8').replace('<steps>', "<confirmClose yes={__('Yes')} no={__('No')}>{__('Leave?')}</confirmClose>\n      <steps>").replace('import { state,', 'import { __, state,');
+    writeFileSync(join(project, 'App.tsx'), app);
+    const { ir, errors } = await buildProjectIr(project, 'windows');
+    rmSync(project, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+    const source = generateProject(ir!, 'windows', { appId: 'local.x.y', i18n: optionsFor({ appId: 'local.x.y' }) }).get('ui_setup.cpp') as string;
+    assert.match(source, /bool may_leave\(\)/);
+    assert.doesNotMatch(source, /render_marked/);
+  });
 });
