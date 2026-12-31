@@ -5,7 +5,7 @@ export function withMacTray(source: string): string {
     .replace('ForgeTarget : NSObject <NSApplicationDelegate>\n', 'ForgeTarget : NSObject <NSApplicationDelegate, NSWindowDelegate>\n')
     .replace('    [window center];\n', '    [window center];\n    [window setDelegate:target];\n')
     .replace('- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app {\n  return YES;\n}\n', `- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)app {
-  return !forge_tray::keeps();  // closing another window while this one is hidden must not end the app
+  return !forge_tray::stays();  // closing another window while this one is hidden must not end the app
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication*)app hasVisibleWindows:(BOOL)visible {
@@ -15,6 +15,11 @@ export function withMacTray(source: string): string {
 
 - (BOOL)windowShouldClose:(NSWindow*)sender {
   return forge_tray::close(sender);
+}
+
+- (void)invokeFront:(id)sender {
+  [NSApp activateIgnoringOtherApps:YES];
+  [self invoke:sender];
 }
 
 - (void)showMain:(id)sender {

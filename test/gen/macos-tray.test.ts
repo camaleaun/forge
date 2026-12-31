@@ -2,7 +2,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateProject } from '../../src/gen/index.ts';
-import { ALWAYS, PLAIN, trayIr } from './tray-helpers.ts';
+import { ALWAYS, IN_SETTINGS, PLAIN, trayIr } from './tray-helpers.ts';
 
 const files = generateProject(await trayIr('macos'), 'macos');
 const code = files.get('ui_macos.mm') as string;
@@ -21,7 +21,7 @@ describe('given a <tray> on macOS', () => {
   });
   it('when closing keeps the app in the tray, then the window hides and the app neither ends nor stays lost', () => {
     assert.match(code, /- \(BOOL\)windowShouldClose:\(NSWindow\*\)sender \{\n {2}return forge_tray::close\(sender\);\n\}/);
-    assert.match(code, /applicationShouldTerminateAfterLastWindowClosed:\(NSApplication\*\)app \{\n {2}return !forge_tray::keeps\(\);/);
+    assert.match(code, /applicationShouldTerminateAfterLastWindowClosed:\(NSApplication\*\)app \{\n {2}return !forge_tray::stays\(\);/);
     assert.match(code, /applicationShouldHandleReopen/);
     assert.match(code, /\[window setDelegate:target\];/);
     assert.match(code, /ForgeTarget : NSObject <NSApplicationDelegate, NSWindowDelegate>/);
@@ -31,6 +31,12 @@ describe('given a <tray> on macOS', () => {
     assert.match(always, /\^BOOL \{ return YES; \}\);/);
     const never = generateProject(await trayIr('macos', ALWAYS.replace('<tray closeToTray>', '<tray>')), 'macos').get('ui_macos.mm') as string;
     assert.match(never, /\^BOOL \{ return NO; \}\);/);
+  });
+  it('when an item of the tray opens a window, then the app comes to the front with it, and only then', async () => {
+    const settings = generateProject(await trayIr('macos', IN_SETTINGS), 'macos').get('ui_macos.mm') as string;
+    assert.equal(settings.match(/action:@selector\(invokeFront:\)/g)!.length, 1);
+    assert.match(settings, /- \(void\)invokeFront:\(id\)sender \{\n {2}\[NSApp activateIgnoringOtherApps:YES\];/);
+    assert.doesNotMatch(code, /action:@selector\(invokeFront:\)/);
   });
   it('when the app has no tray, then nothing of it is there', async () => {
     const plain = generateProject(await trayIr('macos', PLAIN), 'macos');

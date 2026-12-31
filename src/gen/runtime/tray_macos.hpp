@@ -8,12 +8,14 @@
 @property(strong) NSMenu* menu;
 @property(strong) NSWindow* window;
 @property(copy) BOOL (^keeps)(void);  // whether closing the window hides it
+@property BOOL hidden;                // the window went to the tray
 - (void)show;
 - (void)click:(NSStatusBarButton*)button;
 @end
 
 @implementation ForgeTray
 - (void)show {
+  self.hidden = NO;
   [NSApp unhide:nil];
   if ([self.window isMiniaturized]) [self.window deminiaturize:nil];
   [self.window makeKeyAndOrderFront:nil];
@@ -53,11 +55,14 @@ inline void add(NSWindow* window, NSMenu* menu, NSString* title, BOOL (^keeps)(v
 
 inline void show() { [g_tray show]; }
 inline BOOL keeps() { return g_tray.keeps && g_tray.keeps(); }
+// Whether the app goes on without a window on screen: the option may have been turned off while it is in the tray.
+inline BOOL stays() { return keeps() || g_tray.hidden; }
 
 // windowShouldClose: the app's window hides instead, while closing keeps the app in the tray.
 inline BOOL close(NSWindow* sender) {
   if (sender != g_tray.window || !keeps()) return YES;
   [sender orderOut:nil];
+  g_tray.hidden = YES;
   return NO;
 }
 

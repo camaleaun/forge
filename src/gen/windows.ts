@@ -443,7 +443,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
   // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
-  const flagged = drafting || menuFlags.any || usesFlags(controls, app.widgets);
+  const flagged = drafting || menuFlags.any || usesFlags(controls, app.widgets) || typeof app.root.node.tray?.closeToTray === 'string';
   const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, menu: menuFlags, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);

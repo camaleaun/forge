@@ -549,7 +549,9 @@ class Emitter {
     if (flag !== undefined) action = `@selector(${item.radio ? `choose${choiceNumber(this.ir, flag)}` : 'mark'}:)`;
     else if (item.role === 'show') action = '@selector(showMain:)';
     else if (item.handler !== undefined) {
-      action = '@selector(invoke:)';
+      // A click in the tray leaves the app behind the others: a window opened from there comes to the front.
+      const front = this.inTray && this.ir.handlers.find((handler) => handler.id === item.handler)?.effects.some((effect) => effect.op === 'window');
+      action = front ? '@selector(invokeFront:)' : '@selector(invoke:)';
       tag = this.buttonHandlers.push(item.handler) - 1;
     }
     const key = item.shortcut ? keyEquivalent(item.shortcut) : '@""';
@@ -636,9 +638,12 @@ class Emitter {
   }
 
   // <tray>: the status item of the window, with a menu of its own.
+  inTray = false;
   tray(tray: NonNullable<LayoutNode['tray']>): void {
     const out = ['NSMenu* trayMenu = [[NSMenu alloc] init];', '[trayMenu setAutoenablesItems:NO];'];
+    this.inTray = true;
     this.entries(tray.entries, 'trayMenu', out);
+    this.inTray = false;
     const { closeToTray } = tray;
     const keeps = closeToTray === undefined ? 'NO' : closeToTray === true ? 'YES' : `g_flags[${flagIndex(this.ir, closeToTray)}]`;
     this.emit(...out, `forge_tray::add(window, trayMenu, ${objcString(this.ir.app.displayName ?? this.ir.app.name)}, ^BOOL { return ${keeps}; });`);
