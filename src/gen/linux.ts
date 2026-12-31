@@ -383,6 +383,7 @@ class Emitter {
       this.emit(`g_number_fields.push_back({${v}, ${flag}});`);
       if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
       this.emit(`g_signal_connect(${v}, "changed", G_CALLBACK(on_number), GINT_TO_POINTER(${flag}));`);
+      this.emit(`g_signal_connect(${v}, "activate", G_CALLBACK(on_number_entered), GINT_TO_POINTER(${flag}));`);
       this.emit(`GtkEventController* left_${node.id} = gtk_event_controller_focus_new();`);
       this.emit(`g_signal_connect(left_${node.id}, "leave", G_CALLBACK(on_number_left), GINT_TO_POINTER(${flag}));`);
       this.emit(`gtk_widget_add_controller(${v}, left_${node.id});`);
@@ -839,6 +840,7 @@ ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<G
   for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
+    if (gtk_widget_get_state_flags(field.first) & GTK_STATE_FLAG_FOCUS_WITHIN) continue;  // being typed in
     long typed = 0;  // a field that is right, or marked wrong, is left as it is
     if (g_flags[field.second] || (read_number(gtk_editable_get_text(GTK_EDITABLE(field.first)), field.second, &typed) && typed == g_number[field.second])) continue;
     gtk_editable_set_text(GTK_EDITABLE(field.first), std::to_string(g_number[field.second]).c_str());
@@ -849,18 +851,29 @@ ${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of th
 void on_number(GtkEditable* field, gpointer data) {
   const int flag = GPOINTER_TO_INT(data);
   long typed = 0;
-  if (!read_number(gtk_editable_get_text(field), flag, &typed) || (typed == g_number[flag] && !g_flags[flag])) return;
+  if (!g_flags[flag] || !read_number(gtk_editable_get_text(field), flag, &typed)) return;
+  g_flags[flag] = false;  // only the message goes: a part of a number is not taken
+  sync_flags();
+}
+
+void take_number(GtkWidget* field, int flag) {
+  long typed = 0;
+  const bool good = read_number(gtk_editable_get_text(GTK_EDITABLE(field)), flag, &typed);
+  g_flags[flag] = !good;
+  if (!good || typed == g_number[flag]) {
+    sync_flags();
+    return;
+  }
   g_number[flag] = typed;
-  g_flags[flag] = false;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 
 void on_number_left(GtkEventControllerFocus* focus, gpointer data) {
-  const int flag = GPOINTER_TO_INT(data);
-  long typed = 0;
-  if (read_number(gtk_editable_get_text(GTK_EDITABLE(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(focus)))), flag, &typed)) return;
-  g_flags[flag] = true;
-  sync_flags();
+  take_number(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(focus)), GPOINTER_TO_INT(data));
+}
+
+void on_number_entered(GtkEntry* field, gpointer data) {
+  take_number(GTK_WIDGET(field), GPOINTER_TO_INT(data));
 }
 
 ` : ''}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags

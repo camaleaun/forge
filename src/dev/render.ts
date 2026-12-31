@@ -377,7 +377,7 @@ function flags(){
   for(var i=0;i<boxes.length;i++)(function(box){
     var save=box.getAttribute('data-save');
     var value=box.getAttribute('data-value');
-    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept)box.checked=kept===(value||'true');}catch(e){}
+    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept&&value&&!document.querySelector('input[name="'+box.name+'"][data-value="'+kept+'"]'))kept=null;if(kept)box.checked=kept===(value||'true');}catch(e){}
     if(save)follow(box.getAttribute('data-flag'),box.checked);
     box.addEventListener('change',function(){
       var id=box.getAttribute('data-flag');
@@ -399,12 +399,11 @@ function numbers(){
     var save=field.getAttribute('data-save');
     var good=function(){var text=field.value;return /^[0-9]{1,10}$/.test(text)&&+text>=+field.getAttribute('data-min')&&+text<=+field.getAttribute('data-max');};
     try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept){var was=field.value;field.value=kept;if(!good())field.value=was;}}catch(e){}
-    field.addEventListener('input',function(){
-      if(!good())return;
-      try{if(save)localStorage.setItem('forge-save-'+save,field.value);}catch(e){}
-      follow(id,false);
+    field.addEventListener('input',function(){if(good())follow(id,false);});
+    field.addEventListener('change',function(){
+      try{if(save&&good())localStorage.setItem('forge-save-'+save,field.value);}catch(e){}
+      follow(id,!good());
     });
-    field.addEventListener('change',function(){follow(id,!good());});
   })(fields[i]);
 }
 numbers();

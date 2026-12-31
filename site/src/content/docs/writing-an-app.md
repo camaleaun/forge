@@ -206,7 +206,7 @@ const size = choice('small');
 
 ## Number fields
 
-`state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. What is typed is kept only while it is a number of the range; `invalid(port)` is on after the field is left with anything else, to show a message with `visible`. With `save`, the number is remembered under that name. Whole numbers from 0, macOS and Linux only for now.
+`state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. The number is taken when the field is left or on Enter; `invalid(port)` is on when it is left with anything but a number of the range, to show a message with `visible`. In a second window, `saveSettings()` with a wrong field saves nothing and keeps the window open. With `save`, the number is remembered under that name. Whole numbers from 0, macOS and Linux only for now.
 
 ```tsx
 const port = state(8999, { min: 1, max: 65535, save: 'port' });

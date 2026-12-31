@@ -68,5 +68,40 @@ export const windows = { prefs: Prefs };
     assert.match(code, /@interface ForgePrefsNumber/);
     assert.doesNotMatch(code, /sync_flags\(\);\n  save_flags\(\);/);
     assert.match(code, /g_number\[0\] = 8999;/);
+    assert.match(code, /\[g_shown makeFirstResponder:nil\];\n      g_flags\[0\] = false;/);
+  });
+  it('when a number is typed, then it is kept only on leaving the field, so no part of it is stored', async () => {
+    const mac = await source('macos', 'ui_macos.mm');
+    const typing = /controlTextDidChange[\s\S]*?\n}/.exec(mac)![0];
+    assert.doesNotMatch(typing, /g_number\[field\.tag\] = |save_flags/);
+    assert.match(/controlTextDidEndEditing[\s\S]*?\n}/.exec(mac)![0], /g_number\[field\.tag\] = typed;[\s\S]*save_flags\(\);/);
+    assert.match(mac, /if \(field\.first\.currentEditor\) continue;/);
+    const linux = await source('linux', 'ui_linux.cpp');
+    assert.doesNotMatch(/void on_number\([\s\S]*?\n}/.exec(linux)![0], /g_number\[flag\] = |save_flags/);
+    assert.match(linux, /"activate", G_CALLBACK\(on_number_entered\)/);
+  });
+  it('when OK is chosen with a field still being typed, then it is taken first, and a wrong one keeps the window', async () => {
+    const app = `function Prefs() { const ok = () => { saveSettings(); closeWindow(); }; return (<window title="P">${BODY}<button onClick={ok}>OK</button></window>); }
+export const windows = { prefs: Prefs };
+`;
+    const project = (await build(`<button onClick={() => openWindow('prefs')}>Open</button>`, 'macos', TOP + app)).ir!;
+    const mac = generateProject(project, 'macos', {}).get('ui_window_prefs.mm') as string;
+    assert.match(mac, /void save_settings\(\) override \{[\s\S]*?\[g_shown makeFirstResponder:nil\];[\s\S]*?g_refused = wrong_number\(\);/);
+    assert.match(mac, /void close_window\(\) override \{[\s\S]*?if \(!g_refused\) \[g_shown close\];/);
+  });
+  it('when one window saves, then the others take what it stored and keep what they have not saved', async () => {
+    const app = `function Prefs() { return (<window title="P">${BODY}<button onClick={saveSettings}>OK</button></window>); }
+export const windows = { prefs: Prefs };
+`;
+    const project = (await build(`<checkbox checked={state(false, { save: 'on' })}>On</checkbox><button onClick={() => openWindow('prefs')}>Open</button>`, 'macos', TOP + app)).ir!;
+    for (const [target, main, second] of [['macos', 'ui_macos.mm', 'ui_window_prefs.mm'], ['linux', 'ui_linux.cpp', 'ui_window_prefs.cpp']] as const) {
+      const files = generateProject(project, target, {});
+      for (const file of [main, second]) {
+        const code = files.get(file) as string;
+        assert.match(code, /void save_and_tell\(\) \{\n  refresh_saved\(\);\n  save_flags\(\);\n  keep_base\(\);\n  forge_app::saved_changed\(\);\n\}/, `${target} ${file}`);
+        assert.match(code, /forge_app::add_saved_hook\(/, `${target} ${file}`);
+        assert.doesNotMatch(code, /^\s+save_flags\(\);\n(?!  keep_base)/m, `${target} ${file}`);
+      }
+    }
   });
 });

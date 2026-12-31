@@ -14,7 +14,8 @@ export function generateAppHeader(ir: Ir, i18n = false, http = false, bundled = 
   const stepEnum = pages.length > 0 ? `enum class StepId { ${pages.join(', ')} };\n\n` : '';
   const used = navigationUsed(ir);
   const opens = (op: string) => ir.windows !== undefined && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
-  const windowOpeners = (ir.windows ?? []).map(({ name }) => `void open_window_${name}();\n`).join('');
+  const shared = ir.windows !== undefined && ir.flags?.some((flag) => flag.save !== undefined) ? 'void add_saved_hook(void (*hook)());\nvoid saved_changed();\n' : '';
+  const windowOpeners = (ir.windows ?? []).map(({ name }) => `void open_window_${name}();\n`).join('') + shared;
   const methods: [used: boolean, name: string, parameters: string, unused: string][] = [
     [used.next, 'go_next', '', ''],
     [used.back, 'go_back', '', ''],

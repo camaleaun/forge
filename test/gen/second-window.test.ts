@@ -68,9 +68,9 @@ describe('given an app with a second window', () => {
   it('when a box of that window is clicked, then nothing is saved until saveSettings', async () => {
     const second = (await files('macos')).get('ui_window_preferences.mm') as string;
     assert.doesNotMatch(second, /sync_flags\(\);\n  save_flags\(\);/);
-    assert.match(second, /void save_settings\(\) override \{ save_flags\(\); \}/);
+    assert.match(second, /void save_settings\(\) override \{ save_and_tell\(\); \}/);
     // Back to where each box starts, then what is saved: a box nobody ever saved must not keep the dropped tick.
-    assert.match(second, /if \(!\[g_shown isVisible\]\) \{\n      g_flags\[0\] = false;\n      load_flags\(\);\n      sync_flags\(\);/);
+    assert.match(second, /if \(!\[g_shown isVisible\]\) \{\n      g_flags\[0\] = false;\n      load_flags\(\);\n      keep_base\(\);\n      sync_flags\(\);/);
   });
   it('when the GTK project is generated, then the window is hidden on close and reloaded when opened again', async () => {
     const out = await files('linux');

@@ -2,6 +2,53 @@
 // into a function of the running one. It is built the first time, shown again afterwards, and keeps what is ticked
 // in it until saveSettings().
 import type { Ir } from '../ir/types.ts';
+import { hasChoices } from './choices.ts';
+import { hasNumbers } from './numbers.ts';
+
+// Each window keeps its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
+// itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
+function sharingSaved(source: string, ir: Ir): string {
+  const flags = ir.flags!;
+  const n = flags.length;
+  const numbers = hasNumbers(ir);
+  const each = (lines: string) => `  for (int i = 0; i < ${n}; ++i) {\n${lines}  }\n`;
+  const helpers = `
+bool g_base[${n}];
+${numbers ? `long g_base_number[${n}];\n` : ''}
+void keep_base() {
+${each(`    g_base[i] = g_flags[i];\n${numbers ? '    g_base_number[i] = g_number[i];\n' : ''}`)}}
+
+void refresh_saved() {
+  bool mine[${n}], before[${n}];
+${numbers ? `  long typed[${n}], old[${n}];\n` : ''}${each(`    mine[i] = g_flags[i];\n    g_flags[i] = before[i] = g_base[i];\n${numbers ? '    typed[i] = g_number[i];\n    g_number[i] = old[i] = g_base_number[i];\n' : ''}`)}  load_flags();
+  keep_base();
+${each(`    if (mine[i] != before[i]) g_flags[i] = mine[i];\n${numbers ? '    if (typed[i] != old[i]) g_number[i] = typed[i];\n' : ''}`)}${hasChoices(ir) ? each('    if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);\n') : ''}}
+
+void save_and_tell() {
+  refresh_saved();
+  save_flags();
+  keep_base();
+  forge_app::saved_changed();
+}
+`;
+  const called = source
+    .replace(/^( +)load_flags\(\);\n/gm, (line, indent: string) => `${line}${indent}keep_base();\n${indent}forge_app::add_saved_hook([] {\n${indent}  refresh_saved();\n${indent}  sync_flags();\n${indent}});\n`)
+    .replaceAll('sync_flags();\n  save_flags();', 'sync_flags();\n  save_and_tell();');
+  const end = called.indexOf('\n}\n', called.indexOf('void save_flags() {')) + 3;
+  return called.slice(0, end) + helpers + called.slice(end);
+}
+
+// Where the windows hear that something was stored.
+const SAVED_HOOKS = `namespace {
+std::vector<void (*)()> g_saved_hooks;
+}  // namespace
+
+void forge_app::add_saved_hook(void (*hook)()) { g_saved_hooks.push_back(hook); }
+void forge_app::saved_changed() {
+  for (const auto hook : g_saved_hooks) hook();
+}
+
+`;
 
 const pascal = (name: string): string => name[0].toUpperCase() + name.slice(1);
 const saves = (ir: Ir): boolean => ir.flags?.some((flag) => flag.save !== undefined) === true;
@@ -13,16 +60,34 @@ export function withWindowMembers(source: string, ir: Ir, flavor: 'macos' | 'lin
   const mac = flavor === 'macos';
   const used = new Set(effects(ir).map((effect) => effect.op));
   const open = ir.windows.map(({ name }) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ');
+  const saving = own !== undefined && used.has('save') && saves(ir);
+  // A number still being typed is taken before saving; one that is wrong keeps the window, so that it is seen.
+  const checked = saving && hasNumbers(ir);
+  const end = mac ? '[g_shown close];' : 'gtk_window_close(GTK_WINDOW(g_shown));';
+  const later = mac
+    ? '    dispatch_async(dispatch_get_main_queue(), ^{ g_refused = false; });\n'
+    : '    g_idle_add(+[](gpointer) -> gboolean { g_refused = false; return G_SOURCE_REMOVE; }, nullptr);\n';
+  const save = checked
+    ? `  void save_settings() override {\n    ${mac ? '[g_shown makeFirstResponder:nil];' : 'gtk_window_set_focus(GTK_WINDOW(g_shown), nullptr);'}\n    g_refused = wrong_number();\n${later}    if (!g_refused) save_and_tell();\n  }\n`
+    : '  void save_settings() override { save_and_tell(); }\n';
   const members = [
     used.has('window') && `  void open_window(const char* name) override { ${open} }\n`,
-    own !== undefined && used.has('close') && `  void close_window() override { ${mac ? '[g_shown close];' : 'gtk_window_close(GTK_WINDOW(g_shown));'} }\n`,
-    own !== undefined && used.has('save') && saves(ir) && '  void save_settings() override { save_flags(); }\n',
+    own !== undefined && used.has('close') && (checked ? `  void close_window() override {\n    if (!g_refused) ${end}\n  }\n` : `  void close_window() override { ${end} }\n`),
+    saving && save,
   ].filter(Boolean).join('');
-  const before = own === undefined ? '' : `${mac ? 'NSWindow* g_shown = nil;' : 'GtkWidget* g_shown = nullptr;'}\n${saves(ir) ? 'void save_flags();\n' : ''}\n`;
-  return source
+  const before = own === undefined ? '' : `${mac ? 'NSWindow* g_shown = nil;' : 'GtkWidget* g_shown = nullptr;'}\n${saving ? 'void save_and_tell();\n' : ''}${checked ? 'bool g_refused = false;\nbool wrong_number();\n' : ''}\n`;
+  let out = source
     .replace(/\nclass (Cocoa|Gtk)Surface /, (line) => `\n${before}${line}`)
     .replace('\n private:', `${members}\n private:`)
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <cstring>\n');
+  if (!saves(ir)) return out;
+  out = sharingSaved(out, ir);
+  if (checked) {
+    const at = out.indexOf('\nvoid save_and_tell() {');
+    out = `${out.slice(0, at)}\nbool wrong_number() {\n  for (const auto& field : g_number_fields) {\n    if (g_flags[field.second]) return true;\n  }\n  return false;\n}\n${out.slice(at)}`;
+  }
+  if (own === undefined) out = out.replace('int forge_app::run_ui(', `${SAVED_HOOKS}int forge_app::run_ui(`);
+  return out;
 }
 
 // Closing the main window ends the app, whatever else is open.
@@ -36,15 +101,15 @@ export function endingWithMain(source: string, ir: Ir, flavor: 'macos' | 'linux'
 // What is read again when a window that was closed comes back: the changes it did not save are gone.
 function reload(ir: Ir, indent: string): string {
   const starts = (ir.flags ?? []).flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]);
-  return [...starts, saves(ir) && 'load_flags();', ir.flags && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
+  return [...starts, saves(ir) && 'load_flags();', saves(ir) && 'keep_base();', ir.flags && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
 }
 
-const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags();\n  save_flags();', 'sync_flags();');
+const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags();\n  save_and_tell();', 'sync_flags();');
 
 export function asMacWindow(source: string, ir: Ir, name: string): string {
   return heldUntilSaved(source)
     .replace(/int forge_app::run_ui\(int(?: argc)?, char\*\*(?: argv)?\) \{\n(?:  \(void\)argc;\n)?(?:  \(void\)argv;\n)?/,
-      `void forge_app::open_window_${name}() {\n  if (g_shown) {\n    if (![g_shown isVisible]) {\n${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
+      `void forge_app::open_window_${name}() {\n  if (g_shown) {\n    if (![g_shown isVisible]) {\n${hasNumbers(ir) ? '      [g_shown makeFirstResponder:nil];\n' : ''}${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
     .replace(/ *NSApplication\* app = \[NSApplication sharedApplication\];\n[\s\S]*?\[app setMainMenu:menubar\];\n/, '    static ForgeTarget* target;  // controls do not keep their target\n    target = [[ForgeTarget alloc] init];\n')
     .replace('    [window center];\n', '    [window center];\n    [window setReleasedWhenClosed:NO];\n    g_shown = window;\n')
     .replace('    [app activateIgnoringOtherApps:YES];\n    [app run];\n', '')
@@ -64,7 +129,7 @@ export function asLinuxWindow(source: string, ir: Ir, name: string): string {
   const open = `void forge_app::open_window_${name}() {
   if (g_shown) {
     if (!gtk_widget_get_visible(g_shown)) {
-${reload(ir, '      ')}    }
+${hasNumbers(ir) ? '      gtk_window_set_focus(GTK_WINDOW(g_shown), nullptr);\n' : ''}${reload(ir, '      ')}    }
     gtk_window_present(GTK_WINDOW(g_shown));
     return;
   }

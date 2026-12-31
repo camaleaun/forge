@@ -549,6 +549,7 @@ ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<N
   for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
+    if (field.first.currentEditor) continue;  // being typed in
     long typed = 0;  // a field that is right, or marked wrong, is left as it is
     if (g_flags[field.second] || (read_number(field.first.stringValue.UTF8String, field.second, &typed) && typed == g_number[field.second])) continue;
     [field.first setStringValue:[NSString stringWithFormat:@"%ld", g_number[field.second]]];
@@ -634,17 +635,21 @@ ${saved.map(([name, i]) => {
 - (void)controlTextDidChange:(NSNotification*)note {
   NSTextField* field = note.object;
   long typed = 0;
-  if (!read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
-  g_number[field.tag] = typed;
-  g_flags[field.tag] = false;
-  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+  if (!g_flags[field.tag] || !read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
+  g_flags[field.tag] = false;  // only the message goes: a part of a number is not taken
+  sync_flags();
 }
 - (void)controlTextDidEndEditing:(NSNotification*)note {
   NSTextField* field = note.object;
   long typed = 0;
-  if (read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
-  g_flags[field.tag] = true;
-  sync_flags();
+  const bool good = read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed);
+  g_flags[field.tag] = !good;
+  if (!good || typed == g_number[field.tag]) {
+    sync_flags();
+    return;
+  }
+  g_number[field.tag] = typed;
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 @end
 
