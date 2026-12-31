@@ -1,248 +1,831 @@
-import type { Ir, MediaQuery, TextValue } from '../ir/types.ts';
+// The window of a Windows app, written for that app: its controls, its fonts and colors, its layout (windows-layout.ts)
+// and the messages it needs. What many apps do alike is in runtime/win_kit.hpp; there is no engine under it.
+import type { Ir, TextValue } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
-import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { cppString } from './escape.ts';
 import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { checkProgressSources, languageChoices, layoutOf } from './layout.ts';
-import type { Changes, LayoutNode, Padding } from './layout.ts';
+import { checkProgressSources, effective, languageChoices, layoutOf, varies } from './layout.ts';
+import type { Changes, LayoutNode } from './layout.ts';
 import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
+import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
-import { isCustomButton } from './windows-features.ts';
+import { Layout, condition, radiusOf } from './windows-layout.ts';
+import type { Widget } from './windows-layout.ts';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
-const KIND: Record<LayoutNode['kind'], string> = { box: 'Box', text: 'Text', button: 'Button', select: 'Select', progress: 'Progress', icon: 'Icon' };
-const ALIGN: Record<string, string> = { start: 'Start', center: 'Center', end: 'End', stretch: 'Stretch', left: 'Start', right: 'End' };
-const SIDES = ['top', 'right', 'bottom', 'left'];
-const JUSTIFY: Record<LayoutNode['justify'], string> = { start: 'Start', center: 'Center', end: 'End', 'space-between': 'Between' };
+const FIRST_ID = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
 
 const WINDOWS_COLORS: Record<string, string> = { window: 'COLOR_3DFACE', field: 'COLOR_WINDOW', text: 'COLOR_WINDOWTEXT', 'muted-text': 'COLOR_GRAYTEXT', line: 'COLOR_BTNSHADOW' };
-const rgba = (hex: string): string => (hex.startsWith('system:') ? `system_color(${WINDOWS_COLORS[hex.slice(7)]})` : `rgba(0x${hex.slice(1)})`);
-const sides = (padding: Padding): string => `{${padding.join(', ')}}`;
+const WINDOW_COLOR = 'theme::color(COLOR_3DFACE)';
+const TEXT_COLOR = 'theme::color(COLOR_BTNTEXT)';
 
-function paddingAssignments(padding: Padding, p: string): string[] {
-  if (!padding.includes(PHYSICAL_UNSET)) return [`${p}.layout.padding = ${sides(padding)};`];
-  return padding.flatMap((value, i) => (value === PHYSICAL_UNSET ? [] : [`${p}.layout.padding.${SIDES[i]} = ${value};`]));
+// A color of the CSS ('#rrggbbaa' or 'system:name') painted over `under`.
+function painted(value: string, under: string): string {
+  if (value.startsWith('system:')) return `theme::color(${WINDOWS_COLORS[value.slice(7)]})`;
+  const hex = value.slice(1).padEnd(8, 'f');
+  if (hex.slice(6) === 'ff') return `RGB(0x${hex.slice(0, 2)}, 0x${hex.slice(2, 4)}, 0x${hex.slice(4, 6)})`;
+  return `over(0x${hex}, ${under})`;
 }
 
-// In an app with a right-to-left language: what depends on the direction of the window (p.rtl). `left` and `right` are
-// named by the side of the line in use, since the runtime mirrors Start and End.
-function directed(set: Changes, p: string): string[] {
-  const out: string[] = [];
-  if (set.textAlign === 'left') out.push(`${p}.text_align = ${p}.rtl ? Align::End : Align::Start;`);
-  if (set.textAlign === 'right') out.push(`${p}.text_align = ${p}.rtl ? Align::Start : Align::End;`);
-  return out;
+// The value of a color property at the current size: the base, then each @media rule that sets it; `none` without any.
+function colored(node: LayoutNode, key: 'color' | 'background', under: string, none: string): string {
+  const base = node.paint[key];
+  return effective(node, key, base === undefined ? none : painted(base, under), (value) => painted(value as string, under), 'g_vw', 'g_vh');
+}
+const sometimes = (node: LayoutNode, key: keyof Changes): boolean => (node.paint as Changes)[key] !== undefined || varies(node, key);
+
+// The system draws a button; one with colors or a radius of its own is drawn by forge.
+export function isCustomButton(node: LayoutNode): boolean {
+  return node.kind === 'button' && (node.link !== undefined || sometimes(node, 'color') || sometimes(node, 'background') || sometimes(node, 'radius'));
 }
 
-// The assignments that give a Props (named `p`) the values of `set`.
-function assignments(set: Changes, p: string, mirrored = false): string[] {
-  const out: string[] = [];
-  if (set.horizontal !== undefined) out.push(`${p}.layout.horizontal = ${set.horizontal};`);
-  if (set.gap !== undefined) out.push(`${p}.layout.gap = ${set.gap};`);
-  if (mirrored && set.paddingRtl !== undefined) {
-    out.push(`if (${p}.rtl) { ${paddingAssignments(set.paddingRtl, p).join(' ')} } else { ${paddingAssignments(set.padding!, p).join(' ')} }`);
-  } else if (set.padding !== undefined) out.push(...paddingAssignments(set.padding, p));
-  if (set.width !== undefined) out.push(`${p}.layout.width = ${set.width < 0 ? 'kAuto' : Math.round(set.width)};`);
-  if (set.height !== undefined) out.push(`${p}.layout.height = ${set.height < 0 ? 'kAuto' : Math.round(set.height)};`);
-  if (set.grow !== undefined) out.push(`${p}.layout.grow = ${set.grow};`);
-  if (set.color !== undefined) out.push(`${p}.color = ${rgba(set.color)};`);
-  if (set.background !== undefined) out.push(`${p}.background = ${rgba(set.background)};`);
-  if (set.radius !== undefined) out.push(`${p}.radius = ${Math.round(set.radius)};`);
-  if (set.fontSize !== undefined) out.push(`${p}.font_size = ${Math.round(set.fontSize)};`);
-  if (set.fontWeight !== undefined) out.push(`${p}.font_weight = ${set.fontWeight === 700 ? 700 : 400};`);
-  if (mirrored && (set.textAlign === 'left' || set.textAlign === 'right')) out.push(...directed(set, p));
-  else if (set.textAlign !== undefined) out.push(`${p}.text_align = Align::${ALIGN[set.textAlign] ?? 'Start'};`);
-  return out;
-}
+const isText = (value: TextValue | undefined): value is TextValue => value !== undefined;
+const wide = (text: string): string => `L${cppString(text)}`;
 
-function limits(query: MediaQuery): string {
-  return [query.minWidth, query.maxWidth, query.minHeight, query.maxHeight].map((value) => (value === undefined ? 'kAuto' : String(value))).join(', ');
-}
+type Steps = { widget: Widget; width: number; height: number; title?: TextValue };
 
-class Emitter {
+class App {
   readonly ir: Ir;
-  readonly i18n: boolean;
-  readonly size: [number, number];
+  readonly i18n: I18nGenOptions | undefined;
+  readonly translated: boolean;
   readonly rtl: boolean;
-  readonly lines: string[] = [];
-  readonly handlers: string[] = [];
+  readonly menu: boolean;
+  readonly mnemonics: boolean;  // some text marks a shortcut letter with "&"
+  readonly dark: boolean;
+  readonly size: [number, number];
+  readonly root: Widget;
+  readonly widgets: Widget[] = [];
+  readonly controls: Widget[] = [];
+  readonly boxes: Widget[] = [];
+  readonly flags: string[] = [];  // the flags of what is shown only at times
+  readonly steps: Steps[] = [];
+  readonly fontSpecs: string[] = [];
+  readonly ownFonts: Widget[] = [];  // controls whose font an @media rule changes
+  readonly states: string[];
+  readonly variants: boolean;
 
-  constructor(ir: Ir, i18n: boolean, size: [number, number], rtl: boolean) {
-    this.rtl = rtl;
+  constructor(ir: Ir, i18n: I18nGenOptions | undefined) {
     this.ir = ir;
-    this.i18n = i18n;
-    this.size = size;
+    this.translated = i18n !== undefined && i18n.packs.length > 0;
+    this.i18n = this.translated ? i18n : undefined;
+    this.rtl = hasRtlPack(i18n);
+    this.menu = this.translated && i18n!.menu;
+    this.mnemonics = this.translated && hasMnemonics(ir.messages);
+    this.dark = ir.app.darkMode !== false;
+    const layout = layoutOf(ir.root, languageChoices(i18n));
+    this.size = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
+    this.states = ir.states.map((state) => state.id);
+    this.root = this.visit(layout, undefined, false);
+    if (this.widgets.some((widget) => widget.node.kind === 'select') && !this.translated) throw new Error('<select language> needs at least one language pack');
+    checkProgressSources(ir.root, this.translated);
+    this.variants = this.widgets.some((widget) => (widget.node.variants ?? []).length > 0);
   }
 
-  emit(...lines: string[]): void {
-    this.lines.push(...lines.map((line) => (line === '' ? '' : `  ${line}`)));
+  private visit(node: LayoutNode, parent: Widget | undefined, gone: boolean): Widget {
+    const widget: Widget = { node, name: node.id.replace(/\W/g, '_'), parent, children: [], gone: gone || (node.when !== undefined && !this.translated) };
+    this.widgets.push(widget);
+    if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress') {
+      widget.control = this.controls.length;
+      this.controls.push(widget);
+    }
+    if (((node.kind === 'box' || node.kind === 'text') && sometimes(node, 'background')) || (node.kind === 'icon' && node.icon !== undefined)) {
+      if (!widget.gone) {
+        widget.painted = this.boxes.length;
+        this.boxes.push(widget);
+      }
+    }
+    let flag = parent?.flag;
+    const also = (more: string): void => {
+      flag = flag === undefined ? more : `${flag} && ${more}`;
+    };
+    if (node.role === 'step') {
+      also(`g_step == ${this.steps.length}`);
+      this.steps.push({ widget, width: node.step?.width ?? this.size[0], height: node.step?.height ?? this.size[1], title: hasStepTitles(this.ir) ? screenTitle(this.ir, node) : undefined });
+    }
+    if (!widget.gone && ((node.when !== undefined) || node.progress?.source === 'language-download')) {
+      this.flags.push(widget.name);
+      also(`on_${widget.name}`);
+    }
+    widget.flag = flag;
+    widget.children = node.children.map((child) => this.visit(child, widget, widget.gone));
+    return widget;
   }
 
-  content(node: LayoutNode, v: string): void {
-    const { content } = node;
-    if (content === undefined) return;
-    if (this.i18n && content.kind === 'state') this.emit(`g_surface.bind_state(StateId::${content.state}, ${v});`);
-    else if (this.i18n && content.kind !== 'literal') this.emit(`g_surface.bind_text(${v}, ${textExpr(this.ir, content)});`);
-    else if (content.kind === 'state') {
+  // --- What the controls look like -----------------------------------------------------------------
+
+  textual(widget: Widget): boolean {
+    return widget.node.kind !== 'progress';
+  }
+
+  private fontSpec(size: number, weight: number): number {
+    const spec = `${size ? `S(${Math.round(size)})` : '0'}, ${weight === 700 ? 700 : weight ? 400 : 0}`;
+    const at = this.fontSpecs.indexOf(spec);
+    return at >= 0 ? at : this.fontSpecs.push(spec) - 1;
+  }
+
+  variesFont(widget: Widget): boolean {
+    return varies(widget.node, 'fontSize') || varies(widget.node, 'fontWeight');
+  }
+
+  font(widget: Widget): string {
+    if (this.variesFont(widget)) return `f_${widget.name}`;
+    const { fontSize, fontWeight } = widget.node.paint;
+    return `fonts[${this.fontSpec(fontSize ?? 0, fontWeight ?? 0)}]`;
+  }
+
+  // A button that shows a shortcut letter: its text is bound, and the packs mark it.
+  marks(widget: Widget): boolean {
+    const { node } = widget;
+    return this.mnemonics && node.kind === 'button' && node.content !== undefined && node.content.kind !== 'literal';
+  }
+
+  textFlags(widget: Widget): string {
+    return this.marks(widget) ? '0' : 'DT_NOPREFIX';
+  }
+
+  custom(widget: Widget): boolean {
+    return isCustomButton(widget.node);
+  }
+
+  iconOnly(widget: Widget): boolean {
+    const { node } = widget;
+    return node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '';
+  }
+
+  // The text a control is made with: a literal, or the first value of a state; bound texts come from refresh_all().
+  initialText(widget: Widget): string {
+    const { content } = widget.node;
+    if (content === undefined) return '';
+    if (content.kind === 'literal') return content.value;
+    if (this.translated) return '';
+    if (content.kind === 'state') {
       const initial = this.ir.states.find((state) => state.id === content.state)?.initial;
-      this.emit(`g_window.set_text(${v}, ${cppString(initial ? textOf(initial) : '')});`, `g_surface.bind_state(StateId::${content.state}, ${v});`);
-    } else this.emit(`g_window.set_text(${v}, ${cppString(textOf(content))});`);
+      return initial ? textOf(initial) : '';
+    }
+    return textOf(content);
   }
 
-  node(node: LayoutNode, parent?: LayoutNode): void {
-    const v = `w_${node.id}`;
-    if (parent) this.emit('', `Widget* ${v} = g_window.add(Kind::${KIND[node.kind]}, w_${parent.id});`);
-    else this.emit(`Widget* ${v} = g_window.root();`);
-    const { layout, paint } = { layout: node, paint: node.paint };
-    this.emit(...assignments({
-      ...(layout.horizontal ? { horizontal: true } : {}),
-      ...(layout.gap !== 0 ? { gap: layout.gap } : {}),
-      ...(layout.padding.some((side) => side !== 0) ? { padding: layout.padding } : {}),
-      // The window has the size of the root: inside it the root fills whatever the user made of it.
-      ...(parent && layout.width !== undefined ? { width: layout.width } : {}),
-      ...(parent && layout.height !== undefined ? { height: layout.height } : {}),
-      ...(layout.grow ? { grow: true } : {}),
-      ...paint,
-    }, `${v}->base`));
-    if (node.align !== 'stretch') this.emit(`${v}->base.layout.align = Align::${ALIGN[node.align]};`);
-    if (node.justify !== 'start') this.emit(`${v}->base.layout.justify = Justify::${JUSTIFY[node.justify]};`);
-    const table: string[] = [];
-    if (this.rtl) {
-      // Applied before the @media variants.
-      const base = [
-        ...(node.paddingRtl ? [`if (p.rtl) p.layout.padding = ${sides(node.paddingRtl)};`] : []),
-        ...directed(node.paint, 'p'),
-      ];
-      if (base.length > 0) table.push(`{kAuto, kAuto, kAuto, kAuto, [](Props& p) { ${base.join(' ')} }},`);
+  // The states the window shows, each with the longest text it ever holds (all are written in the app).
+  room(state: string): number {
+    const values = this.ir.states.filter((declared) => declared.id === state).map((declared) => textOf(declared.initial));
+    for (const handler of this.ir.handlers) {
+      for (const effect of handler.effects) if (effect.op === 'set' && effect.state === state) values.push(textOf(effect.value));
     }
-    for (const variant of node.variants ?? []) {
-      table.push(`{${limits(variant.query)}, [](Props& p) { ${assignments(variant.set, 'p', this.rtl).join(' ')} }},`);
-    }
-    if (table.length > 0) this.emit(`static const Variant v_${node.id}[] = {`, ...table.map((row) => `    ${row}`), '};', `${v}->variants = v_${node.id};`);
-    if (node.wrap) this.emit(`${v}->wraps = true;`);
-    if (node.kind === 'button') this.button(node, v);
-    if (node.kind === 'text' || node.kind === 'button') this.content(node, v);
-    if (node.kind === 'select') for (const [value, name] of node.languages ?? []) this.emit(`g_surface.add_language(${v}, ${cppString(value)}, Text(${cppString(name)}));`);
-    if (node.kind === 'progress') this.progress(node, v);
-    if (node.icon !== undefined) this.emit(`${v}->icon = &forge_icons::icon_${node.icon};`);
-    if (node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '') this.emit(`${v}->icon_only = true;`);
-    if (node.role === 'step') this.emit(`g_window.add_step(${v}, ${node.step?.width ?? this.size[0]}, ${node.step?.height ?? this.size[1]});`);
-    if (node.role === 'step' && hasStepTitles(this.ir)) {
-      const title = screenTitle(this.ir, node);
-      this.emit(this.i18n && title.kind !== 'literal' ? `g_surface.bind_text(${v}, ${textExpr(this.ir, title)});` : `g_window.set_text(${v}, ${cppString(textOf(title))});`);
-    }
-    node.children.forEach((child) => this.node(child, node));
-    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${v});` : `g_window.set_visible(${v}, false);`);
+    return Math.max(...values.map((value) => value.length)) + 1;
   }
 
-  button(node: LayoutNode, v: string): void {
-    if (node.handler !== undefined) {
-      this.emit(`${v}->handler = ${this.handlers.length};`);
-      this.handlers.push(node.handler);
-    }
-    if (node.primary) this.emit(`${v}->primary = true;`);
-    if (node.cancel) this.emit(`${v}->cancel = true;`);
-    if (isCustomButton(node)) this.emit(`${v}->custom = true;`);
-    if (node.link !== undefined) this.emit(`${v}->link = true;`);
-    if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.add_waiting_button(${v});`);
+  // Without language packs the generator knows the text of a label or a button: a constant, or the buffer of a state.
+  knownText(widget: Widget): string | undefined {
+    const { content, kind } = widget.node;
+    if (this.translated || (kind !== 'text' && kind !== 'button')) return undefined;
+    return content?.kind === 'state' ? `text_${content.state}` : wide(this.initialText(widget));
   }
 
-  progress(node: LayoutNode, v: string): void {
-    const data = node.progress ?? {};
-    if (data.indeterminate) this.emit(`${v}->indeterminate = true;`);
-    else if (data.source === 'language-download') this.emit(`g_surface.add_download_bar(${v});`);
-    else this.emit(`g_window.set_fraction(${v}, ${Number(((data.value ?? 0) / (data.max ?? 1)).toFixed(4))});`);
+  // The color a widget is drawn on: the nearest background under it.
+  behind(widget: Widget | undefined): string {
+    if (!widget) return WINDOW_COLOR;
+    const under = this.behind(widget.parent);
+    const { node } = widget;
+    if ((node.kind !== 'box' && node.kind !== 'text') || !sometimes(node, 'background')) return under;
+    return colored(node, 'background', under, under);
+  }
+
+  // The horizontal alignment of a label's line, as a style of the control.
+  labelAlign(widget: Widget): { expr: string; constant: boolean } {
+    const { node } = widget;
+    const style = (align: string | undefined): string => {
+      if (align === 'center') return 'SS_CENTER';
+      if (this.rtl) {
+        if (align === 'left') return 'SS_LEFT';
+        if (align === 'right') return 'SS_RIGHT';
+        return align === 'end' ? '(g_rtl ? SS_LEFT : SS_RIGHT)' : '(g_rtl ? SS_RIGHT : SS_LEFT)';
+      }
+      return align === 'end' || align === 'right' ? 'SS_RIGHT' : 'SS_LEFT';
+    };
+    const expr = effective(node, 'textAlign', style(node.paint.textAlign), (value) => style(value as string), 'g_vw', 'g_vh');
+    return { expr, constant: !varies(node, 'textAlign') && !this.rtl };
+  }
+
+  controlStyle(widget: Widget): { type: string; style: string } {
+    const { node } = widget;
+    const visible = widget.gone || widget.flag !== undefined ? '' : 'WS_VISIBLE';
+    const styles = (...parts: string[]): string => [visible, ...parts].filter(Boolean).join(' | ') || '0';
+    if (node.kind === 'text') {
+      const align = this.labelAlign(widget);
+      return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
+    }
+    if (node.kind === 'select') return { type: 'L"COMBOBOX"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'CBS_DROPDOWNLIST', 'CBS_HASSTRINGS') };
+    if (node.kind === 'progress') return { type: 'PROGRESS_CLASSW', style: styles(node.progress?.indeterminate ? 'PBS_MARQUEE' : '') };
+    const custom = this.custom(widget);
+    return {
+      type: 'L"BUTTON"',
+      style: styles('WS_TABSTOP', custom ? 'BS_OWNERDRAW' : node.primary ? 'BS_DEFPUSHBUTTON' : '', this.iconOnly(widget) && !custom ? 'BS_ICON' : ''),
+    };
+  }
+
+  // The visible button with `flag` on the screen shown, or nullptr.
+  buttonOfScreen(flag: 'primary' | 'cancel'): string {
+    const buttons = this.controls.filter((widget) => widget.node.kind === 'button' && widget.node[flag] && !widget.gone);
+    return buttons.reduceRight((rest, widget) => (widget.flag === undefined ? `h[${widget.control}]` : `${widget.flag} ? h[${widget.control}] : ${rest}`), 'nullptr');
   }
 }
 
-function count(node: LayoutNode): number {
-  return node.children.reduce((total, child) => total + count(child), 1);
-}
+const block = (lines: string[], indent = '  '): string => lines.map((line) => (line === '' ? '\n' : `${indent}${line}\n`)).join('');
+const fn = (head: string, lines: string[]): string => `${head} {\n${block(lines)}}\n`;
 
-function hasKind(node: LayoutNode, kind: LayoutNode['kind']): boolean {
-  return node.kind === kind || node.children.some((child) => hasKind(child, kind));
-}
-
-// The tree of widgets and what connects it to the actions; the window itself is the runtime's win_ui.cpp.
+// ui_windows.cpp (the app's window) or ui_setup.cpp (`screens`: the app's own first-run screens).
 export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false): string {
-  const translated = i18n !== undefined && i18n.packs.length > 0;
-  const layout = layoutOf(ir.root, languageChoices(i18n));
-  const hasSelect = hasKind(layout, 'select');
-  if (hasSelect && !translated) throw new Error('<select language> needs at least one language pack');
-  checkProgressSources(ir.root, translated);
-  const size: [number, number] = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
-  const emitter = new Emitter(ir, translated, size, hasRtlPack(i18n));
-  emitter.node(layout);
-  const { title } = ir.root;
-  const windowTitle = translated && title !== undefined && title.kind !== 'literal' && !hasStepTitles(ir)
-    ? `g_surface.bind_text(nullptr, ${textExpr(ir, title)});`
-    : `g_window.set_title(${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
-  const cases = emitter.handlers.map((handler, tag) => `    case ${tag}: action_${handler}(g_surface); break;\n`).join('');
-  const onClick = cases ? `void on_click(int handler) {\n  switch (handler) {\n${cases}    default: break;\n  }\n}` : 'void on_click(int) {}';
+  const app = new App(ir, i18n);
+  const { translated, rtl, menu, controls, steps, flags, boxes, dark } = app;
   const used = navigationUsed(ir);
-  const answer = (name: string, value: string): string => `  void ${name}() override {\n    g_answer = SetupAnswer::${value};\n    window_.close();\n  }\n`;
-  const overrides = [
-    used.step ? '  void go_step(StepId id) override { window_.show_step(static_cast<std::size_t>(id)); }\n' : '',
-    screens && used.finish ? answer('finish', 'Finish') : '',
-    screens && used.openApp ? answer('open_app', 'JustOpen') : '',
-  ].join('');
-  const answered = screens ? 'SetupAnswer g_answer = SetupAnswer::Cancel;  // closing the window leaves it\n' : '';
-  const surface = overrides === ''
-    ? 'WinSurface g_surface(g_window);'
-    : `class AppSurface : public WinSurface {
- public:
-  using WinSurface::WinSurface;
-${overrides}};
-AppSurface g_surface(g_window);`;
-  const menu = translated && i18n.menu
-    ? ['', 'g_surface.add_menu_language("", Text::tr("Auto (system language)"));', ...languageChoices(i18n).map(([value, name]) => `g_surface.add_menu_language(${cppString(value)}, Text(${cppString(name)}));`)].map((line) => (line === '' ? '\n' : `  ${line}\n`)).join('')
-    : '';
   const asked = screens ? ir.root.confirmClose : undefined;
-  const words = (value: TextValue, marked: boolean): string =>
-    translated && value.kind !== 'literal' ? `${marked ? 'render_marked' : 'render'}(${textExpr(ir, value)}).c_str()` : cppString(textOf(value));
-  const mayLeave = asked
-    ? `bool may_leave() {
-  return g_answer != SetupAnswer::Cancel || g_window.confirm(${words(asked.text, false)}, ${words(asked.yes, true)}, ${words(asked.no, true)});
-}
 
-`
-    : '';
-  const language = translated
-    ? `  // A cached language pack is applied before the window opens, so there is no flash of English.
-  set_refresh_hook([] { g_surface.refresh_all(); });
-  start_gui_language();
-${ir.states.map((state) => `  g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('')}  g_surface.refresh_all();
-${hasSelect ? '  g_window.on_select = [](Widget* widget, int index) { g_surface.language_selected(widget, index); };\n' : ''}${menu ? '  g_window.on_menu = [](int index) { g_surface.menu_selected(index); };\n' : ''}`
-    : '';
-  const icons = ir.icons ? '#include "forge_icons.hpp"\n' : '';
+  const buttons = controls.filter((widget) => widget.node.kind === 'button');
+  const selects = controls.filter((widget) => widget.node.kind === 'select');
+  const bars = controls.filter((widget) => widget.node.kind === 'progress');
+  const icons = buttons.filter((widget) => widget.node.icon !== undefined && !app.custom(widget));
+  const customs = buttons.filter((widget) => app.custom(widget));
+  const stepped = steps.length > 0;
+  const hasPainting = boxes.length > 0;
+  const textColored = controls.some((widget) => widget.node.kind !== 'progress' && sometimes(widget.node, 'color') && !app.custom(widget));
+  const backed = app.widgets.some((widget) => (widget.node.kind === 'box' || widget.node.kind === 'text') && sometimes(widget.node, 'background'));
+  // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
+  // says what Enter and Escape press.
+  const ownKeys = stepped || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
+  const only = !ownKeys && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
+  const redraws = hasPainting || app.variants || translated || stepped;
+
+  const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
+
+  const layout = new Layout({ rtl, font: (widget) => app.font(widget), flags: (widget) => app.textFlags(widget), iconOnly: (widget) => app.iconOnly(widget), words: (widget) => app.knownText(widget) });
+  const body = layout.window(app.root, 'area.right', 'area.bottom');
+
+  const includes = new Set<string>();
+  const globals: string[] = [];
+  const functions: string[] = [];
+
+  globals.push('HWND g_window;');
+  if (controls.length > 0) globals.push(`HWND h[${controls.length}];`);
+  globals.push('UINT g_dpi;');
+  if (app.variants) globals.push('int g_vw, g_vh;  // the size of the window in 96 DPI pixels, which the @media rules look at');
+  if (rtl) globals.push('bool g_rtl;');
+  if (stepped) globals.push('std::size_t g_step;');
+  for (const flag of flags) globals.push(`bool on_${flag};`);
+  if (hasPainting) globals.push(`RECT boxes[${boxes.length}];`);
+  if (menu) globals.push('HMENU g_menu;', 'HBRUSH g_menu_brush;');
+  globals.push('HWND g_focus;  // the control that had the focus when the window was left');
+  if (icons.length > 0) globals.push(`ButtonImage images[${icons.length}];`);
+  if (screens) globals.push('SetupAnswer g_answer = SetupAnswer::Cancel;  // closing the window leaves it');
+
+  // A call is shorter than a MulDiv written out at each use.
+  functions.push('__declspec(noinline) int S(int value) { return MulDiv(value, static_cast<int>(g_dpi), 96); }\n');
+
+  // --- fonts ---
+  const fontLines: string[] = [];
+  const textControls = controls.filter((widget) => app.textual(widget));
+  const fontOf = textControls.map((widget) => app.font({ ...widget, node: { ...widget.node, variants: undefined } }));
+  if (textControls.length > 0) {
+    globals.push(`HFONT fonts[${app.fontSpecs.length}];`);
+    app.fontSpecs.forEach((spec, i) => fontLines.push(`fonts[${i}] = make_font(fonts[${i}], g_dpi, ${spec});`));
+    if (textControls.length > 4) {
+      fontLines.push(`static constexpr unsigned short of[][2] = {${textControls.map((widget, i) => `{${widget.control}, ${fontOf[i].slice(6, -1)}}`).join(', ')}};`, 'for (const auto& [control, font] : of) set_font(h[control], fonts[font]);');
+    } else textControls.forEach((widget, i) => fontLines.push(`set_font(h[${widget.control}], ${fontOf[i]});`));
+    functions.push(fn('void update_fonts()', fontLines));
+  }
+  // The fonts an @media rule changes: made when the size or the scale they were made for is another one.
+  const ownFonts = textControls.filter((widget) => app.variesFont(widget));
+  if (ownFonts.length > 0) {
+    functions.push(`struct OwnFont {
+  int size, weight;
+  UINT dpi;
+  HFONT font;
+};
+HFONT own_font(OwnFont& kept, int size, int weight) {
+  if (!kept.font || kept.size != size || kept.weight != weight || kept.dpi != g_dpi) kept = {size, weight, g_dpi, make_font(kept.font, g_dpi, size, weight)};
+  return kept.font;
+}
+`);
+  }
+  const fontVariants: string[] = [];
+  for (const widget of ownFonts) {
+    const { node, name, control } = widget;
+    const size = effective(node, 'fontSize', String(Math.round(node.paint.fontSize ?? 0)), (value) => String(Math.round(value as number)), 'g_vw', 'g_vh');
+    const weightOf = (value: number): string => String(value === 700 ? 700 : value ? 400 : 0);
+    const weight = effective(node, 'fontWeight', weightOf(node.paint.fontWeight ?? 0), (value) => weightOf(value as number), 'g_vw', 'g_vh');
+    fontVariants.push(`static OwnFont own_${name};`, `const HFONT f_${name} = own_font(own_${name}, S(${size}), ${weight});`, `use_font(h[${control}], f_${name});`);
+  }
+
+  // --- layout ---
+  // A window whose places do not depend on its size does not ask for it.
+  const sized = rtl || app.variants || hasPainting || [...body, ...layout.functions].some((line) => line.includes('area.'));
+  const layoutLines: string[] = sized
+    ? ['RECT area;', 'GetClientRect(g_window, &area);', 'if (area.right <= 0 || area.bottom <= 0) return;  // minimized']
+    : [];
+  if (app.variants) layoutLines.push('g_vw = MulDiv(area.right, 96, static_cast<int>(g_dpi));', 'g_vh = MulDiv(area.bottom, 96, static_cast<int>(g_dpi));');
+  if (rtl) layoutLines.push('[[maybe_unused]] const int g_width = area.right;');
+  layoutLines.push(...fontVariants);
+  icons.forEach((widget, i) => layoutLines.push(`update_image(h[${widget.control}], images[${i}], forge_icons::icon_${widget.node.icon}, g_dpi, ${rtl ? 'g_rtl' : 'false'}, ${app.iconOnly(widget)});`));
+  for (const widget of controls) {
+    if (widget.node.kind !== 'text') continue;
+    const align = app.labelAlign(widget);
+    if (!align.constant) layoutLines.push(`align_label(h[${widget.control}], ${align.expr});`);
+  }
+  if (hasPainting && boxes.some((widget) => widget.flag !== undefined)) layoutLines.push('for (RECT& box : boxes) box = {};');
+  layoutLines.push(...body);
+  for (const widget of controls) {
+    if (widget.flag !== undefined && !widget.gone) layoutLines.push(`ShowWindow(h[${widget.control}], ${widget.flag} ? SW_SHOWNA : SW_HIDE);`);
+  }
+  if (redraws) layoutLines.push('RedrawWindow(g_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);');
+  const measures = layout.functions;
+  functions.push(...measures, fn('void layout()', layoutLines));
+
+  // --- window size ---
+  const style = stepped ? 'WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX' : 'WS_OVERLAPPEDWINDOW';
+  const hasMenu = menu ? 'TRUE' : 'FALSE';
+  if (stepped) {
+    functions.push(fn('SIZE window_size()', [
+      `static constexpr SIZE screens[] = {${steps.map((step) => `{${step.width}, ${step.height}}`).join(', ')}};`,
+      `return outer_size(S(screens[g_step].cx), S(screens[g_step].cy), ${style}, ${hasMenu}, g_dpi);`,
+    ]));
+  } else functions.push(fn('SIZE window_size()', [`return outer_size(S(${app.size[0]}), S(${app.size[1]}), ${style}, ${hasMenu}, g_dpi);`]));
+
+  if (ownKeys) functions.push(`HWND primary_button() { return ${app.buttonOfScreen('primary')}; }\n`);
+
+  // --- texts ---
+  const words = (value: TextValue, marked = false): string =>
+    translated && value.kind !== 'literal' ? `${marked ? 'render_marked' : 'render'}(${textExpr(ir, value)}).c_str()` : cppString(textOf(value));
+  const titled = steps.filter((step) => isText(step.title));
+  const windowTitle = ir.root.title ?? { kind: 'literal' as const, value: ir.app.displayName ?? ir.app.name };
+  if (titled.length > 0) {
+    functions.push(fn('void retitle()', [
+      'switch (g_step) {',
+      ...titled.map((step, i) => `  case ${i}: put_text(g_window, ${words(step.title!)}); break;`),
+      '}',
+    ]));
+  }
+  const usesNavigation = stepped && (used.next || used.back || used.step);
+  if (usesNavigation) {
+    functions.push(fn('void show_step(std::size_t index)', [
+      `if (index >= ${steps.length}) return;`,
+      'g_step = index;',
+      ...(titled.length > 0 ? ['retitle();'] : []),
+      'resize_kept_visible(g_window, window_size());',
+      'layout();',
+      `focus_default(g_window, ${ownKeys ? 'primary_button()' : 'nullptr'});`,
+    ]));
+  }
+
+  // --- what the actions call ---
+  const surface: string[] = [];
+  const stateWidgets = (id: string): Widget[] => controls.filter((widget) => widget.node.content?.kind === 'state' && widget.node.content.state === id);
+  if (translated) {
+    functions.push(...refresh(app, words));
+    functions.push(app.states.length > 0
+      ? fn('void set_state(StateId id, const Text& text)', ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();'])
+      : 'void set_state(StateId, const Text&) {}\n');
+  } else {
+    const cases = app.states.flatMap((id) => {
+      const widgets = stateWidgets(id);
+      if (widgets.length === 0) return [];
+      globals.push(`wchar_t text_${id}[${app.room(id)}] = ${wide(textOf(ir.states.find((state) => state.id === id)!.initial))};`);
+      return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `SetWindowTextW(h[${widget.control}], text_${id});`)] }];
+    });
+    if (cases.length === 1 && app.states.length === 1) functions.push(fn('void set_state(StateId, const char* text)', [...cases[0].lines, 'layout();']));
+    else if (cases.length === 0) functions.push('void set_state(StateId, const char*) {}\n');
+    else {
+      functions.push(fn('void set_state(StateId id, const char* text)', [
+        'switch (id) {',
+        ...cases.flatMap(({ id, lines }) => [`  case StateId::${id}:`, ...lines.map((line) => `    ${line}`), '    break;']),
+        '  default: return;',
+        '}',
+        'layout();',
+      ]));
+    }
+  }
+  surface.push('.set_state = set_state');
+  if (used.next) surface.push(`.go_next = ${stepped ? '[] { show_step(g_step + 1); }' : '[] {}'}`);
+  if (used.back) surface.push(`.go_back = ${stepped ? '[] { if (g_step > 0) show_step(g_step - 1); }' : '[] {}'}`);
+  if (used.step) surface.push(`.go_step = ${stepped ? '[](StepId id) { show_step(static_cast<std::size_t>(id)); }' : '[](StepId) {}'}`);
+  if (used.quit) surface.push('.quit = [] { PostMessageW(g_window, WM_CLOSE, 0, 0); }');
+  const answer = (value: string): string => (screens ? `[] { g_answer = SetupAnswer::${value}; PostMessageW(g_window, WM_CLOSE, 0, 0); }` : '[] {}');
+  if (used.finish) surface.push(`.finish = ${answer('Finish')}`);
+  if (used.openApp) surface.push(`.open_app = ${answer('JustOpen')}`);
+  if (used.open) {
+    includes.add('#include <shellapi.h>  // ShellExecuteA: <windows.h> leaves it out with WIN32_LEAN_AND_MEAN');
+    // Only an https address written in the app's source gets here (see build.ts).
+    surface.push('.open_url = [](const char* url) { ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL); }');
+  }
+  functions.push(`Surface g_surface = {${surface.join(', ')}};\n`);
+
+  if (asked) {
+    functions.push(fn('bool may_leave()', [
+      `return g_answer != SetupAnswer::Cancel || confirm(g_window, ${words(asked.text)}, ${words(asked.yes, true)}, ${words(asked.no, true)}, ${rtl ? 'g_rtl' : 'false'});`,
+    ]));
+  }
+
+  // --- creating the controls ---
+  const create: string[] = [];
+  const styles = controls.map((widget) => app.controlStyle(widget));
+  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' ? app.initialText(widget) : '');
+  if (controls.length > 4) {
+    create.push(
+      'static const struct { const wchar_t* type; const wchar_t* text; DWORD style; } rows[] = {',
+      ...controls.map((widget, i) => `  {${styles[i].type}, ${firstText(widget)}, ${styles[i].style}},`),
+      '};',
+      `for (int i = 0; i < ${controls.length}; ++i) h[i] = make_control(window, rows[i].type, rows[i].text, rows[i].style, ${FIRST_ID} + i);`,
+    );
+  } else {
+    controls.forEach((widget, i) => create.push(`h[${i}] = make_control(window, ${styles[i].type}, ${firstText(widget)}, ${styles[i].style}, ${idOf(widget)});`));
+  }
+  for (const widget of bars) {
+    const { node, control } = widget;
+    if (node.paint.color !== undefined) create.push(`set_bar_color(h[${control}], ${painted(node.paint.color, WINDOW_COLOR)});`);
+    create.push(`SendMessageW(h[${control}], PBM_SETRANGE32, 0, kProgressRange);`);
+    if (node.progress?.indeterminate) create.push(`SendMessageW(h[${control}], PBM_SETMARQUEE, TRUE, 30);`);
+    else if (node.progress?.source !== 'language-download') create.push(`set_fraction(h[${control}], ${Number(((node.progress?.value ?? 0) / (node.progress?.max ?? 1)).toFixed(4))});`);
+  }
+  if (textControls.length > 0) create.push('update_fonts();');
+
+  // --- right to left ---
+  if (rtl) {
+    const lines = ['if (g_rtl == rtl) return false;', 'g_rtl = rtl;'];
+    for (const widget of controls) lines.push(`direct(h[${widget.control}], ${widget.node.kind === 'select' || widget.node.kind === 'progress'}, rtl);`);
+    lines.push('set_extended_style(g_window, WS_EX_RTLREADING, rtl);');
+    if (menu) lines.push('mirror_menu(GetMenu(g_window), rtl);', 'DrawMenuBar(g_window);');
+    functions.splice(functions.findIndex((text) => text.startsWith('void refresh_all()')), 0, fn('bool set_rtl(bool rtl)', [...lines, 'return true;']));
+  }
+
+  if (dark) {
+    const lines = ['theme::apply(g_window);'];
+    if (menu) lines.push(`theme_menu(g_window, GetMenu(g_window), g_menu_brush, ${rtl ? 'g_rtl' : 'false'});`);
+    functions.push(fn('void apply_theme()', lines));
+  }
+
+  // --- painting ---
+  if (hasPainting) {
+    const paint: string[] = [`fill(dc, area, ${WINDOW_COLOR});`];
+    for (const widget of boxes) {
+      const { node } = widget;
+      const box = `boxes[${widget.painted}]`;
+      if (node.kind === 'icon') {
+        const under = app.behind(widget.parent);
+        const current = sometimes(node, 'color') ? colored(node, 'color', under, TEXT_COLOR) : TEXT_COLOR;
+        paint.push(`draw_icon(dc, ${box}, forge_icons::icon_${node.icon}, opaque(${current}));`);
+        continue;
+      }
+      const call = `fill_round(dc, ${box}, ${app.behind(widget)}, ${radiusOf(node)});`;
+      const shows = node.paint.background !== undefined ? 'true' : (node.variants ?? []).filter((variant) => variant.set.background !== undefined).map((variant) => `(${condition(variant.query)})`).join(' || ');
+      paint.push(shows === 'true' ? call : `if (${shows}) ${call}`);
+    }
+    functions.push(fn('void paint(HDC dc, const RECT& area)', paint));
+  }
+
+  if (customs.length > 0) {
+    const lines = ['ButtonLook look = {};', `UINT flags = DT_NOPREFIX;`, 'switch (GetDlgCtrlID(draw.hwndItem)) {'];
+    for (const widget of customs) {
+      const { node } = widget;
+      const under = app.behind(widget.parent);
+      const face = sometimes(node, 'background') ? colored(node, 'background', under, 'theme::color(COLOR_BTNFACE)') : 'theme::color(COLOR_BTNFACE)';
+      const link = node.link !== undefined;
+      const fallback = link ? 'theme::color(COLOR_HOTLIGHT)' : TEXT_COLOR;
+      const color = sometimes(node, 'color') ? colored(node, 'color', link ? under : 'look.face', fallback) : fallback;
+      lines.push(`  case ${idOf(widget)}:`, `    look.behind = ${under};`, `    look.face = ${face};`, `    look.text = ${color};`);
+      const radius = radiusRaw(node);
+      if (radius !== '0') lines.push(`    look.radius = ${radius};`);
+      if (link) lines.push('    look.link = true;');
+      if (node.icon !== undefined) lines.push(`    look.icon = &forge_icons::icon_${node.icon};`);
+      if (app.marks(widget)) lines.push('    flags = 0;');
+      lines.push('    break;');
+    }
+    lines.push('}', `draw_button(draw, look, flags, g_dpi, ${rtl ? 'g_rtl' : 'false'});`);
+    functions.push(fn('void draw_custom(const DRAWITEMSTRUCT& draw)', lines));
+  }
+
+  // --- messages ---
+  const cases: string[] = [];
+  const when = (message: string, lines: string[]): void => {
+    cases.push(`case ${message}:`, ...lines.map((line) => `  ${line}`));
+  };
+  const scoped = (message: string, lines: string[]): void => {
+    cases.push(`case ${message}: {`, ...lines.map((line) => `  ${line}`), '}');
+  };
+  // The window is already on a monitor, which may have another scale than the main one.
+  scoped('WM_CREATE', ['g_window = window;', 'g_dpi = GetDpiForWindow(window);', ...create, ...(dark ? ['apply_theme();'] : []), 'return 0;']);
+
+  const commands: string[] = [];
+  const handlers: string[] = [];
+  for (const widget of buttons) {
+    const handler = widget.node.handler;
+    if (handler === undefined) continue;
+    // A button that forge draws also tells of double clicks: only a click runs its action.
+    const action = `action_${handler}(g_surface);`;
+    handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
+  }
+  const cancel = app.buttonOfScreen('cancel');
+  if (only && handlers.length === 1) commands.push(`if (LOWORD(wparam) == ${idOf(only)}) action_${only.node.handler}(g_surface);`);
+  else {
+    const chosen = selects.length > 0
+      ? selects.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == CBN_SELCHANGE) choose_${widget.name}(static_cast<int>(SendMessageW(h[${widget.control}], CB_GETCURSEL, 0, 0))); break;`)
+      : [];
+    if (handlers.length + chosen.length > 0 || menu) {
+      const inner = handlers.length + chosen.length > 0 ? ['if (lparam) switch (LOWORD(wparam)) {', ...handlers, ...chosen, '}'] : [];
+      if (menu) {
+        const pick = `LOWORD(wparam) >= kFirstMenuItem && LOWORD(wparam) < kFirstMenuItem + ${languageChoices(i18n).length + 1}) choose_menu(LOWORD(wparam) - static_cast<int>(kFirstMenuItem));`;
+        inner.push(inner.length > 0 ? `else if (${pick}` : `if (!lparam && ${pick}`);
+      }
+      commands.push(...inner);
+    }
+  }
+  if (commands.length > 0) when('WM_COMMAND', [...commands, 'return 0;']);
+  // A dropdown keeps the height given to it only from the second layout after its font changes (another scale).
+  if (sized || selects.length > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
+  if (!stepped) {
+    scoped('WM_GETMINMAXINFO', ['const SIZE size = window_size();', 'reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.cx, size.cy};', 'return 0;']);
+  }
+  scoped('WM_DPICHANGED', [
+    '// Another scale: Windows suggests the rectangle that keeps the window under the pointer.',
+    'g_dpi = HIWORD(wparam);',
+    'const RECT* area = reinterpret_cast<const RECT*>(lparam);',
+    ...(textControls.length > 0 ? ['update_fonts();'] : []),
+    'SetWindowPos(window, nullptr, area->left, area->top, area->right - area->left, area->bottom - area->top, SWP_NOZORDER | SWP_NOACTIVATE);',
+    ...(stepped ? ['resize_kept_visible(window, window_size());'] : []),
+    'layout();',
+    'return 0;',
+  ]);
+
+  // Colors. A light window without any of the CSS keeps what a dialog has, high contrast included.
+  const colorsOfControls: string[] = [];
+  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button') && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
+  const texts = controls.some((widget) => widget.node.kind === 'text');
+  if (coloredControls.length > 0) {
+    colorsOfControls.push(`COLORREF text = ${TEXT_COLOR}, behind = ${WINDOW_COLOR};`, 'switch (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))) {');
+    for (const widget of coloredControls) {
+      const behind = app.behind(widget);
+      colorsOfControls.push(`  case ${idOf(widget)}:`);
+      if (behind !== WINDOW_COLOR) colorsOfControls.push(`    behind = ${behind};`);
+      if (sometimes(widget.node, 'color')) colorsOfControls.push(`    text = ${colored(widget.node, 'color', 'behind', TEXT_COLOR)};`);
+      colorsOfControls.push('    break;');
+    }
+    colorsOfControls.push('}', 'return control_colors(wparam, text, behind);');
+    scoped(dark || backed ? 'WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN' : 'WM_CTLCOLORSTATIC', colorsOfControls);
+  } else if (dark || hasPainting) {
+    when('WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN', [`return control_colors(wparam, ${TEXT_COLOR}, ${WINDOW_COLOR});`]);
+  } else if (texts) {
+    when('WM_CTLCOLORSTATIC', [
+      '// The colors of a dialog, in high contrast too.',
+      'SetTextColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_BTNTEXT));',
+      'SetBkColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_3DFACE));',
+      'return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_3DFACE));',
+    ]);
+  }
+  if (hasPainting) {
+    when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
+    scoped('WM_PAINT', [
+      'PAINTSTRUCT info;',
+      'const HDC target = BeginPaint(window, &info);',
+      'RECT area;',
+      'GetClientRect(window, &area);',
+      'HDC dc = nullptr;',
+      'const HPAINTBUFFER buffer = BeginBufferedPaint(target, &area, BPBF_COMPATIBLEBITMAP, nullptr, &dc);',
+      'paint(buffer ? dc : target, area);',
+      'if (buffer) EndBufferedPaint(buffer, TRUE);',
+      'EndPaint(window, &info);',
+      'return 0;',
+    ]);
+  } else if (dark) {
+    scoped('WM_ERASEBKGND', ['RECT area;', 'GetClientRect(window, &area);', `fill(reinterpret_cast<HDC>(wparam), area, ${WINDOW_COLOR});`, 'return 1;']);
+  }
+  if (dark) {
+    cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
+    if (selects.length > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
+  }
+  if (menu && dark) {
+    scoped('WM_MEASUREITEM', ['auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);', 'if (item.CtlType != ODT_MENU) break;', 'measure_menu_title(window, GetMenu(window), item, g_dpi);', 'return TRUE;']);
+    cases.push('case WM_NCPAINT:', 'case WM_NCACTIVATE: {', '  const LRESULT result = DefWindowProcW(window, message, wparam, lparam);', '  if (theme::dark()) draw_menu_border(window);', '  return result;', '}');
+  }
+  if (customs.length > 0 || (menu && dark)) {
+    const lines = ['const DRAWITEMSTRUCT& draw = *reinterpret_cast<const DRAWITEMSTRUCT*>(lparam);'];
+    if (menu && dark) lines.push(`if (draw.CtlType == ODT_MENU) draw_menu_title(GetMenu(window), draw, g_dpi, ${rtl ? 'g_rtl' : 'false'});`);
+    if (customs.length > 0) lines.push(menu && dark ? 'else draw_custom(draw);' : 'draw_custom(draw);');
+    lines.push('return TRUE;');
+    scoped('WM_DRAWITEM', lines);
+  }
+  if (ownKeys && buttons.some((widget) => widget.node.primary)) {
+    // The dialog keys ask which button looks like the default one.
+    when('DM_GETDEFID', ['if (const HWND primary = primary_button()) return MAKELRESULT(GetDlgCtrlID(primary), DC_HASDEFID);', 'return 0;']);
+  }
+  const primary = ownKeys ? 'primary_button()' : buttons.find((widget) => widget.node.primary) ? `h[${buttons.find((widget) => widget.node.primary)!.control}]` : 'nullptr';
+  if (only) {
+    when('WM_ACTIVATE', [
+      '// Coming back to the window returns the focus to the control that had it.',
+      'if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();',
+      `else SetFocus(g_focus ? g_focus : h[${only.control}]);`,
+      'return 0;',
+    ]);
+  } else {
+    when('WM_ACTIVATE', ['if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();', `else return_focus(window, g_focus, ${primary});`, 'return 0;']);
+  }
+  if (asked) when('WM_CLOSE', ['if (!may_leave()) return 0;', 'break;']);
+  when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
+  functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
+    'switch (message) {',
+    ...cases.join('\n').split('\n').map((line) => `  ${line}`),
+    '}',
+    'return DefWindowProcW(window, message, wparam, lparam);',
+  ]));
+
+  // --- running ---
+  const run: string[] = [];
+  if (screens && translated) run.push('const std::string before = stored_language();');
+  if (dark) run.push('theme::update();');
+  if (bars.length > 0) run.push('const INITCOMMONCONTROLSEX common = {sizeof(common), ICC_PROGRESS_CLASS};', 'InitCommonControlsEx(&common);');
+  if (hasPainting) run.push('BufferedPaintInit();');
+  run.push(`register_window(procedure, ${hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)'});`);
+  run.push('g_dpi = GetDpiForSystem();');
+  if (stepped) run.push('g_step = 0;');
+  if (menu) run.push('const HMENU bar = CreateMenu();', 'AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(CreatePopupMenu()), L"");');
+  run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
+  const title = titled.length > 0 ? wide(titled[0].title && !translated ? textOf(titled[0].title) : '') : wide(translated && windowTitle.kind !== 'literal' ? '' : textOf(windowTitle));
+  run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, nullptr, ${menu ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return ${screens ? 'g_answer' : '1'};`);
+  if (translated) {
+    // A cached language pack is applied before the window shows, so there is no flash of English.
+    run.push('set_refresh_hook(refresh_all);', 'start_gui_language();');
+    for (const state of ir.states) run.push(`g_states[static_cast<std::size_t>(StateId::${state.id})] = ${textExpr(ir, state.initial)};`);
+    run.push('refresh_all();');
+  }
+  run.push(
+    'if (g_dpi != assumed) {  // WM_CREATE found another scale than the one the window was sized for',
+    '  const SIZE actual = window_size();',
+    '  SetWindowPos(g_window, nullptr, 0, 0, actual.cx, actual.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);',
+    '}',
+    'layout();',
+    'ShowWindow(g_window, SW_SHOWDEFAULT);',
+    '',
+    'MSG message;',
+    'while (GetMessageW(&message, nullptr, 0, 0) > 0) {',
+  );
+  if (ownKeys) {
+    run.push(`  if (handle_key(message, g_window, primary_button(), ${cancel})) continue;`);
+  } else {
+    run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && (message.lParam & (1 << 30))) continue;  // held down: once');
+  }
+  run.push(
+    '  if (IsDialogMessageW(g_window, &message)) continue;  // Tab, Enter and Space work as in a dialog',
+    '  TranslateMessage(&message);',
+    '  DispatchMessageW(&message);',
+    '}',
+    ...(hasPainting ? ['BufferedPaintUnInit();'] : []),
+    // The app's own window comes next in this process, with another procedure under the same class name.
+    ...(screens ? ['UnregisterClassW(L"forge-window", GetModuleHandleW(nullptr));'] : []),
+  );
+  if (screens) {
+    if (translated) run.push('if (g_answer == SetupAnswer::Cancel) restore_language(before);');
+    run.push('return g_answer;');
+  } else run.push('return static_cast<int>(message.wParam);');
+
+  const head = screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens()' : 'int forge_app::run_ui(int, char**)';
+  const iconHeader = ir.icons ? '#include "forge_icons.hpp"\n' : '';
+  const stepsOnly = stepped ? '#include <cstddef>\n' : '';
   return `// Generated by forge. Do not edit.
-${icons}#include "win_surface.hpp"
-${screens ? '#include "win_setup.hpp"\n' : ''}
+#include <windows.h>
+${[...includes].map((line) => `${line}\n`).join('')}
+${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
+#include "forge_app.hpp"
+${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
+
 using namespace forge::win;
 using namespace forge_app;
 
 namespace {
 
-WidgetMemory<${count(layout)}> g_widgets;
-Window g_window(g_widgets);
-${answered}${surface}
+${globals.join('\n')}
 
-${onClick}
-
-${mayLeave}void build() {
-  ${windowTitle}
-  g_window.set_size(${size[0]}, ${size[1]});
-
-${emitter.lines.join('\n')}
-${menu}}
-
+${functions.join('\n')}
 }  // namespace
 
-${screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens() {' : 'int forge_app::run_ui(int, char**) {'}
-${screens && translated ? '  const std::string before = stored_language();\n' : ''}  build();
-  g_window.on_click = on_click;
-${asked ? '  g_window.on_close = may_leave;\n' : ''}${language}${screens ? `  g_window.run();\n${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;` : '  return g_window.run();'}
-}
+${head} {
+${block(run)}}
 `;
+}
+
+// The radius in pixels of the drawing (CSS pixels: draw_button scales it).
+function radiusRaw(node: LayoutNode): string {
+  return effective(node, 'radius', String(Math.round(node.paint.radius ?? 0)), (value) => String(Math.round(value as number)), 'g_vw', 'g_vh');
+}
+
+// In an app with language packs: refresh_all() renders every text again (before the window shows, when a state changes
+// and when the language changes), and what the dropdown and the menu choose.
+function refresh(app: App, words: (value: TextValue, marked?: boolean) => string): string[] {
+  const { ir, i18n, controls, menu, rtl, steps } = app;
+  const out: string[] = [];
+  const selects = controls.filter((widget) => widget.node.kind === 'select');
+  const choices = languageChoices(i18n);
+  const hasOffline = menu || selects.length > 0;
+  if (hasOffline) {
+    out.push(fn('std::string name_of(const char* value, const Text& name)', ['return render(name) + (*value && language_offline(value) ? render(Text::tr(" (offline)")) : "");']));
+  }
+  if (app.states.length > 0) out.push(`Text g_states[${app.states.length}];\n`);
+  for (const widget of selects) {
+    const values = widget.node.languages ?? [];
+    out.push(`const char* const values_${widget.name}[] = {${values.map(([value]) => cppString(value)).join(', ')}};\nconst char* const names_${widget.name}[] = {${values.map(([, name]) => cppString(name)).join(', ')}};\n`);
+  }
+  if (menu) out.push(`const char* const menu_values[] = {"", ${choices.map(([value]) => cppString(value)).join(', ')}};\n`);
+
+  const lines: string[] = [];
+  lines.push(rtl ? 'bool changed = set_rtl(active_rtl());  // mirrored: everything moves' : 'bool changed = false;');
+  const put = (widget: Widget, value: TextValue | string): string => {
+    const marked = app.marks(widget);
+    const text = typeof value === 'string' ? `${marked ? 'render_marked' : 'render'}(${value}).c_str()` : words(value, marked);
+    return `changed |= put_text(h[${widget.control}], ${text});`;
+  };
+  // Many texts that are only a message are a table and one loop.
+  const plain: [Widget, string][] = [];
+  for (const widget of controls) {
+    const { content } = widget.node;
+    if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button')) continue;
+    if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
+    else if (content.kind !== 'literal') {
+      const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
+      if (id === undefined) lines.push(put(widget, content));
+      else plain.push([widget, id]);
+    }
+  }
+  if (plain.length < 8) lines.push(...plain.map(([widget]) => put(widget, widget.node.content as TextValue)));
+  else {
+    const marks = plain.some(([widget]) => app.marks(widget));
+    const shown = marks ? '(text.marked ? render_marked(message) : render(message))' : 'render(message)';
+    lines.push(
+      `static constexpr struct { unsigned short control, message;${marks ? ' bool marked;' : ''} } texts[] = {${plain.map(([widget, id]) => `{${widget.control}, ${id}${marks ? `, ${app.marks(widget)}` : ''}}`).join(', ')}};`,
+      'for (const auto& text : texts) {',
+      '  const Text message = Text::msg(text.message);',
+      `  changed |= put_text(h[text.control], ${shown}.c_str());`,
+      '}',
+    );
+  }
+  if (steps.some((step) => step.title)) lines.push('retitle();');
+  else if (ir.root.title && ir.root.title.kind !== 'literal') lines.push(`put_text(g_window, ${words(ir.root.title)});`);
+  for (const widget of selects) {
+    const count = widget.node.languages?.length ?? 0;
+    lines.push(
+      '{',
+      '  const std::string active = active_language();',
+      `  std::string names[${count}];`,
+      `  const char* shown[${count}];`,
+      '  int selected = 0;',
+      `  for (int i = 0; i < ${count}; ++i) {`,
+      `    if (active == values_${widget.name}[i]) selected = i;`,
+      `    names[i] = name_of(values_${widget.name}[i], Text(names_${widget.name}[i]));`,
+      '    shown[i] = names[i].c_str();',
+      '  }',
+      `  changed |= set_choices(h[${widget.control}], shown, ${count}, selected);`,
+      '}',
+    );
+  }
+  if (menu) {
+    const count = choices.length + 1;
+    lines.push(
+      '{',
+      '  const std::string stored = stored_language();',
+      `  const char* const titles[] = {nullptr, ${choices.map(([, name]) => cppString(name)).join(', ')}};`,
+      `  std::string names[${count}];`,
+      `  MenuEntry entries[${count}];`,
+      `  for (int i = 0; i < ${count}; ++i) {`,
+      '    names[i] = i == 0 ? render(Text::tr("Auto (system language)")) : name_of(menu_values[i], Text(titles[i]));',
+      '    entries[i] = {names[i].c_str(), menu_values[i] == stored, !*menu_values[i] || !language_offline(menu_values[i])};',
+      '  }',
+      `  set_menu(g_window, GetMenu(g_window), render(Text::tr("Language")).c_str(), entries, ${count}, kFirstMenuItem, ${rtl ? 'g_rtl' : 'false'});`,
+      '}',
+    );
+  }
+  const bars = controls.filter((widget) => widget.node.progress?.source === 'language-download');
+  const waiting = controls.filter((widget) => widget.node.disabledDuringDownload);
+  const views = app.widgets.filter((widget) => widget.node.when !== undefined && !widget.gone);
+  if (bars.length + waiting.length + views.length > 0) lines.push('const bool downloading = download_active();');
+  const show = (name: string, condition: string): void => {
+    lines.push(`if (on_${name} != ${condition}) on_${name} = !on_${name}, changed = true;`);
+  };
+  for (const widget of bars) {
+    show(widget.name, 'downloading');
+    lines.push(`if (downloading) set_fraction(h[${widget.control}], download_progress(""));`);
+  }
+  const primary = controls.some((widget) => widget.node.primary) ? app.buttonOfScreen('primary') : 'nullptr';
+  for (const widget of waiting) lines.push(`set_enabled(g_window, h[${widget.control}], !downloading, ${primary});`);
+  for (const widget of views) show(widget.name, widget.node.when === 'language-failed' ? 'download_failed()' : 'downloading');
+  lines.push('if (changed) layout();');
+  if (menu) out.unshift('constexpr UINT kFirstMenuItem = 0x4000;  // above the ids of the controls\n');
+  out.push(fn('void refresh_all()', lines));
+
+  if (menu) out.push(fn('void choose_menu(int index)', ['choose_language(menu_values[index]);']));
+  for (const widget of selects) {
+    const count = widget.node.languages?.length ?? 0;
+    out.push(fn(`void choose_${widget.name}(int index)`, [
+      '// The user picked a language: an offline one goes back to the active one.',
+      `if (index < 0 || index >= ${count}) return;`,
+      `if (language_offline(values_${widget.name}[index])) refresh_all();`,
+      `else choose_language(values_${widget.name}[index]);`,
+    ]));
+  }
+  return out;
 }

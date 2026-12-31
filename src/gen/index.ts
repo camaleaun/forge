@@ -35,14 +35,13 @@ import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
 import { generateSetupInfo } from './windows-setup.ts';
 import { LIGHT_THEME_HPP } from './windows-light.ts';
-import { windowsFeatures } from './windows-features.ts';
 import { generateWindowsUi } from './windows.ts';
 
 export const TARGETS = ['macos', 'linux', 'windows'];
 // Hand-written runtime sources that the build copies next to the generated files.
 export const RUNTIME_FILES = ['main.cpp', 'cli_surface.hpp'];
 // Windows has no layout containers and no console in a window program: the runtime brings both, and the setup.
-export const UI_RUNTIME_FILES_WINDOWS = ['win_layout.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
+export const UI_RUNTIME_FILES_WINDOWS = ['win_kit.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
 // The app's own first-run screens. Windows runs them from its installer; the others on the first run.
 export const SETUP_SCREENS_RUNTIME_FILES = ['setup_screens.hpp', 'setup_screens.cpp'];
 // forge::remote (the HTTP layer) is copied only for apps that use it: today those with language packs.
@@ -173,11 +172,11 @@ function hasSetupScreens(ir: Ir): boolean {
 function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta): ProjectFiles {
   const icon = ir.app.icon !== undefined && iconSvg !== undefined;
   const files: ProjectFiles = new Map([
-    ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle)],
+    ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle, true)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), features: windowsFeatures(ir, i18n), setupScreens: hasSetupScreens(ir) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],

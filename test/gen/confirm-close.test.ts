@@ -21,6 +21,6 @@ describe('given setup screens that ask before they are left', () => {
     }
     assert.match(file(confirmSetupIr(), 'macos', 'ui_setup.mm'), /\[window setDelegate:target\]/);
     assert.match(file(confirmSetupIr(), 'linux', 'ui_setup.cpp'), /"close-request", G_CALLBACK\(may_leave\)/);
-    assert.match(file(confirmSetupIr(), 'windows', 'ui_setup.cpp'), /g_window\.on_close = may_leave;/);
+    assert.match(file(confirmSetupIr(), 'windows', 'ui_setup.cpp'), /case WM_CLOSE:\n\s+if \(!may_leave\(\)\) return 0;/);
   });
 });

@@ -43,13 +43,13 @@ describe('given a <link>', () => {
     assert.match(source('macos'), /setContentTintColor:\[NSColor linkColor\]/);
     assert.match(source('linux'), /gtk_widget_add_css_class\(w_link, "link"\)/);
     assert.match(source('linux'), /g_app_info_launch_default_for_uri/);
-    assert.match(source('windows'), /w_link->link = true;/);
-    assert.match(source('windows'), /FORGE_HAS_LINK=1/);
+    assert.match(source('windows'), /look\.link = true;/);
+    assert.match(source('windows'), /ShellExecuteA\(nullptr, "open", url,/);
     for (const target of ['macos', 'linux', 'windows']) assert.match(source(target), /out\.open_url\("https:\/\/example\.com\/"\);/);
   });
   it('when an app has no link, then nothing about links is generated', () => {
     for (const target of ['macos', 'linux']) assert.doesNotMatch(source(target, helloIr()), /open_url|linkColor/);
-    assert.match(source('windows', helloIr()), /FORGE_HAS_LINK=0/);
+    assert.doesNotMatch(source('windows', helloIr()), /open_url|look\.link|ShellExecute/);
   });
   it('when the preview is rendered, then it is an anchor that opens another tab', () => {
     assert.match(renderPage(linkIr()), /<a id="link" href="https:\/\/example\.com\/" target="_blank" rel="noopener noreferrer"[^>]*>Project page<\/a>/);

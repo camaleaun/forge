@@ -54,7 +54,7 @@ describe('given an app with a display name', () => {
     const ir = named();
     delete ir.root.title;
     assert.match(file('macos', 'ui_macos.mm', ir), /setTitle:@"Hello Forge"/);
-    assert.match(file('windows', 'ui_windows.cpp', ir), /set_title\("Hello Forge"\)/);
+    assert.match(file('windows', 'ui_windows.cpp', ir), /L"forge-window", L"Hello Forge"/);
     assert.match(file('linux', 'ui_linux.cpp', ir), /gtk_window_set_title\(GTK_WINDOW\(window\), "Hello Forge"\)/);
   });
 });

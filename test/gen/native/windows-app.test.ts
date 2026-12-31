@@ -16,7 +16,8 @@ import { PT_FILE, PT_PACK, optionsFor, ptName, markedIr, failedIr, systemColorIr
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { footerIr, titledStepsIr } from './steps-irs.ts';
 import { everythingIr } from './all-features-ir.ts';
-import { setupIr } from './setup-irs.ts';
+import { confirmSetupIr, setupIr } from './setup-irs.ts';
+import { followingIr } from './win-irs.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -105,13 +106,15 @@ describe('given generated Windows apps', { skip }, () => {
   let screens = '';
   let everything = '';
   let resizing = '';
+  let following = '';
+  let asking = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -126,6 +129,8 @@ describe('given generated Windows apps', { skip }, () => {
       build('resizing', resizeIr()),
       build('linked', linkIr()),
       build('screens', setupIr()),
+      build('following', followingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
+      build('asking', confirmSetupIr(), { i18n: optionsFor({ appId: APP_ID }) }),
     ]);
   });
   after(() => {
@@ -282,6 +287,8 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal((await app.drive('click', 'Next', 'wait', '50', 'dump'))[0], 'window 420 200 Ready');
     await app.drive('click', 'Just open');
     assert.equal((await app.drive('wait', '500', 'dump'))[0], 'window 320 120 Hello, forge');
+    // The app's own window, not the screens again under its name: its button works.
+    await app.drive('click', 'Greet', 'until', 'Hello, world!', '2000');
     app.stop();
   });
 
@@ -371,6 +378,89 @@ describe('given generated Windows apps', { skip }, () => {
     assert.ok(dump.some((line) => /^Button .* &Greet$/.test(line)), dump.join('\n'));
     app.stop();
     await app.exit;
+  });
+
+  it('when the monitor has another scale, then every control keeps its place and size', async () => {
+    const boxes = (dump: string[]) => dump.slice(1).map((line) => line.split(' ').slice(1, 5).map(Number));
+    for (const [name, binary] of [['hello', hello], ['footer', footer], ['everything', everything], ['wrapped', wrapped], ['resizing', resizing]] as const) {
+      const app = open(binary, { FORGE_LOCALE_PREFERENCE: 'en' });
+      const first = await app.drive('wait', '200', 'dump');
+      for (const dpi of ['144', '192', '96']) {
+        const scaled = await app.drive('dpi', dpi, 'dump');
+        assert.equal(scaled[0], first[0], `${name} at ${dpi}`);
+        const [was, is] = [boxes(first), boxes(scaled)];
+        assert.equal(is.length, was.length, `${name} at ${dpi}`);
+        // Texts are measured in the font of each scale: a few percent of difference, not another layout.
+        was.forEach((box, i) => box.forEach((value, side) => assert.ok(Math.abs(is[i][side] - value) <= Math.max(3, value * 0.06), `${name} at ${dpi}, control ${i}: ${is[i]} for ${box}`)));
+      }
+      app.stop();
+      await app.exit;
+    }
+  });
+
+  it('when setup screens ask before they are left, then No stays, Yes leaves and finishing asks nothing', async () => {
+    const env = { FORGE_LOCALE_PREFERENCE: 'en' };
+    const app = open(releaseFile(asking), env);
+    await app.drive('close');
+    const asked = await app.drive('dialog', 'dump', 'press', '7');
+    assert.deepEqual(asked.slice(1).sort(), ['Button &No', 'Button &Yes'], asked.join('\n'));
+    assert.ok((await app.drive('wait', '200', 'dump')).some((line) => line.endsWith(' Next')), 'No keeps the screens');
+    await app.drive('click', 'Cancel');
+    await app.drive('dialog', 'press', '6');
+    assert.equal(await app.exit, 0);
+    const other = open(releaseFile(asking), env);
+    await other.drive('click', 'Next', 'wait', '50', 'click', 'Just open');
+    assert.match((await other.drive('wait', '500', 'dump'))[0], /^window 320 120 /);
+    other.stop();
+  });
+
+  it('when a link is shown, then forge draws it: underlined words in the link color, without a face', async () => {
+    const app = open(linked, { FORGE_APPEARANCE: 'light' });
+    const line = (await app.drive('wait', '200', 'dump')).find((l) => l.endsWith(' Project page'))!;
+    const [x, y, width, height] = line.split(' ').slice(1, 5).map(Number);
+    const column = await app.drive(...Array.from({ length: height }, (_, i) => ['pixel', String(x + Math.floor(width / 2)), String(y + i)]).flat());
+    assert.ok(column.includes('0066cc'), `no line under the words: ${column.join(' ')}`);
+    assert.equal(column[0], 'f0f0f0');
+    app.stop();
+    await app.exit;
+  });
+
+  describe('and an app whose screens follow the language', () => {
+    let server: Server;
+    let finish = () => {};
+    let url = '';
+    before(async () => {
+      server = createServer((req, res) => {
+        const bytes = Buffer.from(PT_PACK);
+        res.writeHead(200, { 'Content-Length': bytes.length });
+        res.write(bytes.subarray(0, 10));
+        finish = () => res.end(bytes.subarray(10));
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    });
+    after(() => { server?.closeAllConnections(); server?.close(); });
+
+    it('when a language is fetched, then the text for it shows meanwhile; the titles and the drawn button follow', async () => {
+      const app = open(following, { FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: join(base, 'following'), FORGE_LOCALE_PREFERENCE: 'en', FORGE_APPEARANCE: 'light' });
+      const shows = (dump: string[], text: string) => dump.some((line) => line.endsWith(` ${text}`));
+      const first = await app.drive('wait', '200', 'dump');
+      assert.match(first[0], / Greet$/);
+      assert.ok(shows(first, '&Greet') && !shows(first, 'Fetching'), first.join('\n'));
+      const during = await app.drive('select', '1', 'wait', '500', 'dump');
+      assert.ok(shows(during, 'Fetching'), during.join('\n'));
+      finish();
+      const done = await app.drive('until', '&Greet', '100', 'wait', '1500', 'dump');
+      assert.ok(!shows(done, 'Fetching'), done.join('\n'));
+      assert.match(done[0], / Cumprimentar$/, 'the title of the screen follows the language');
+      // The button with colors of its own is drawn by forge, also with a shortcut letter.
+      const [x, y, , height] = done.find((line) => /^Button .* &Greet$/.test(line))!.split(' ').slice(1, 5).map(Number);
+      assert.deepEqual(await app.drive('pixel', String(x + 6), String(y + Math.floor(height / 2))), ['ffff00']);
+      assert.match((await app.drive('click', 'Next', 'wait', '100', 'dump'))[0], / Aperte o botão$/);
+      assert.match((await app.drive('key', 'escape', 'wait', '100', 'dump'))[0], / Cumprimentar$/);
+      app.stop();
+      await app.exit;
+    });
   });
 
   describe('and an app with a downloadable language', () => {

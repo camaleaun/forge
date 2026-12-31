@@ -13,7 +13,11 @@ function ir() {
 
 describe('given an element shown only while the language downloads', () => {
   it('when the projects are generated, then each window hides it until a download runs', () => {
-    for (const target of ['macos', 'linux', 'windows']) {
+    const windows = generateProject(ir(), 'windows', { i18n: helloI18nOptions() }).get('ui_windows.cpp') as string;
+    assert.match(windows, /if \(on_fetching != downloading\)/);
+    assert.match(windows, /ShowWindow\(h\[\d+\], on_fetching \? SW_SHOWNA : SW_HIDE\);/);
+    assert.doesNotMatch(windows, /download_failed\(\)/);
+    for (const target of ['macos', 'linux']) {
       const source = [...generateProject(ir(), target, { i18n: helloI18nOptions() }).values()].join('\n');
       assert.match(source, /g_surface\.add_downloading_view\(w_fetching\);/, target);
       assert.doesNotMatch(source, /add_failed_view\(w_fetching\)/, target);

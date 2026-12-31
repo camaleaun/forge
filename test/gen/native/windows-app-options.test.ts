@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { RUNTIME_DIR, generateProject, runtimeFilesFor, writeProjectFiles } from '../../../src/gen/index.ts';
-import { FEATURES, featureDefines, type Feature, type WindowsFeatures } from '../../../src/gen/windows-features.ts';
+import { FEATURE_APPS } from './win-features.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { helloI18nOptions, helloIr } from '../helpers.ts';
@@ -50,7 +50,7 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
     const limit = (process.arch === 'arm64' ? 33_280 : 33_792) + 1024;
     assert.ok(statSync(program).size <= limit, `${statSync(program).size} bytes is not under ${limit}`);
     const map = readFileSync(program.replace(/\.exe$/, '.map'), 'latin1');
-    assert.match(map, /win_ui(\.cpp)?\.obj/);
+    assert.match(map, /ui_windows(\.cpp)?\.obj/);
     assert.deepEqual([...new Set(map.match(/\?\?2@\w+|\w*(?:_Xlength|throw_bad_|_CxxThrowException|__std_exception)\w*/g))], []);
   });
 
@@ -58,15 +58,14 @@ describe('given app options and Visual C++', { skip: skipNoMsvc }, () => {
     build('bare', { install: false }, bareTranslatedIr(), helloI18nOptions({ menu: false }));
   });
 
-  // Every feature on by itself, and off by itself: none may depend on another being there.
-  it('when each feature of the window is compiled alone and left out alone, then the runtime compiles without warnings', () => {
-    const set = (on: (feature: Feature) => boolean) => Object.fromEntries(FEATURES.map((feature) => [feature, on(feature)])) as WindowsFeatures;
-    for (const one of FEATURES) {
-      for (const features of [set((feature) => feature === one), set((feature) => feature !== one)]) {
-        for (const extra of [[], ['/DFORGE_ICONS', '/DFORGE_RTL', '/DFORGE_MNEMONICS']]) {
-          compileObject(base, join(RUNTIME_DIR, 'win_ui.cpp'), ['/wd4100', ...featureDefines(features).map((define) => `/D${define}`), ...extra] /* the flags of CMakeLists.txt */);
-        }
-      }
+  // Each thing a window can carry, alone in the smallest app: none may depend on another being there.
+  it('when an app has one feature of the window, then its window compiles without warnings', () => {
+    for (const [index, [, make]] of FEATURE_APPS.entries()) {
+      const ir = make();
+      const source = join(base, `feature ${index}`);
+      writeProjectFiles(generateProject(ir, 'windows'), source);
+      for (const name of runtimeFilesFor(undefined, 'windows', ir)) writeFileSync(join(source, name), readFileSync(join(RUNTIME_DIR, name)));
+      compileObject(source, join(source, 'ui_windows.cpp'), ['/wd4100', '/DFORGE_SETUP']);
     }
   });
 

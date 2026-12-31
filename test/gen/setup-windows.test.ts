@@ -2,7 +2,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { generateProject } from '../../src/gen/index.ts';
-import { windowsFeatures } from '../../src/gen/windows-features.ts';
 import { helloIr } from './helpers.ts';
 import { setupIr } from './native/setup-irs.ts';
 
@@ -11,8 +10,8 @@ describe('given an app with setup screens, generated for Windows', () => {
   const file = (name: string) => files.get(name) as string;
   it('then the screens are a second window that the installer opens', () => {
     assert.match(file('ui_setup.cpp'), /forge_app::SetupAnswer forge_app::run_setup_screens\(\)/);
-    assert.match(file('ui_setup.cpp'), /void finish\(\) override/);
-    assert.match(file('ui_setup.cpp'), /g_window\.set_title\("Setup"\)/);
+    assert.match(file('ui_setup.cpp'), /\.finish = \[\] \{ g_answer = SetupAnswer::Finish;/);
+    assert.match(file('ui_setup.cpp'), /L"forge-window", L"Setup"/);
     assert.doesNotMatch(file('ui_windows.cpp'), /welcome/);
     assert.match(file('CMakeLists.txt'), /ui_setup\.cpp/);
     assert.match(file('CMakeLists.txt'), /FORGE_SETUP_SCREENS/);
@@ -22,8 +21,9 @@ describe('given an app with setup screens, generated for Windows', () => {
   it('then the steps of each window are numbered from zero', () => {
     assert.match(file('forge_app.hpp'), /enum class StepId \{ welcome = 0, ready = 1 \};/);
   });
-  it('then the runtime has what either window uses', () => {
-    assert.equal(windowsFeatures(setupIr()).steps, true);
+  it('then only the window with screens carries what shows them', () => {
+    assert.match(file('ui_setup.cpp'), /show_step/);
+    assert.doesNotMatch(file('ui_windows.cpp'), /g_step/);
   });
   it('when an app has no setup, then nothing about it is generated', () => {
     const plain = generateProject(helloIr(), 'windows', {});

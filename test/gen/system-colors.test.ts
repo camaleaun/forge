@@ -30,8 +30,8 @@ describe('given a system color name', () => {
   });
   it('when the Windows project is generated, then colors ask the system at paint time', () => {
     const text = source('windows');
-    assert.match(text, /background = system_color\(COLOR_WINDOW\);/);
-    assert.match(text, /color = system_color\(COLOR_GRAYTEXT\);/);
+    assert.match(text, /fill_round\(dc, boxes\[0\], theme::color\(COLOR_WINDOW\), 0\);/);
+    assert.match(text, /text = theme::color\(COLOR_GRAYTEXT\);/);
     assert.doesNotMatch(text, /system:/);
   });
   it('when the preview is rendered, then colors are the system colors of CSS', () => {

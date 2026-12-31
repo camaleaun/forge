@@ -23,8 +23,8 @@ describe('given the hello IR and the windows target', () => {
   it('when generating, then there is nothing of the other targets', () => {
     assert.deepEqual([...files.keys()].sort(), ['CMakeLists.txt', 'actions.cpp', 'app.manifest', 'app.rc', 'cli_router.cpp', 'forge_app.hpp', 'msi-patch.xml', 'setup.cpp', 'ui_windows.cpp']);
   });
-  it('when the runtime files are listed, then the window, the layout, the console and the setup are there, and no HTTP', () => {
-    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_layout.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp']);
+  it('when the runtime files are listed, then the window kit, the console and the setup are there, and no HTTP', () => {
+    assert.deepEqual(runtimeFilesFor(undefined, 'windows'), ['main.cpp', 'cli_surface.hpp', 'win_kit.hpp', 'win_theme.hpp', 'win_theme.cpp', 'win_console.cpp', 'win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp']);
   });
 });
 
@@ -33,8 +33,8 @@ describe('given the hello IR with language packs and the windows target', () => 
     t.assert.fileSnapshot(generateWindowsUi(helloI18nIr(), helloI18nOptions()), golden('ir-hello-i18n-windows', 'ui_windows.cpp'), { serializers });
   });
   it('when the Language menu is off, then no menu is made', () => {
-    assert.ok(generateWindowsUi(helloI18nIr(), helloI18nOptions()).includes('g_surface.add_menu_language("pt-BR"'));
-    assert.ok(!generateWindowsUi(helloI18nIr(), helloI18nOptions({ menu: false })).includes('menu'));
+    assert.ok(generateWindowsUi(helloI18nIr(), helloI18nOptions()).includes('const char* const menu_values[] = {"", "en", "pt-BR"};'));
+    assert.doesNotMatch(generateWindowsUi(helloI18nIr(), helloI18nOptions({ menu: false })), /menu/i);
   });
   it('when downloads are possible, then WinHTTP is linked and its adapter copied; a bundled language needs neither', () => {
     const bundled = helloI18nOptions({ bundle: { tag: 'pt-BR', text: 'x' } });
@@ -49,35 +49,34 @@ describe('given the hello IR with language packs and the windows target', () => 
 });
 
 describe('given @media variants, steps and buttons with colors', () => {
-  it('when a variant changes the layout or the paint, then it becomes a function over the properties, in cascade order', () => {
+  it('when a variant changes the layout or the paint, then it becomes a condition, the later rule winning', () => {
     const source = generateWindowsUi(variantsIr());
-    assert.ok(source.includes('      {kAuto, 500, kAuto, kAuto, [](Props& p) { p.layout.horizontal = true; p.layout.gap = 4; p.layout.padding = {1, 2, 3, 4}; p.background = rgba(0x102030ff); p.radius = 6; }},'));
-    assert.ok(source.includes('      {400, kAuto, kAuto, 300, [](Props& p) { p.layout.gap = 2; }},'));
-    assert.ok(source.includes('p.layout.width = kAuto;'), 'width: auto');
+    assert.ok(source.includes('S((g_vw >= 400 && g_vh <= 300 ? 2 : (g_vw <= 500 ? 4 : 12)))'), 'gap, in cascade order');
+    assert.ok(source.includes('const bool row_window_0 = (g_vw <= 500 ? true : false);'));
+    assert.match(source, /\(g_vw >= 450 \? -1 : (S\(100\)|s100)\)/, 'width: auto');
+    assert.ok(source.includes('if ((g_vw <= 500)) fill_round(dc, boxes[0], (g_vw <= 500 ? RGB(0x10, 0x20, 0x30) : theme::color(COLOR_3DFACE)), S((g_vw <= 500 ? 6 : 0)));'), source);
   });
-  it('when the app has steps, then each one is a page with its size, and a missing side is the root size', () => {
+  it('when the app has steps, then each one is a screen with its size, and a missing side is the root size', () => {
     const source = generateWindowsUi(stepsIr());
-    assert.ok(source.includes('g_window.add_step(w_first, 420, 180);'));
-    assert.ok(source.includes('g_window.add_step(w_second, 600, 200);'));
-    assert.ok(source.includes('void go_step(StepId id) override'));
+    assert.ok(source.includes('static constexpr SIZE screens[] = {{420, 180}, {600, 200}};'));
+    assert.match(source, /\.go_step = \[\]\(StepId id\) \{ show_step\(/);
   });
   it('when a button has a background, then forge draws it; a plain one keeps the look of the system', () => {
     const ir = helloIr();
     ir.root.children.push(node('button', 'red', { content: { kind: 'literal', value: 'Red' }, style: { background: '#ff0000ff' } }));
     const source = generateWindowsUi(ir);
-    assert.ok(source.includes('w_red->custom = true;'));
-    assert.ok(!source.includes('w_button_2->custom'));
+    assert.match(source, /L"Red", WS_VISIBLE \| WS_TABSTOP \| BS_OWNERDRAW/);
+    assert.match(source, /L"Greet", WS_VISIBLE \| WS_TABSTOP,/);
   });
 });
 
 describe('given an app without a button that runs an action', () => {
   // /W4 warns about a switch with only a default (C4065).
-  it('when the windows target is generated, then the click handler has no empty switch', () => {
+  it('when the windows target is generated, then there is no command to handle', () => {
     const ir = helloIr();
     ir.root.children = [node('text', 't1', { content: { kind: 'literal', value: 'T' } })];
     ir.handlers = [];
-    const source = generateWindowsUi(ir);
-    assert.ok(source.includes('void on_click(int) {}') && !source.includes('switch (handler)'), source);
+    assert.doesNotMatch(generateWindowsUi(ir), /WM_COMMAND:/);
   });
 });
 
@@ -174,5 +173,32 @@ describe('given the installers of a Windows app', () => {
     };
     const order = ['0.4.9', '0.5.0-rc.1', '0.5.0-rc.12', '0.5.0', '0.10.0', '1.0.0'].map(number);
     order.slice(1).forEach((value, index) => assert.ok(value > order[index], String(index)));
+  });
+});
+
+describe('given an app with a long column of labels and buttons', () => {
+  const column = (count: number): ReturnType<typeof helloIr> => {
+    const ir = helloIr();
+    for (let i = 0; i < count; ++i) ir.root.children.push(node('text', `label${i}`, { content: { kind: 'literal', value: `Label ${i}` } }));
+    return ir;
+  };
+
+  // Sizes: a table and one loop instead of a measure and a move written out for each control.
+  it('when the windows target is generated, then the column is written as data; a short one is written out', () => {
+    assert.match(generateWindowsUi(column(30)), /stack_column\(h, fonts, stack_window_0_0, 32, /);
+    assert.doesNotMatch(generateWindowsUi(column(30)), /measure_text\(h\[5\]/);
+    assert.doesNotMatch(generateWindowsUi(column(3)), /stack_column/);
+  });
+});
+
+describe('given a long column that also holds what a table cannot', () => {
+  it('when the windows target is generated, then each long run between those is still written as data', () => {
+    const ir = helloIr();
+    const labels = (from: number) => Array.from({ length: 10 }, (_, i) => node('text', `label${from + i}`, { content: { kind: 'literal', value: 'L' } }));
+    ir.root.children = [...labels(0), node('view', 'spacer', { style: { flex: 1 } }), ...labels(10)];
+    ir.states = [];
+    const source = generateWindowsUi(ir);
+    assert.equal(source.match(/static constexpr Stacked /g)?.length, 2);
+    assert.match(source, /at_window_0 = stack_column\(h, fonts, stack_window_0_0, 10, /);
   });
 });

@@ -7,6 +7,8 @@
 //   key NAME        sends enter, escape or tab to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
+//   dpi N           tells the window that it is now on a monitor of N dots per inch, keeping the size it has in DIPs;
+//                   dump counts in that scale from then on
 //   wait MS         waits
 //   until TEXT MS   waits until a visible control or the title has that text
 //   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
@@ -76,7 +78,13 @@ std::vector<HWND> controls() {
   return out;
 }
 
-int dips(int value) { return MulDiv(value, 96, static_cast<int>(GetDpiForWindow(g_window))); }
+// The scale the dpi command simulated, kept on the window: each command line is another run of the probe.
+UINT window_dpi() {
+  const UINT simulated = static_cast<UINT>(reinterpret_cast<UINT_PTR>(GetPropW(g_window, L"probe-dpi")));
+  return simulated ? simulated : GetDpiForWindow(g_window);
+}
+
+int dips(int value) { return MulDiv(value, 96, static_cast<int>(window_dpi())); }
 
 HWND focus() {
   GUITHREADINFO info = {};
@@ -311,6 +319,26 @@ int drive(int argc, char** argv) {
       RECT r = {0, 0, MulDiv(width, static_cast<int>(dpi), 96), MulDiv(height, static_cast<int>(dpi), 96)};
       AdjustWindowRectExForDpi(&r, static_cast<DWORD>(GetWindowLongPtrW(g_window, GWL_STYLE)), GetMenu(g_window) != nullptr, 0, dpi);
       SetWindowPos(g_window, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    } else if (command == "dpi") {
+      const int dpi = std::atoi(argv[++i]);
+      // The monitor keeps its scale, so the frame stays as it is: only the client area follows the new one.
+      RECT client, outer;
+      GetClientRect(g_window, &client);
+      GetWindowRect(g_window, &outer);
+      const int width = MulDiv(client.right, dpi, static_cast<int>(window_dpi())) + (outer.right - outer.left - client.right);
+      const int height = MulDiv(client.bottom, dpi, static_cast<int>(window_dpi())) + (outer.bottom - outer.top - client.bottom);
+      // Windows carries the suggested rectangle to the program itself, like other system messages with a pointer.
+      RECT now;
+      GetWindowRect(g_window, &now);
+      RECT suggested = {now.left, now.top, now.left + width, now.top + height};
+      SetPropW(g_window, L"probe-dpi", reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(dpi)));
+      SetLastError(0);
+      SendMessageW(g_window, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&suggested));
+      if (GetLastError() != 0) std::printf("dpi: error %lu\n", GetLastError());
+      // The frame did not grow with the new scale, so the smallest size the program now allows is larger than the rectangle
+      // suggested for it: set it again, without the question.
+      SetWindowPos(g_window, nullptr, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+      Sleep(150);
     } else if (command == "shot") shot(argv[++i]);
     else if (command == "menu") print_menu();
     else if (command == "directions") directions();

@@ -21,11 +21,12 @@ describe('given white-space on a text', () => {
     assert.match(source('macos'), /w_t1 = \[NSTextField labelWithString:/);
     assert.match(source('linux'), /gtk_label_set_wrap\(GTK_LABEL\(w_t0\), TRUE\);/);
     assert.doesNotMatch(source('linux'), /set_wrap\(GTK_LABEL\(w_t1\)/);
-    assert.match(source('windows'), /w_t0->wraps = true;/);
-    assert.doesNotMatch(source('windows'), /w_t1->wraps/);
+    assert.match(source('windows'), /SIZE measure_t0\(/);
+    assert.match(source('windows'), /wrapped_text_height\(h\[0\], [^;]*L"/);
+    assert.doesNotMatch(source('windows'), /measure_t1/);
   });
   it('when no text asks for it, then nothing about wrapping is generated', () => {
-    for (const target of ['macos', 'linux', 'windows']) assert.doesNotMatch(source(target, helloIr()), /wrappingLabel|set_wrap|wraps = true/);
+    for (const target of ['macos', 'linux', 'windows']) assert.doesNotMatch(source(target, helloIr()), /wrappingLabel|set_wrap|wrapped_(text_)?height\(h/);
   });
   it('when the preview is rendered, then the text has the CSS as written', () => {
     assert.match(renderPage(wrapIr()), /white-space:normal/);

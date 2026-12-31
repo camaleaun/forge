@@ -69,8 +69,8 @@ describe('given an app with icons', () => {
   it('when generating for Windows, then Direct2D is added to the project and the widgets point to their icon', () => {
     const ui = text('windows', 'ui_windows.cpp');
     assert.match(ui, /#include "forge_icons.hpp"/);
-    assert.match(ui, /Widget\* w_icon_1 = g_window\.add\(Kind::Icon, w_window_0\);/);
-    assert.match(ui, /w_button_3->icon = &forge_icons::icon_1;/);
+    assert.match(ui, /draw_icon\(dc, boxes\[0\], forge_icons::icon_0, opaque\(RGB\(0xff, 0x00, 0x00\)\)\);/);
+    assert.match(ui, /update_image\(h\[1\], images\[1\], forge_icons::icon_1, /);
     const cmake = text('windows', 'CMakeLists.txt');
     assert.match(cmake, /win_icon\.cpp/);
     assert.match(cmake, /FORGE_ICONS/);

@@ -21,12 +21,12 @@ describe('given steps with titles', () => {
       assert.match(source(target, titled()), /g_surface\.page_title\(\w+, "Language"\);/);
       assert.match(source(target, titled()), /g_surface\.page_title\(\w+, "Setup"\);/);
     }
-    assert.match(source('windows', titled()), /g_window\.set_text\(w_first, "Language"\);/);
-    assert.match(source('windows', titled()), /g_window\.set_text\(w_second, "Setup"\);/);
+    assert.match(source('windows', titled()), /case 0: put_text\(g_window, "Language"\); break;/);
+    assert.match(source('windows', titled()), /case 1: put_text\(g_window, "Setup"\); break;/);
   });
   it('when no screen has a title, then nothing about them is generated', () => {
     for (const target of ['macos', 'linux']) assert.doesNotMatch(source(target, stepsIr()), /page_title/);
-    assert.doesNotMatch(source('windows', stepsIr()), /set_text\(w_first/);
+    assert.doesNotMatch(source('windows', stepsIr()), /retitle/);
   });
   it('when the preview is rendered, then each screen carries its title and the first one is the page title', () => {
     const page = renderPage(titled());

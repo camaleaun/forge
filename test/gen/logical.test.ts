@@ -29,15 +29,15 @@ describe('given logical values in an app without a right-to-left language', () =
   });
   it('when generating Windows, then end is End and only one side is assigned', () => {
     const source = generateWindowsUi(ir());
-    assert.match(source, /text_align = Align::End;/);
-    assert.match(source, /\[\]\(Props& p\) \{ p\.layout\.padding\.left = 2; \}/);
+    assert.match(source, /text_s0, WS_VISIBLE \| SS_RIGHT /);
+    assert.match(source, /const int x_window_0 = S\(\(g_vw <= 500 \? 2 : 20\)\);\n  int at_window_0 = S\(20\);/);
   });
   it('when text-align is start, then it is the default of each toolkit', () => {
     const start = helloIr();
     start.root.children[0].style = { textAlign: 'start' };
     assert.match(generateMacosUi(start), /setAlignment:NSTextAlignmentNatural\]/);
     assert.match(generateLinuxUi(start, 'dev.forge.hello'), /xalign\(GTK_LABEL\(w_text_1\), 0\.0f\)/);
-    assert.match(generateWindowsUi(start), /text_align = Align::Start;/);
+    assert.match(generateWindowsUi(start), /text_s0, WS_VISIBLE \| SS_LEFT /);
   });
 });
 
@@ -73,11 +73,17 @@ describe('given logical values in a Windows app with a right-to-left pack', () =
     return generateProject(app, 'windows', { i18n: helloI18nOptions({ packs: [{ tag: 'ar', file: 'x-ar.lang', sha256: 'a'.repeat(64), size: 9 }] }) }).get('ui_windows.cpp') as string;
   };
 
+  // The window is laid out left to right and then mirrored: a right-to-left padding swaps its sides on the way.
   it('when generating, then an unconditional rule gives the right-to-left padding and keeps left at the left', () => {
-    assert.ok(windows().includes('static const Variant v_window_0[] = {\n      {kAuto, kAuto, kAuto, kAuto, [](Props& p) { if (p.rtl) p.layout.padding = {0, 4, 0, 0}; }},'));
-    assert.ok(windows().includes('static const Variant v_text_1[] = {\n      {kAuto, kAuto, kAuto, kAuto, [](Props& p) { p.text_align = p.rtl ? Align::End : Align::Start; }},'));
+    assert.ok(windows().includes('const int x_window_0 = S((g_vw <= 500 ? 2 : 4));'));
+    assert.ok(windows().includes('align_label(h[0], SS_LEFT);'));
+    assert.ok(windows().includes('const int mx_text_1 = g_rtl ? g_width - (px_text_1) - (cw_text_1) : px_text_1;'));
   });
-  it('when a variant sets a logical side, then it sets the physical one of the direction', () => {
-    assert.ok(windows().includes('[](Props& p) { if (p.rtl) { p.layout.padding.right = 2; } else { p.layout.padding.left = 2; } }},'));
+  it('when a padding is the same physical side in both directions, then the mirrored layout takes it from the other one', () => {
+    const app = helloI18nIr();
+    app.root.style = { padding: [0, 0, 0, 7], paddingRtl: [0, 0, 0, 7] };
+    const source = generateProject(app, 'windows', { i18n: helloI18nOptions({ packs: [{ tag: 'ar', file: 'x-ar.lang', sha256: 'a'.repeat(64), size: 9 }] }) }).get('ui_windows.cpp') as string;
+    assert.ok(source.includes('S((g_rtl ? 0 : 7))'), source);
+    assert.ok(source.includes('S((g_rtl ? 7 : 0))'), source);
   });
 });

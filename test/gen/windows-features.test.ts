@@ -1,73 +1,64 @@
-// The Windows window compiles only what the app uses: one function looks at the whole tree, @media included.
+// The window written for a Windows app carries only what that app uses, @media included.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { RUNTIME_DIR, generateProject } from '../../src/gen/index.ts';
-import { FEATURES, windowsFeatures, type Feature } from '../../src/gen/windows-features.ts';
+import { generateProject } from '../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../src/gen/i18n-options.ts';
-import type { Ir, Style } from '../../src/ir/types.ts';
-import { helloI18nIr, helloI18nOptions, helloIr, node } from './helpers.ts';
-import { bareTranslatedIr, everythingIr } from './native/all-features-ir.ts';
+import type { Ir } from '../../src/ir/types.ts';
+import { helloI18nIr, helloI18nOptions, helloIr } from './helpers.ts';
+import { FEATURE_APPS } from './native/win-features.ts';
 
-const used = (ir: Ir, i18n?: I18nGenOptions): Feature[] => {
-  const features = windowsFeatures(ir, i18n);
-  return FEATURES.filter((feature) => features[feature]);
-};
-// The hello app with one more node.
-const withNode = (extra: Parameters<typeof node>[2], kind: Parameters<typeof node>[0] = 'view'): Ir => {
-  const ir = helloIr();
-  ir.root.children.push(node(kind, 'more', extra));
-  return ir;
-};
-const inMedia = (style: Style, kind: Parameters<typeof node>[0] = 'view') => withNode({ variants: [{ query: { maxWidth: 500 }, style }] }, kind);
+const window = (ir: Ir, i18n?: I18nGenOptions): string => generateProject(ir, 'windows', i18n ? { i18n } : {}).get('ui_windows.cpp') as string;
 
-describe('given the features of a Windows window', () => {
-  it('when the app is the smallest one, then it uses none', () => {
-    assert.deepEqual(used(helloIr()), []);
+// What shows that the window carries a feature.
+const MARKS: Record<string, RegExp> = {
+  progress: /PROGRESS_CLASSW/,
+  steps: /g_step/,
+  select: /COMBOBOX/,
+  menu: /CreateMenu/,
+  'drawn buttons': /draw_button/,
+  '@media rules': /g_vw/,
+  backgrounds: /fill_round/,
+  growing: /growing_/,
+  justify: /\(free_\w+( \/ 2)?\)|between_/,
+  wrapping: /SIZE measure_\w+\(\[\[maybe_unused\]\] int/,
+  links: /look\.link|ShellExecute/,
+};
+
+describe('given the window of a Windows app', () => {
+  it('when the app is the smallest one, then it carries none of the features', () => {
+    for (const [feature, mark] of Object.entries(MARKS)) assert.doesNotMatch(window(helloIr()), mark, feature);
   });
 
-  const cases: [string, Ir, Feature[]][] = [
-    ['a progress bar', withNode({ progress: { value: 0.5 } }, 'progress'), ['progress']],
-    ['steps', withNode({ children: [node('step', 'one')] }, 'steps'), ['steps', 'grow']],
-    ['a background', withNode({ style: { background: '#ffffffff' } }), ['background']],
-    ['a background only inside @media', inMedia({ background: '#ffffffff' }), ['variants', 'background']],
-    ['a button with a color', withNode({ style: { color: '#ff0000ff' } }, 'button'), ['customButton']],
-    ['a button with a radius only inside @media', inMedia({ borderRadius: 4 }, 'button'), ['customButton', 'variants']],
-    ['a growing child', withNode({ style: { flex: 1 } }), ['grow']],
-    ['a child that grows only inside @media', inMedia({ flex: 1 }), ['variants', 'grow']],
-    ['justify-content', withNode({ style: { justifyContent: 'center' } }), ['justify']],
-    ['a text that wraps', withNode({ style: { whiteSpace: 'normal' } }, 'text'), ['wrap']],
-    ['a link', withNode({ link: 'https://example.com/' }, 'button'), ['customButton', 'link']],
-    ['any @media rule', inMedia({ gap: 4 }), ['variants']],
-  ];
-  for (const [name, ir, features] of cases) {
-    it(`when the app has ${name}, then it uses ${features.join(' and ')}`, () => assert.deepEqual(used(ir), features));
+  it('when nothing looks at where a box starts its children, then no variable is left unused', () => {
+    for (const [, ir] of FEATURE_APPS) {
+      const source = window(ir());
+      for (const [, name] of source.matchAll(/int (at_\w+) = /g)) assert.ok(source.split(new RegExp(`\\b${name}\\b`)).length > 2, `${name} is unused`);
+    }
+  });
+
+  for (const [name, ir, features] of FEATURE_APPS) {
+    it(`when the app has ${name}, then its window has ${features.join(' and ')} and nothing else`, () => {
+      const source = window(ir());
+      for (const [feature, mark] of Object.entries(MARKS)) {
+        if (features.includes(feature)) assert.match(source, mark, feature);
+        else assert.doesNotMatch(source, mark, feature);
+      }
+    });
   }
 
+  // Mirrored places depend on the width of the window, even where nothing stretches or grows.
+  it('when a right-to-left window has nothing that looks at its size, then it still reads it and follows it', () => {
+    const ir = helloIr();
+    ir.root.style = { ...ir.root.style, alignItems: 'start' };
+    const source = window(ir, helloI18nOptions({ packs: [{ tag: 'ar', file: 'hello-0.1.0-ar.lang', sha256: 'ab'.repeat(32), size: 1 }] }));
+    assert.match(source, /g_width = area\.right;/);
+    assert.match(source, /RECT area;\n  GetClientRect\(g_window, &area\);/);
+    assert.match(source, /case WM_SIZE:/);
+  });
+
   it('when the app has language packs, then the dropdown, the menu and the download bar are what it shows', () => {
-    assert.deepEqual(used(helloI18nIr(), helloI18nOptions()), ['select', 'progress', 'menu']);
-    assert.deepEqual(used(helloI18nIr(), helloI18nOptions({ menu: false })), ['select', 'progress']);
-  });
-
-  it('when the apps of the native tests are read, then one has everything and the other, with packs, nothing', () => {
-    assert.deepEqual(used(everythingIr(), helloI18nOptions()), [...FEATURES]);
-    assert.deepEqual(used(bareTranslatedIr(), helloI18nOptions({ menu: false })), []);
-  });
-
-  it('when the CMake project is generated, then every feature is defined on or off for the whole program', () => {
-    const cmake = generateProject(helloI18nIr(), 'windows', { i18n: helloI18nOptions() }).get('CMakeLists.txt') as string;
-    const defines = /target_compile_definitions\(hello PRIVATE (.*)\)/.exec(cmake)![1].split(' ').filter((define) => define.startsWith('FORGE_HAS_'));
-    assert.deepEqual(defines, [
-      'FORGE_HAS_SELECT=1', 'FORGE_HAS_PROGRESS=1', 'FORGE_HAS_STEPS=0', 'FORGE_HAS_MENU=1', 'FORGE_HAS_CUSTOM_BUTTON=0', 'FORGE_HAS_VARIANTS=0',
-      'FORGE_HAS_BACKGROUND=0', 'FORGE_HAS_JUSTIFY=0', 'FORGE_HAS_GROW=0', 'FORGE_HAS_WRAP=0', 'FORGE_HAS_LINK=0',
-    ]);
-  });
-
-  it('when a runtime file is compiled without the definitions, then every feature is on', () => {
-    const sources = ['win_layout.hpp', 'win_ui.hpp', 'win_ui.cpp', 'win_surface.hpp'].map((name) => readFileSync(join(RUNTIME_DIR, name), 'utf8')).join('\n');
-    const tested = new Set(sources.match(/FORGE_HAS_[A-Z_]+/g));
-    assert.equal(tested.size, FEATURES.length);
-    for (const name of tested) assert.ok(sources.includes(`#ifndef ${name}\n#define ${name} 1\n#endif`), name);
+    const source = window(helloI18nIr(), helloI18nOptions());
+    for (const feature of ['select', 'progress', 'menu']) assert.match(source, MARKS[feature], feature);
+    assert.doesNotMatch(window(helloI18nIr(), helloI18nOptions({ menu: false })), MARKS.menu);
   });
 });
