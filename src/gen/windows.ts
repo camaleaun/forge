@@ -334,9 +334,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
   if (hasPainting && boxes.some((widget) => widget.flag !== undefined)) layoutLines.push('for (RECT& box : boxes) box = {};');
   layoutLines.push(...body);
-  for (const widget of controls) {
-    if (widget.flag !== undefined && !widget.gone) layoutLines.push(`ShowWindow(h[${widget.control}], ${widget.flag} ? SW_SHOWNA : SW_HIDE);`);
-  }
+  layoutLines.push(...shownAtTimes(controls));
   if (redraws) layoutLines.push('RedrawWindow(g_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);');
   const measures = layout.functions;
   functions.push(...measures, fn('void layout()', layoutLines));
@@ -713,6 +711,22 @@ ${block(run)}}
 // The radius in pixels of the drawing (CSS pixels: draw_button scales it).
 function radiusRaw(node: LayoutNode): string {
   return effective(node, 'radius', String(Math.round(node.paint.radius ?? 0)), (value) => String(Math.round(value as number)), 'g_vw', 'g_vh');
+}
+
+// Shows or hides what is shown only at times: controls one after the other under the same condition take one loop.
+function shownAtTimes(controls: readonly Widget[]): string[] {
+  const runs: { flag: string; first: number; count: number }[] = [];
+  for (const { flag, gone, control } of controls) {
+    if (flag === undefined || gone) continue;
+    const last = runs.at(-1);
+    if (last && last.flag === flag && last.first + last.count === control) ++last.count;
+    else runs.push({ flag, first: control!, count: 1 });
+  }
+  return runs.flatMap(({ flag, first, count }) => {
+    const show = (index: string): string => `ShowWindow(h[${index}], ${flag} ? SW_SHOWNA : SW_HIDE);`;
+    if (count < 3) return Array.from({ length: count }, (_, i) => show(String(first + i)));
+    return [`for (int i = ${first}; i < ${first + count}; ++i) ${show('i')}`];
+  });
 }
 
 // In an app with language packs: refresh_all() renders every text again (before the window shows, when a state changes

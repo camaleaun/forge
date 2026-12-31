@@ -218,5 +218,9 @@ describe('given steps with many labels', () => {
     assert.equal(out.match(/stack_size\(h, fonts, stack_(one|two)_0, 10, /g)?.length, 2);
     assert.doesNotMatch(out, /measure_text\(h\[/);
     assert.equal(out.match(/static constexpr Stacked /g)?.length, 2);
+    // Controls shown under the same condition are shown by one loop.
+    assert.match(out, /for \(int i = 0; i < 10; \+\+i\) ShowWindow\(h\[i\], g_step == 0 \? SW_SHOWNA : SW_HIDE\);/);
+    assert.match(out, /for \(int i = 10; i < 20; \+\+i\) ShowWindow\(h\[i\], g_step == 1 \? /);
+    assert.equal(out.match(/ShowWindow\(h\[/g)?.length, 2);
   });
 });
