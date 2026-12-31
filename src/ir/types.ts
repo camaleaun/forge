@@ -26,8 +26,14 @@ export type MediaQuery = { minWidth?: number; maxWidth?: number; minHeight?: num
 export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
+// A key combination of a menu item. Ctrl is Command on macOS. `key` is 'A'-'Z', '0'-'9', 'F1'-'F12', 'Delete',
+// 'Insert', 'Enter', ',' or '.'.
+export type Shortcut = { ctrl?: true; alt?: true; shift?: true; key: string };
+// An <item> that macOS moves to the application menu.
+export type Role = 'about' | 'preferences' | 'quit';
+
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon' | 'menubar' | 'menu' | 'item' | 'separator';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -73,6 +79,14 @@ export type Node = {
   style: Style;
   // Set only when @media rules match this node: the base style stays in `style`.
   variants?: Variant[];
+  // Menus: <menubar> is a child of the app's <window>; an element with contextMenu={…} has that <menu> as a child.
+  // An <item> has `content`, and at most one of on.click, link (with on.click) or checked. `radio` says its `checked`
+  // flag is one value of a choice, picked rather than toggled.
+  // An <input lines={4}>: a field of that many lines, where Enter starts a new one.
+  lines?: number;
+  shortcut?: Shortcut;
+  role?: Role;
+  radio?: true;
   children: Node[];
   loc: Loc;
 };

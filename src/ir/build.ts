@@ -7,7 +7,7 @@ import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
 import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening, allOf } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
-import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
+import type { Effect, Ir, Loc, Node, Shortcut, TextValue } from './types.ts';
 
 export type CommandDef = { description: string | Message; run: () => void };
 export type BuildInput = {
@@ -26,7 +26,27 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon'];
+const SHORTCUT_KEY = /^(?:[A-Z0-9,.]|F(?:[1-9]|1[0-2])|Delete|Insert|Enter)$/;
+const MODIFIERS = { Ctrl: 'ctrl', Alt: 'alt', Shift: 'shift' } as const;
+
+// "Ctrl+Shift+O", in that or any order of the modifiers; undefined when it is not a shortcut.
+function parseShortcut(text: unknown): Shortcut | undefined {
+  if (typeof text !== 'string') return undefined;
+  const parts = text.split('+');
+  const key = parts.pop()!;
+  const shortcut: Shortcut = { key };
+  for (const part of parts) {
+    const name = MODIFIERS[part as keyof typeof MODIFIERS];
+    if (!name || shortcut[name]) return undefined;
+    shortcut[name] = true;
+  }
+  return SHORTCUT_KEY.test(key) ? shortcut : undefined;
+}
+
+// What a contextMenu can belong to.
+const HOSTS = ['view', 'group', 'text', 'button', 'checkbox', 'radio'];
+
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon', 'menubar', 'menu', 'item', 'separator'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -169,7 +189,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   // A group that is off takes everything in it along: a control inside enabled groups needs every one of them.
   const enableInGroups = (node: Node, outer: string[]): void => {
     const own = node.enabledBy;
-    const takes = ['button', 'checkbox', 'radio', 'input'].includes(node.kind) || (node.select !== undefined && 'group' in node.select) || (node.kind === 'group' && own !== undefined);
+    const takes = ['button', 'checkbox', 'radio', 'input'].includes(node.kind) || (node.kind === 'item' && node.link === undefined) || (node.select !== undefined && 'group' in node.select) || (node.kind === 'group' && own !== undefined);
     if (takes && outer.length > 0) {
       const flags = [...outer, ...(own === undefined ? [] : [own])].map((id) => registeredFlags().find((flag) => flag.id === id)!);
       node.enabledBy = allOf(flags).id;
@@ -207,8 +227,36 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       if (typeof href !== 'string' || !LINK_PATTERN.test(href)) at(loc, '<link> href must be an https:// address written as is, e.g. href="https://example.com/"');
       else if (props.onClick !== undefined) at(loc, '<link> cannot have onClick: it opens its href');
       else node.link = href;
-    } else if (props.href !== undefined) at(loc, 'href is only supported on <link>');
+    } else if (props.href !== undefined && kind !== 'item') at(loc, 'href is only supported on <link> and <item>');
     if (typeof props.id === 'string') checkId(props.id, loc);
+    // `parent` is undefined for the root and for the <menu> of a contextMenu.
+    if (kind === 'menubar' && parent !== 'window') at(loc, "<menubar> is a direct child of the app's <window>");
+    if (kind === 'menu' && parent !== undefined && parent !== 'menubar' && parent !== 'menu') at(loc, '<menu> is only supported in a <menubar>, a <menu> or contextMenu={…}');
+    if (kind === 'menu' && (parent === 'menubar' || parent === 'menu') && props.title === undefined) at(loc, '<menu> needs a title');
+    if ((kind === 'item' || kind === 'separator') && parent !== 'menu') at(loc, `<${kind}> is only supported in a <menu>`);
+    if (kind === 'menubar' && vnode.children.some((child) => !isVNode(child) || child.type !== 'menu')) at(loc, '<menubar> can only contain <menu> elements');
+    if (kind === 'menu' && vnode.children.some((child) => !isVNode(child) || !['item', 'menu', 'separator'].includes(child.type as string))) at(loc, '<menu> can only contain <item>, <menu> and <separator>');
+    if (kind === 'separator' && vnode.children.length > 0) at(loc, '<separator> cannot have children');
+    if (kind === 'item') {
+      if ([props.onClick, props.checked, props.href].filter((value) => value !== undefined).length > 1) at(loc, '<item> takes onClick, checked or href, only one of them');
+      if (props.href !== undefined) {
+        if (props.enabled !== undefined) at(loc, '<item href> is always enabled');
+        else if (typeof props.href !== 'string' || !LINK_PATTERN.test(props.href)) at(loc, '<item> href must be an https:// address written as is');
+        else node.link = props.href;
+      }
+    }
+    if (props.shortcut !== undefined) {
+      const shortcut = parseShortcut(props.shortcut);
+      if (kind !== 'item') at(loc, 'shortcut is only supported on <item>');
+      else if (!shortcut) at(loc, `unknown shortcut "${String(props.shortcut)}": Ctrl, Alt and Shift with a letter, a digit, F1 to F12, Delete, Insert, Enter, "," or "."`);
+      else if (!shortcut.ctrl && !/^(F\d+|Delete|Insert)$/.test(shortcut.key)) at(loc, `the shortcut "${String(props.shortcut)}" needs Ctrl`);
+      else node.shortcut = shortcut;
+    }
+    if (props.role !== undefined) {
+      if (kind !== 'item') at(loc, 'role is only supported on <item>');
+      else if (props.role !== 'about' && props.role !== 'preferences' && props.role !== 'quit') at(loc, 'role must be "about", "preferences" or "quit"');
+      else node.role = props.role;
+    }
     if (kind === 'steps' && parent !== 'window') at(loc, '<steps> must be a direct child of the root <window>');
     if (kind === 'step') {
       if (parent !== 'steps') at(loc, '<step> must be a direct child of <steps>');
@@ -259,14 +307,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     for (const name of ['checked', 'enabled', 'visible'] as const) {
       const value = props[name];
       if (value === undefined) continue;
-      if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
-      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>, and on <select group>');
+      if (name === 'checked' && kind !== 'checkbox' && kind !== 'item') at(loc, 'checked is only supported on <checkbox> and <item>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && kind !== 'item' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>, on <select group> and on <item>');
       else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>, and on <select group>');
       else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'visible') node.visibleBy = value.id;
       else if (name === 'checked' && value.derived) at(loc, 'checked needs a state of its own, not one computed from others');
-      else if (name === 'checked') node.checked = value.id;
+      else if (name === 'checked') {
+        node.checked = value.id;
+        if (kind === 'item' && value.choice) node.radio = true;
+      }
       else node.enabledBy = value.id;
     }
     if (kind === 'input') {
@@ -274,6 +325,12 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (props.value instanceof Amount) node.number = props.value.flag.id;
       else at(loc, "<input> needs value={…}, a state with a text, e.g. state('')");
       if (vnode.children.length > 0) at(loc, '<input> cannot have children');
+    }
+    if (props.lines !== undefined) {
+      if (kind !== 'input') at(loc, 'lines is only supported on <input>');
+      else if (!Number.isInteger(props.lines) || (props.lines as number) < 2) at(loc, '<input> lines must be a whole number of 2 or more, e.g. lines={4}');
+      else if (node.number !== undefined) at(loc, '<input> lines needs a state with a text, not a number');
+      else node.lines = props.lines as number;
     }
     if (kind === 'group' && props.title === undefined) at(loc, '<group> needs a title');
     if (kind === 'checkbox' && props.checked === undefined) at(loc, '<checkbox> needs checked={…}, a state(true) or state(false)');
@@ -303,7 +360,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     if (typeof props.title === 'string') node.title = literalOrMessage(props.title);
     else if (props.title instanceof Message || props.title instanceof Raw) node.title = toTextValue(props.title);
     if (props.onClick !== undefined) {
-      if (kind !== 'button') at(loc, 'onClick is only supported on <button>');
+      if (kind !== 'button' && kind !== 'item') at(loc, 'onClick is only supported on <button> and <item>');
       else if (typeof props.onClick === 'function') node.on = { click: handlerFor(props.onClick as Handler) };
       else at(loc, 'onClick must be a function');
     }
@@ -325,7 +382,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else node.select = { language: true };
     } else if (kind === 'progress') {
       node.progress = progressOf(props, vnode.children.length > 0, loc);
-    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio' || kind === 'option') {
+    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio' || kind === 'option' || kind === 'item') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
       const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
@@ -348,6 +405,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       } else {
         node.content = literalOrMessage(vnode.children.map(String).join(''));
       }
+      if (kind === 'item' && node.content?.kind === 'state') at(loc, '<item> cannot show a state');
     } else if (kind !== 'icon') {
       if (kind === 'steps') {
         if (vnode.children.length === 0) at(loc, '<steps> needs at least one <step>');
@@ -369,8 +427,21 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       if (kind === 'window' && node.children.some((child) => child.kind === 'steps')) {
         const stepsNodes = node.children.filter((child) => child.kind === 'steps');
         if (stepsNodes.length > 1) at(stepsNodes[1].loc, 'a <window> can have only one <steps>');
-        const other = node.children.find((child) => child.kind !== 'steps');
+        const other = node.children.find((child) => child.kind !== 'steps' && child.kind !== 'menubar');
         if (other) at(other.loc, 'a <window> with <steps> cannot have other content: put it inside the <step>s');
+      }
+    }
+    if (props.contextMenu !== undefined) {
+      const found = expand(props.contextMenu);
+      const menu = found[0];
+      if (!HOSTS.includes(kind)) at(loc, `contextMenu is only supported on ${HOSTS.map((host) => `<${host}>`).join(', ')}`);
+      else if (found.length > 1 || (menu !== undefined && !(isVNode(menu) && menu.type === 'menu'))) at(loc, 'contextMenu takes one <menu>');
+      else if (menu !== undefined) {
+        const made = toNode(menu as VNode, false);
+        const shortcut = (inside: Node): Node | undefined => (inside.shortcut ? inside : inside.children.map(shortcut).find(Boolean));
+        const found = shortcut(made);
+        if (found) at(found.loc, 'shortcut is only supported in the <menubar>');
+        node.children.push(made);
       }
     }
     if (isRoot) enableInGroups(node, []);
@@ -467,6 +538,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
         here.add(node.checked);
         shown.add(node.checked);
       }
+      // A menu shows a value as well as a control does, and the same one as any of them.
+      if (node.radio) shown.add(node.checked!);
       if (node.select && 'group' in node.select) listed.add(node.select.group);
       node.children.forEach(collect);
     };
@@ -536,6 +609,33 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     if (window.root.children.some((child) => child.kind === 'steps')) at(window.root.loc, `windows.${window.name} cannot have <steps> yet`);
     checkWindow(window.root, false, true);
   }
+
+  const barsIn = (node: Node): Node[] => [...(node.kind === 'menubar' ? [node] : []), ...node.children.flatMap(barsIn)];
+  const bars = barsIn(root);
+  if (bars.length > 1) at(bars[1].loc, 'the <window> can have only one <menubar>');
+  if (bars.length > 0 && root.children.some((child) => child.kind === 'steps')) at(bars[0].loc, 'a <window> with <steps> cannot have a <menubar>');
+  for (const other of [...(setup ? [setup] : []), ...windows.map((window) => window.root)]) {
+    for (const found of barsIn(other)) at(found.loc, "<menubar> is a direct child of the app's <window>");
+  }
+  const used = new Set<string>();
+  const roles = new Set<string>();
+  // macOS gives Preferences and Quit its own shortcuts, whatever theirs say (see macMenus).
+  const onMac = { preferences: { ctrl: true as const, key: ',' }, quit: { ctrl: true as const, key: 'Q' } };
+  const shortcutsIn = (node: Node): void => {
+    if (node.role) {
+      if (roles.has(node.role)) at(node.loc, `two <item> with role="${node.role}"`);
+      roles.add(node.role);
+    }
+    const shortcut = target === 'macos' && node.role && node.role !== 'about' ? onMac[node.role] : node.shortcut;
+    if (shortcut) {
+      const { ctrl, alt, shift, key } = shortcut as Shortcut;
+      const text = [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', key].filter(Boolean).join('+');
+      if (used.has(text)) at(node.loc, `the shortcut "${text}" is used twice`);
+      used.add(text);
+    }
+    node.children.forEach(shortcutsIn);
+  };
+  bars.forEach(shortcutsIn);
 
   const ir: Ir = {
     irVersion: 2,

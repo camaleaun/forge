@@ -44,14 +44,14 @@ describe('given an app whose structure is invalid', () => {
   it('when an element is unknown, then it reports the element and the supported ones', () => {
     assert.deepEqual(
       errorsOf(h('window', { 'forge:loc': [1, 1] }, h('div', { 'forge:loc': [3, 7] }))),
-      ['App.tsx:3:7: unknown element <div> (expected window | view | steps | step | text | button | checkbox | radio | input | group | select | option | progress | icon)'],
+      ['App.tsx:3:7: unknown element <div> (expected window | view | steps | step | text | button | checkbox | radio | input | group | select | option | progress | icon | menubar | menu | item | separator)'],
     );
   });
 
   it('when onClick is on a text, then it reports that only buttons take onClick', () => {
     resetStates();
     const tree = h('window', { 'forge:loc': [1, 1] }, h('text', { onClick: () => {}, 'forge:loc': [4, 7] }, 'hi'));
-    assert.deepEqual(errorsOf(tree), ['App.tsx:4:7: onClick is only supported on <button>']);
+    assert.deepEqual(errorsOf(tree), ['App.tsx:4:7: onClick is only supported on <button> and <item>']);
   });
 
   it('when a text mixes plain text and a state, then it reports that mixing is not supported in v1', () => {

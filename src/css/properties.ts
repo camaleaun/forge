@@ -87,6 +87,8 @@ export const PROPERTIES: Record<string, PropertySpec> = {
   'padding-block-end': { kinds: BOX, ...px },
   'align-items': { kinds: BOX, ...keywords('start', 'center', 'end', 'stretch') },
   'justify-content': { kinds: BOX, ...keywords('start', 'center', 'end', 'space-between') },
+  // scroll: the view scrolls up and down when what is in it does not fit.
+  overflow: { kinds: ['view'], ...keywords('scroll', 'visible') },
   width: { kinds: SIZE, ...pxOrAuto },
   height: { kinds: SIZE, ...pxOrAuto },
   flex: { kinds: SIZE, ...grow },

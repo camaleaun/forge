@@ -1,4 +1,4 @@
-import type { Binding, MediaQuery, Node, Style, TextValue } from '../ir/types.ts';
+import type { Binding, MediaQuery, Node, Role, Shortcut, Style, TextValue } from '../ir/types.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { languageName } from '../i18n/names.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
@@ -25,6 +25,68 @@ export const ICON_SIZE = 24;
 export const BUTTON_ICON_SIZE = 16;
 export type Changes = Partial<{ horizontal: boolean; gap: number; padding: Padding; paddingRtl: Padding; width: number; height: number; grow: boolean } & Paint>;
 export type LayoutVariant = { query: MediaQuery; set: Changes };
+
+// Menus are not boxes: they are apart from the children, and no gap, stretch or grow counts them. Separators are
+// never first, last or doubled, and an empty menu is left out.
+export type MenuItem = {
+  kind: 'item';
+  id: string;
+  text: TextValue;
+  handler?: string;     // onClick, or what opens `link`
+  link?: string;        // href: the address it opens
+  checked?: string;     // the flag its mark shows
+  radio?: true;         // the flag is one value of a choice: picked, with a round mark, instead of toggled
+  enabledBy?: string;
+  shortcut?: Shortcut;  // only in the menubar
+  role?: Role;          // macOS moves it to the application menu (see macMenus)
+};
+export type Menu = { kind: 'menu'; id: string; title: TextValue; items: MenuEntry[] };
+export type MenuEntry = Menu | MenuItem | { kind: 'separator' };
+
+function tidy(entries: MenuEntry[]): MenuEntry[] {
+  const out: MenuEntry[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'menu' && entry.items.length === 0) continue;
+    if (entry.kind === 'separator' && (out.length === 0 || out.at(-1)!.kind === 'separator')) continue;
+    out.push(entry);
+  }
+  if (out.at(-1)?.kind === 'separator') out.pop();
+  return out;
+}
+
+function menuEntry(node: Node): MenuEntry {
+  if (node.kind === 'separator') return { kind: 'separator' };
+  if (node.kind === 'menu') return { kind: 'menu', id: node.id, title: node.title ?? { kind: 'literal', value: '' }, items: menuEntries(node) };
+  const item: MenuItem = { kind: 'item', id: node.id, text: node.content as TextValue };
+  if (node.on?.click !== undefined) item.handler = node.on.click;
+  if (node.link !== undefined) item.link = node.link;
+  if (node.checked !== undefined) item.checked = node.checked;
+  if (node.radio) item.radio = true;
+  if (node.enabledBy !== undefined) item.enabledBy = node.enabledBy;
+  if (node.shortcut) item.shortcut = node.shortcut;
+  if (node.role) item.role = node.role;
+  return item;
+}
+
+// What a <menubar> or a <menu> holds.
+export const menuEntries = (node: Node): MenuEntry[] => tidy(node.children.map(menuEntry));
+
+const isMenu = (node: Node): boolean => node.kind === 'menubar' || node.kind === 'menu';
+
+// On macOS About, Preferences and Quit are in the application menu, the last two with its own shortcuts.
+export function macMenus(menubar: MenuEntry[]): { application: Partial<Record<Role, MenuItem>>; menus: Menu[] } {
+  const application: Partial<Record<Role, MenuItem>> = {};
+  const own: Partial<Record<Role, Shortcut>> = { preferences: { ctrl: true, key: ',' }, quit: { ctrl: true, key: 'Q' } };
+  const lift = (entries: MenuEntry[]): MenuEntry[] => tidy(entries.flatMap((entry): MenuEntry[] => {
+    if (entry.kind === 'menu') return [{ ...entry, items: lift(entry.items) }];
+    if (entry.kind !== 'item' || !entry.role || application[entry.role]) return [entry];
+    const shortcut = own[entry.role];
+    application[entry.role] = shortcut ? { ...entry, shortcut } : entry;
+    return [];
+  }));
+  const menus = lift(menubar) as Menu[];
+  return { application, menus };
+}
 
 export type LayoutNode = {
   id: string;
@@ -66,6 +128,10 @@ export type LayoutNode = {
   languages?: [string, string][]; // select: [tag, endonym] choices
   progress?: Node['progress'];    // progress: value/max, indeterminate or source (passed through)
   variants?: LayoutVariant[];     // @media variants in cascade order (a later one wins)
+  lines?: number;         // input: a field of several lines, `lines` high unless CSS sets its height
+  scroll?: true;          // a box that scrolls vertically; it takes the room its parent gives, not that of its content
+  menubar?: Menu[];       // root only
+  contextMenu?: MenuEntry[];  // what a right click on it shows
   children: LayoutNode[];
 };
 
@@ -208,6 +274,8 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.enabledBy !== undefined) result.enabledBy = node.enabledBy;
   if (node.visibleBy !== undefined) result.visibleBy = node.visibleBy;
   if (node.number !== undefined) result.number = node.number;
+  if (node.lines !== undefined) result.lines = node.lines;
+  if (style.overflow === 'scroll') result.scroll = true;
   if (node.icon !== undefined) result.icon = node.icon;
   // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
   if (kind === 'icon') {
@@ -240,7 +308,11 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
       result.stretchInset = parent.horizontal ? top + bottom : left + right;
     }
   }
-  result.children = picks ? [] : node.children.map((child) => build(child, result, languages));
+  const bar = node.children.find((child) => child.kind === 'menubar');
+  if (bar && menuEntries(bar).length > 0) result.menubar = menuEntries(bar) as Menu[];
+  const context = node.children.find((child) => child.kind === 'menu');
+  if (context && menuEntries(context).length > 0) result.contextMenu = menuEntries(context);
+  result.children = picks ? [] : node.children.filter((child) => !isMenu(child)).map((child) => build(child, result, languages));
   return result;
 }
 

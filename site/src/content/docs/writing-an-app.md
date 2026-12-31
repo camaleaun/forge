@@ -179,6 +179,23 @@ const folder = state('');
 </group>
 ```
 
+`<input value={…} lines={4}>` is a field of that many lines, for a text state: Enter starts a new line in it instead of pressing the primary button, long lines wrap, and it scrolls when there is more. CSS `height` overrides `lines`.
+
+```tsx
+const trackers = state('');
+<input value={trackers} lines={4} />
+```
+
+## Views that scroll
+
+`overflow: scroll` on a `<view>` scrolls its content up and down when it does not fit; its width does not scroll, and the padding scrolls with the content. The view takes the room its parent gives, so set `flex: 1` or a `height` on it. It decides how the view is built, so it cannot be set in `@media`. `overflow: visible` is the default.
+
+```css
+.page { flex: 1; overflow: scroll; }
+```
+
+> Fields of several lines and views that scroll work in the preview. A native target that does not have them yet stops the build, saying where they are used.
+
 ## Checkboxes
 
 `state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. `state(false, { save: 'startWithSystem' })` is remembered under that name: the app writes it on each change, the setup screens only when they are finished. With `autostart: true` as well, the app starts at login while the box is on (a launch agent on macOS, an autostart entry on Linux).
@@ -248,6 +265,60 @@ const port = state(8999, { min: 1, max: 65535, save: 'port' });
 
 <input value={port} />
 <text visible={invalid(port)}>{__('Type a whole number from 1 to 65535.')}</text>
+```
+
+## Menus
+
+> Menus work in the preview. A native target that does not have them yet stops the build, saying where they are used.
+
+`<menubar>`, a direct child of the app's `<window>`, is the menu bar. It holds `<menu title={…}>` elements; a menu holds `<item>`, `<separator />` and more menus (submenus). The other windows, the setup screens and a window with `<steps>` cannot have one.
+
+```tsx
+const statusBar = state(true, { save: 'statusBar' });
+const shutdown = choice('none');
+
+<menubar>
+  <menu title={__('&File')}>
+    <item shortcut="Ctrl+O" onClick={() => openWindow('add')}>{__('&Add Torrent...')}</item>
+    <separator />
+    <item role="quit" onClick={quit}>{__('E&xit')}</item>
+  </menu>
+  <menu title={__('&Options')}>
+    <item role="preferences" shortcut="Ctrl+P" onClick={() => openWindow('preferences')}>{__('&Preferences')}</item>
+    <item shortcut="F6" checked={statusBar}>{__('Show &Status Bar')}</item>
+    <menu title={__('Auto Shutdown')}>
+      <item checked={is(shutdown, 'none')}>{__('Disabled')}</item>
+      <item checked={is(shutdown, 'quit')}>{__('Quit when Downloads Complete')}</item>
+    </menu>
+  </menu>
+  <menu title={__('&Help')}>
+    <item href="https://example.com/">{__('&Webpage')}</item>
+    <item role="about" onClick={() => openWindow('about')}>{__('&About')}</item>
+  </menu>
+</menubar>
+```
+
+An `<item>` has a text and at most one of:
+
+| Attribute | The item |
+|---|---|
+| `onClick={…}` | runs the handler, like a button. |
+| `checked={state}` | has a check mark, and using it turns the state on or off. |
+| `checked={is(choice, 'x')}` | has a round mark, and using it picks that value. It counts as a control of the value, like a `<radio>`. |
+| `href="https://…"` | opens the address in the browser. It is always enabled. |
+
+`enabled={…}` works as on a button. There is no `visible` on items; `<only>` and `<except>` work anywhere in a menu. A separator that would be first, last or next to another, and a menu left empty, are not shown.
+
+`shortcut="Ctrl+Shift+O"` is for items of the menubar only: `Ctrl`, `Alt` and `Shift` with a letter, a digit, `F1` to `F12`, `Delete`, `Insert`, `Enter`, `,` or `.`. `Ctrl` is Command on macOS. All but the F keys, `Delete` and `Insert` need `Ctrl`, and no two items may share one (on macOS, the ones it gives to `role` items count). A disabled item's shortcut does nothing.
+
+`role="about"`, `"preferences"` or `"quit"` marks the items that macOS keeps in the application menu: one of each at most: they move there, Preferences gets Command+comma and Quit gets Command+Q, whatever `shortcut` says. The other systems ignore `role`, and it does not give the item an action.
+
+Where forge adds its Language menu, it goes after the app's menus.
+
+`contextMenu={<menu>…</menu>}` on a `<view>`, `<group>`, `<text>`, `<button>`, `<checkbox>` or `<radio>` is the menu of a right click on it (or of the menu key while it has the focus). The innermost element with one wins. Its `<menu>` needs no title, has no shortcuts, and can come from a component: `contextMenu={<TorrentMenu />}`.
+
+```tsx
+<view contextMenu={<menu><item checked={statusBar}>{__('Show &Status Bar')}</item></menu>}>…</view>
 ```
 
 ## More windows
