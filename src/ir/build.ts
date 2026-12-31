@@ -260,8 +260,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const value = props[name];
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
-      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>');
-      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>, and on <select group>');
+      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>, and on <select group>');
       else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'visible') node.visibleBy = value.id;

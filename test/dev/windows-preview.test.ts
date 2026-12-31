@@ -231,3 +231,25 @@ describe('given a button that opens a window', () => {
     assert.equal(frames(page).length, 0);
   });
 });
+
+describe('given an app with languages in the preview', () => {
+  const languages = ['pt-BR'];
+  it("when the page's own language list is used in a window, then it is stored at once and Apply stays off", () => {
+    const shared = browser();
+    const page = open(renderPage(ir, { window: 'prefs', languages }), shared);
+    choose(page, 'forge-lang', 'pt-BR');
+    assert.equal(shared.storage.get('forge-lang'), 'pt-BR');
+    assert.equal(page.byId('apply').disabled, true);
+  });
+  it("when a window is in a frame, then the preview's tools stay outside it", () => {
+    assert.equal(open(renderPage(ir, { window: 'prefs', languages }), browser(), { framed: true }).byId('forge-tools').hidden, true);
+    assert.equal(open(renderPage(ir, { window: 'prefs', languages })).byId('forge-tools').hidden, false);
+  });
+  it('when a language was chosen, then a window opened later does not take the one in the address', () => {
+    const shared = browser();
+    shared.storage.set('forge-lang', 'en');
+    const page = open(renderPage(ir, { languages }), shared, { search: '?lang=pt-BR&theme=dark' });
+    click(page, 'openPrefs');
+    assert.deepEqual(frames(page).map((frame) => frame.attrs.src), ['?theme=dark&window=prefs']);
+  });
+});

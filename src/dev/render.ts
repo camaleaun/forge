@@ -541,7 +541,7 @@ numbers();
 var layers={};
 function address(name){
   var search=typeof location!=='undefined'&&location.search?location.search.slice(1):'';
-  return '?'+search.split('&').filter(function(p){return p&&!/^(window|setup|all)(=|$)/.test(p);}).concat('window='+name).join('&');
+  return '?'+search.split('&').filter(function(p){return p&&!/^(window|setup|all)(=|$)/.test(p)&&!(storedLanguage()!==null&&/^lang=/.test(p));}).concat('window='+name).join('&');
 }
 function drop(name){if(layers[name]){layers[name].layer.remove();delete layers[name];}}
 function make(tag,kind){var el=document.createElement(tag);if(kind)el.setAttribute('class',kind);return el;}
@@ -664,7 +664,8 @@ var keptLanguage;
 function showLanguage(choice){if(select)select.value=select.getAttribute('data-auto')?choice:resolve(choice);}
 function storeLanguage(){try{localStorage.setItem('forge-lang',select.value);}catch(e){}}
 // In a window that keeps its changes, the language applies at once and is stored with the rest.
-function languageChanged(){return held&&!!select&&select.value!==keptLanguage;}
+var drafted=held&&!!select&&!select.getAttribute('data-auto');
+function languageChanged(){return drafted&&select.value!==keptLanguage;}
 function saveLanguage(){if(languageChanged()){keptLanguage=select.value;storeLanguage();}}
 function languageStored(){
   var choice=storedLanguage()||'auto';
@@ -674,11 +675,13 @@ function languageStored(){
   if(languages.length)apply(choice);
   sync();
 }
+var tools=document.getElementById('forge-tools');
+if(tools&&typeof window!=='undefined'&&window.parent&&window.parent!==window)tools.hidden=true;
 showLanguage(initial);
 if(select){
   keptLanguage=select.value;
   select.addEventListener('change',function(){
-    if(!held)storeLanguage();
+    if(!drafted)storeLanguage();
     apply(select.value);
     sync();
   });
