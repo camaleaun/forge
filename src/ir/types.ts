@@ -27,16 +27,22 @@ export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'progress' | 'icon';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon';
   id: string;
   classes: string[];
   title?: TextValue;
   content?: Binding;
-  // An <icon> or a <button icon={…}>: which of Ir.icons it draws.
+  // An <icon>, a <button icon={…}> or a <radio row icon={…}>: which of Ir.icons it draws.
   icon?: number;
   on?: { click?: string };
   // A <select language> dropdown: its options are English plus the available language packs (known at build/runtime).
-  select?: { language: true };
+  // A <select group={choice}>: its children are the <option>s (kind 'option'), each with its `checked` flag and its
+  // `content`; `group` is the choice.group of those flags.
+  select?: { language: true } | { group: string };
+  // A <radio row>: a row without a circle, filled while it is the picked one, with `icon` before its text and `count`
+  // after it.
+  row?: true;
+  count?: Binding;
   // A <progress> bar: value 0..max (max defaults to 1), or indeterminate, or bound to a source.
   // `source: 'language-download'` shows the language pack download and is hidden when none is running.
   progress?: { value?: number; max?: number; indeterminate?: true; source?: 'language-download' };
@@ -55,9 +61,9 @@ export type Node = {
   value?: string;
   // An <input value={…}> of a number: the flag of its range in Ir.flags.
   number?: string;
-  // A <checkbox checked={…}> or <radio group value>: which of Ir.flags it shows and changes.
+  // A <checkbox checked={…}>, <radio group value> or <option value>: which of Ir.flags it shows and changes.
   checked?: string;
-  // enabled={…} on a button or checkbox: usable only while that flag is on.
+  // enabled={…} on a control (or on the <group> it is in): usable only while that flag is on.
   enabledBy?: string;
   // visible={…}: shown only while that flag is on.
   visibleBy?: string;

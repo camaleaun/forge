@@ -44,7 +44,7 @@ describe('given an app whose structure is invalid', () => {
   it('when an element is unknown, then it reports the element and the supported ones', () => {
     assert.deepEqual(
       errorsOf(h('window', { 'forge:loc': [1, 1] }, h('div', { 'forge:loc': [3, 7] }))),
-      ['App.tsx:3:7: unknown element <div> (expected window | view | steps | step | text | button | checkbox | radio | input | group | select | progress | icon)'],
+      ['App.tsx:3:7: unknown element <div> (expected window | view | steps | step | text | button | checkbox | radio | input | group | select | option | progress | icon)'],
     );
   });
 
@@ -206,7 +206,7 @@ describe('given a language dropdown', () => {
 
   it('when <select> has no language attribute, then it is reported as unsupported in v1', () => {
     resetStates();
-    assert.deepEqual(run(withSelect({})).errors, ['App.tsx:2:3: <select> is only supported with the language attribute in v1']);
+    assert.deepEqual(run(withSelect({})).errors, ["App.tsx:2:3: <select> needs group={…}, a choice('…'), or the language attribute"]);
   });
 
   it('when <select language> has children, then it is reported', () => {

@@ -38,7 +38,11 @@ export type LayoutNode = {
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
   kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon' | 'frame';  // frame: the group box Windows makes for a <group>
-  icon?: number;          // <icon>, or a button with an icon: which of Ir.icons
+  icon?: number;          // <icon>, or a button or row with an icon: which of Ir.icons
+  row?: true;             // a <radio row>: no circle, filled while picked; its `icon`, its text, its `count`
+  count?: Binding;
+  // <select group={choice}>: one per <option>, with the flag it turns on. `checked` is not set on the select.
+  options?: { id: string; flag: string; text: TextValue }[];
   title?: TextValue;      // the window title (root only)
   horizontal: boolean;    // main axis of the box
   gap: number;
@@ -179,7 +183,7 @@ export function languageChoices(i18n: I18nGenOptions | undefined): [string, stri
 
 function build(node: Node, parent: LayoutNode | undefined, languages: [string, string][] | undefined): LayoutNode {
   const { style } = node;
-  const kind = node.kind === 'window' || node.kind === 'view' || node.kind === 'steps' || node.kind === 'step' || node.kind === 'group' ? 'box' : node.kind;
+  const kind = node.kind === 'window' || node.kind === 'view' || node.kind === 'steps' || node.kind === 'step' || node.kind === 'group' ? 'box' : node.kind as LayoutNode['kind'];
   const align = ALIGN.find((value) => value === style.alignItems) ?? 'stretch';
   const result: LayoutNode = {
     id: node.id,
@@ -224,7 +228,11 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.cancel) result.cancel = true;
   if (node.progress !== undefined) result.progress = node.progress;
   if (node.variants) result.variants = node.variants.map((variant) => ({ query: variant.query, set: changesOf(kind === 'icon' ? followSides(variant.style, style) : variant.style) }));
-  if (kind === 'select') result.languages = languages ?? [];
+  if (node.row) result.row = true;
+  if (node.count !== undefined) result.count = node.count;
+  const picks = node.select !== undefined && 'group' in node.select;
+  if (picks) result.options = node.children.map((option) => ({ id: option.id, flag: option.checked!, text: option.content as TextValue }));
+  else if (kind === 'select') result.languages = languages ?? [];
   if (parent && parent.align === 'stretch') {
     const crossSize = parent.horizontal ? result.height : result.width;
     if (crossSize === undefined) {
@@ -232,7 +240,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
       result.stretchInset = parent.horizontal ? top + bottom : left + right;
     }
   }
-  result.children = node.children.map((child) => build(child, result, languages));
+  result.children = picks ? [] : node.children.map((child) => build(child, result, languages));
   return result;
 }
 

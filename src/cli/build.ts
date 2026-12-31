@@ -14,7 +14,7 @@ import { readPackageMeta } from '../project/package-meta.ts';
 export type BuildOptions = { project: string; target: string; out: string; strictI18n?: boolean; bundleLocale?: string };
 
 function hasLanguageSelect(node: Ir['root']): boolean {
-  return node.select?.language === true || node.children.some(hasLanguageSelect);
+  return (node.select !== undefined && 'language' in node.select) || node.children.some(hasLanguageSelect);
 }
 
 // Returns the process exit code; messages go to stderr.

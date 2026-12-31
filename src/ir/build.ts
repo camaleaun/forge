@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
+import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening, allOf } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
 
@@ -26,7 +26,7 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'progress', 'icon'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -166,7 +166,19 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     return (tag === 'only' ? listed : !listed) ? children : [];
   };
 
-  const toNode = (vnode: VNode, isRoot: boolean, parent?: Node['kind']): Node => {
+  // A group that is off takes everything in it along: a control inside enabled groups needs every one of them.
+  const enableInGroups = (node: Node, outer: string[]): void => {
+    const own = node.enabledBy;
+    const takes = ['button', 'checkbox', 'radio', 'input'].includes(node.kind) || (node.select !== undefined && 'group' in node.select) || (node.kind === 'group' && own !== undefined);
+    if (takes && outer.length > 0) {
+      const flags = [...outer, ...(own === undefined ? [] : [own])].map((id) => registeredFlags().find((flag) => flag.id === id)!);
+      node.enabledBy = allOf(flags).id;
+    }
+    const inside = node.kind === 'group' && own !== undefined ? [...outer, own] : outer;
+    node.children.forEach((child) => enableInGroups(child, inside));
+  };
+
+  const toNode = (vnode: VNode, isRoot: boolean, parent?: Node['kind'], picking?: Choice): Node => {
     // <link href> is a button that looks like a link: it keeps everything a button does.
     const isLink = vnode.type === 'link';
     const kind = (isLink ? 'button' : vnode.type) as Node['kind'];
@@ -229,15 +241,31 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (props[flag] !== true) at(loc, `${flag} is a bare attribute`);
       else node[flag] = true;
     }
+    const picks = kind === 'select' && props.group !== undefined;
+    if (props.row !== undefined) {
+      if (kind !== 'radio') at(loc, 'row is only supported on <radio>');
+      else if (props.row !== true) at(loc, 'row is a bare attribute');
+      else node.row = true;
+    }
+    if (props.count !== undefined) {
+      const count = props.count;
+      if (!node.row) at(loc, 'count is only supported on <radio row>');
+      else if (count instanceof State) node.count = { kind: 'state', state: count.id };
+      else if (typeof count === 'number' && Number.isInteger(count) && count >= 0) node.count = { kind: 'literal', value: String(count) };
+      else if (typeof count === 'string') node.count = literalOrMessage(count);
+      else if (count instanceof Message || count instanceof Raw) node.count = toTextValue(count);
+      else at(loc, 'count must be a number, a text or a state with a text');
+    }
     for (const name of ['checked', 'enabled', 'visible'] as const) {
       const value = props[name];
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
-      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group') at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>');
-      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind)) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>');
+      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>');
       else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'visible') node.visibleBy = value.id;
+      else if (name === 'checked' && value.derived) at(loc, 'checked needs a state of its own, not one computed from others');
       else if (name === 'checked') node.checked = value.id;
       else node.enabledBy = value.id;
     }
@@ -255,13 +283,20 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (typeof value !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(value)) at(loc, '<radio> needs value="…", letters, digits, "_", "-" and "."');
       else node.checked = props.group.flag(value).id;
     }
+    if (kind === 'option') {
+      const value = props.value;
+      if (parent !== 'select' || !picking) at(loc, '<option> is only supported in a <select group>');
+      else if (typeof value !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(value)) at(loc, '<option> needs value="…", letters, digits, "_", "-" and "."');
+      else node.checked = picking.flag(value).id;
+      if (vnode.children.some((child) => child instanceof State)) at(loc, '<option> cannot show a state');
+    }
     if (kind === 'icon') {
       if (props.src instanceof SvgAsset) node.icon = iconNumber(props.src);
       else at(loc, "<icon> needs src={…}, an imported .svg file (import play from './play.svg')");
       if (props.name !== undefined) at(loc, '<icon> has no "name" attribute: import the .svg file and use src={…}');
       if (vnode.children.length > 0) at(loc, '<icon> cannot have children');
     } else if (props.icon !== undefined) {
-      if (kind !== 'button') at(loc, 'icon is only supported on <button>');
+      if (kind !== 'button' && !node.row) at(loc, 'icon is only supported on <button> and <radio row>');
       else if (props.icon instanceof SvgAsset) node.icon = iconNumber(props.icon);
       else at(loc, "icon must be an imported .svg file (import play from './play.svg')");
     }
@@ -273,14 +308,24 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else at(loc, 'onClick must be a function');
     }
     if (node.link !== undefined) node.on = { click: handlerFor(opening(node.link)) };
-    if (kind === 'select') {
-      if (props.language !== true) at(loc, '<select> is only supported with the language attribute in v1');
+    if (picks) {
+      const options = vnode.children.filter((child): child is VNode => isVNode(child) && child.type === 'option');
+      if (props.language !== undefined) at(loc, '<select> has group={…} or the language attribute, not both');
+      else if (!(props.group instanceof Choice)) at(loc, "<select> needs group={…}, a choice('…'), or the language attribute");
+      else if (vnode.children.length === 0) at(loc, '<select group> needs at least one <option>');
+      else if (options.length < vnode.children.length) at(loc, '<select group> can only contain <option> elements');
+      else {
+        node.select = { group: props.group.id };
+        node.children = options.map((option) => toNode(option, false, kind, props.group as Choice));
+      }
+    } else if (kind === 'select') {
+      if (props.language !== true) at(loc, "<select> needs group={…}, a choice('…'), or the language attribute");
       else if (vnode.children.length > 0) at(loc, '<select language> cannot have children: the options are the available languages');
       else if (!input.translateLiterals) at(loc, '<select language> needs an languages/ folder with at least one language file');
       else node.select = { language: true };
     } else if (kind === 'progress') {
       node.progress = progressOf(props, vnode.children.length > 0, loc);
-    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio') {
+    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio' || kind === 'option') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
       const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
@@ -328,17 +373,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
         if (other) at(other.loc, 'a <window> with <steps> cannot have other content: put it inside the <step>s');
       }
     }
-    // A group that is off takes everything in it along.
-    if (kind === 'group' && node.enabledBy !== undefined) {
-      const enable = (child: Node): void => {
-        if (child.kind === 'button' || child.kind === 'checkbox' || child.kind === 'radio' || child.kind === 'input') {
-          if (child.enabledBy !== undefined) at(child.loc, 'enabled inside a <group> that has enabled is not supported yet');
-          child.enabledBy = node.enabledBy;
-        }
-        child.children.forEach(enable);
-      };
-      node.children.forEach(enable);
-    }
+    if (isRoot) enableInGroups(node, []);
     return node;
   };
 
@@ -420,17 +455,19 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   openFrom(root);
 
 
-  // Each choice has one <radio> for each of its values in a window, one of them the value it starts with.
+  // A window shows each value of a choice once (<radio> or <option>), and the value it starts with is one of them.
   const shown = new Set<string>();
+  const listed = new Set<string>();  // the choices with a <select>
   for (const window of [root, ...(setup ? [setup] : []), ...windows.map((other) => other.root)]) {
     const here = new Set<string>();
     const collect = (node: Node): void => {
-      if (node.kind === 'radio' && node.checked !== undefined) {
+      if ((node.kind === 'radio' || node.kind === 'option') && node.checked !== undefined) {
         const { value } = registeredFlags().find((flag) => flag.id === node.checked)!.choice!;
-        if (here.has(node.checked)) at(node.loc, `two <radio> of the same choice with the value "${value}"`);
+        if (here.has(node.checked)) at(node.loc, `two ${node.kind === 'option' ? '<radio> or <option>' : '<radio>'} of the same choice with the value "${value}"`);
         here.add(node.checked);
         shown.add(node.checked);
       }
+      if (node.select && 'group' in node.select) listed.add(node.select.group);
       node.children.forEach(collect);
     };
     collect(window);
@@ -438,14 +475,19 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   for (const made of registeredChoices()) {
     const values = [...made.values];
     if (values.length === 0) continue;
-    for (const [value, flag] of values) if (!shown.has(flag.id) && value !== made.initial) errors.push(`${file}: is(…, "${value}"): no <radio> has that value`);
-    if (!shown.has(made.values.get(made.initial)?.id ?? '')) errors.push(`${file}: choice "${made.save ?? made.id}": no <radio> has the value "${made.initial}" it starts with`);
+    const controls = listed.has(made.id) ? '<radio> or <option>' : '<radio>';
+    for (const [value, flag] of values) if (!shown.has(flag.id) && value !== made.initial) errors.push(`${file}: is(…, "${value}"): no ${controls} has that value`);
+    if (!shown.has(made.values.get(made.initial)?.id ?? '')) errors.push(`${file}: choice "${made.save ?? made.id}": no ${controls} has the value "${made.initial}" it starts with`);
   }
 
   // Only a window of export const windows keeps changes back: elsewhere nothing is ever unsaved.
   const waiting = registeredFlags().find((flag) => flag.unsaved);
   if (waiting) {
-    const uses = (node: Node): Node | undefined => (node.enabledBy === waiting.id || node.visibleBy === waiting.id ? node : node.children.map(uses).find(Boolean));
+    const waits = (id: string | undefined): boolean => {
+      const made = registeredFlags().find((flag) => flag.id === id)?.derived;
+      return id === waiting.id || (made !== undefined && (made.op === 'not' ? [made.of] : made.of).some((flag) => waits(flag.id)));
+    };
+    const uses = (node: Node): Node | undefined => (waits(node.enabledBy) || waits(node.visibleBy) ? node : node.children.map(uses).find(Boolean));
     for (const window of [root, ...(setup ? [setup] : [])]) {
       const found = uses(window);
       if (found) at(found.loc, 'unsaved() only works in a window of export const windows');
@@ -502,7 +544,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}) })) } : {}),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
     messages: [],
     handlers,
     commands,

@@ -29,6 +29,7 @@ function textValuesOf(ir: Ir): TextValue[] {
     if (node.confirmClose) values.push(node.confirmClose.text, node.confirmClose.yes, node.confirmClose.no);
     const content: Binding | undefined = node.content;
     if (content && content.kind !== 'state') values.push(content);
+    if (node.count && node.count.kind !== 'state') values.push(node.count);
     node.children.forEach(visit);
   };
   visit(ir.root);
@@ -85,6 +86,7 @@ export function englishIr(ir: Ir): Ir {
     ...n,
     ...(n.title ? { title: literal(n.title) } : {}),
     ...(n.content && n.content.kind !== 'state' ? { content: literal(n.content) } : {}),
+    ...(n.count && n.count.kind !== 'state' ? { count: literal(n.count) } : {}),
     children: n.children.map(node),
   });
   return {

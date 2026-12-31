@@ -108,6 +108,9 @@ export class Flag {
   // Whether this is unsaved().
   unsaved?: true;
 
+  // What this is computed from, for one that no control changes.
+  derived?: { op: 'not'; of: Flag } | { op: 'all'; of: Flag[] };
+
   // The number whose field this says is wrong.
   number?: { initial: number; min: number; max: number };
 
@@ -196,6 +199,29 @@ export function unsaved(): Flag {
     flags.push(flag);
   }
   return flag;
+}
+
+function derived(made: NonNullable<Flag['derived']>, initial: boolean): Flag {
+  const operands = (of: NonNullable<Flag['derived']>): string => `${of.op}:${(of.op === 'not' ? [of.of] : of.of).map((flag) => flag.id).sort().join()}`;
+  let flag = flags.find((other) => other.derived && operands(other.derived) === operands(made));
+  if (!flag) {
+    flag = new Flag(`f${flags.length}`, initial);
+    flag.derived = made;
+    flags.push(flag);
+  }
+  return flag;
+}
+
+// On while a state is off: for enabled={…} and visible={…}.
+export function not(of: Flag): Flag {
+  if (!(of instanceof Flag)) throw new Error("not() expects a state that is on or off, e.g. not(is(proxy, 'none'))");
+  return derived({ op: 'not', of }, !of.initial);
+}
+
+// On while every one of them is: what a control inside enabled <group>s needs.
+export function allOf(of: Flag[]): Flag {
+  const parts = [...new Set(of.flatMap((flag) => (flag.derived?.op === 'all' ? flag.derived.of : [flag])))];
+  return parts.length === 1 ? parts[0] : derived({ op: 'all', of: parts }, parts.every((flag) => flag.initial));
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
