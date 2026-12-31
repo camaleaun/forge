@@ -722,7 +722,7 @@ describe('given generated Windows apps', { skip }, () => {
     const prefs = (...commands: string[]) => step('title', 'Preferences', ...commands);
     const fixtures: [string, () => Ir, { i18n?: I18nGenOptions }, string, string[][], string[][]][] = [
       ['flags', flagsIr, {}, APP_ID, [step(), step('tick', 'More', 'tick', 'Big'), step('tick', 'Very big', 'tick', 'Kept')], [step()]],
-      ['fields', fieldsIr, {}, APP_ID, [step(), step('key', 'tab', 'fill', '0', '70000', 'key', 'enter'), step('fill', '0', '51413', 'wait', '100', 'key', 'tab'), step('fill', '1', 'abc')], [step()]],
+      ['fields', fieldsIr, {}, APP_ID, [step(), step('key', 'tab', 'fill', '0', '70000', 'key', 'enter'), step('key', 'enter', 'fill', '0', '51413', 'wait', '100', 'key', 'tab'), step('fill', '1', 'abc')], [step()]],
       ['window', windowIr, {}, APP_ID, [
         step('click', 'Preferences'), prefs(), prefs('tick', 'Big'), prefs('click', 'Apply'), step('title', 'Main'),
         prefs('fill', '0', '42'), prefs('tick', 'Big', 'click', 'Cancel'), step('title', 'Main', 'click', 'Preferences'), prefs(),
