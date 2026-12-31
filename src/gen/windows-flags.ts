@@ -248,7 +248,7 @@ ${typed}${compared}${retyped}  return ${answer};
   // A stored text has one way in: typing, set_state() and the file dialogs.
   const keep = options.held ? [] : [shared ? 'save_and_tell();' : 'save_flags();'];
   const ways = t === 0 ? [] : [
-    fn('void text_set(int at, const std::string& value)', ['if (g_text[at] == value) return;', 'g_text[at] = value;', 'sync_flags();', ...keep]),
+    fn('void text_set(int at, const std::string& value)', ['if (g_text[at] == value) return;', 'g_text[at] = value;', 'sync_flags();', ...keep, ...(options.shows ? ['layout();'] : [])]),
   ];
   const typing = live.some((widget) => widget.node.kind === 'input' && texts.some((text) => text.id === widget.node.value))
     ? [fn('void text_typed(int at, HWND field, bool lines)', ['g_typing = field;', 'text_set(at, field_text(field, lines));', 'g_typing = nullptr;'])]

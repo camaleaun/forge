@@ -248,8 +248,15 @@ void press_row(int index, int row, bool right) {
   PostMessageW(list, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, right ? MK_RBUTTON : MK_LBUTTON, at);
   PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
   Sleep(300);
-  // A right press opens the menu of the table: closed again.
-  if (FindWindowW(L"#32768", nullptr)) PostMessageW(g_window, WM_KEYDOWN, VK_ESCAPE, 1), Sleep(150);
+  // A right press opens the menu of the table: its items are said, and it is closed again.
+  const HWND popup = right ? FindWindowW(L"#32768", nullptr) : nullptr;
+  if (!popup) return;
+  const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
+  for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+    const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
+    std::printf("item %s%s\n", state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
+  }
+  PostMessageW(g_window, WM_KEYDOWN, VK_ESCAPE, 1), Sleep(150);
 }
 
 // The system dialog the program has open: `text` goes into its field, then it is accepted or left.

@@ -81,6 +81,10 @@ describe('given a stored text in a Windows app', () => {
     // The app's own window has nothing stored of its own, but the other one tells it.
     assert.match(main, /void forge_app::saved_changed\(\)/);
   });
+  it('when something shows only while it is unsaved, then typing lays the window out', async () => {
+    const { other } = gen(await textsIr('<input value={dir} /><text visible={unsaved()}>Changed</text><button onClick={() => saveSettings()}>Save</button>', { window: true }));
+    assert.match(other, /void text_set\(int at, const std::string& value\) \{\n  if \(g_text\[at\] == value\) return;\n  g_text\[at\] = value;\n  sync_flags\(\);\n  layout\(\);\n\}/);
+  });
   it('when an app stores none, then none of this is in the program', () => {
     const plain = generateProject(helloIr(), 'windows');
     assert.equal(plain.has('win_texts.hpp'), false);

@@ -10,7 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
-import type { Ir } from '../../../src/ir/types.ts';
+import type { Ir, Node } from '../../../src/ir/types.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { ROOT } from '../helpers.ts';
 import { tableIr, textsIr } from '../windows-data-app.ts';
@@ -67,6 +67,12 @@ const controls = (dump: string[]) => dump.slice(1).filter((line) => /^\w+( -?\d+
   return { type, x: Number(x), y: Number(y), w: Number(w), h: Number(h), state, text: text.join(' ') };
 });
 
+// The same app without its tables, to say what they weigh.
+function without(ir: Ir): Ir {
+  const strip = (node: Node): Node => ({ ...node, children: node.children.filter((child) => child.kind !== 'table').map(strip) });
+  return { ...ir, root: strip(ir.root) };
+}
+
 // A table that picks, one that does not, and what follows the first.
 const BODY = `<table group={picked} contextMenu={<menu><item enabled={is(picked, 'b')}>Start</item></menu>}>
   <column width={120} align="center">Name</column><column width={60} align="end">Size</column>
@@ -112,8 +118,18 @@ describe('given the tables of a Windows app', { skip }, () => {
     rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it('when they are built, then their weight is said', () => {
-    console.log(`Windows ${process.arch}: an app with two tables ${statSync(made.written).size} bytes`);
+  it('when they are built, then their weight is said', async () => {
+    const plain = await build('list-without', without(await tableIr(BODY.replace('onClick={() => saveSettings()}', 'onClick={() => quit()}'), { css: CSS })));
+    console.log(`Windows ${process.arch}: an app with two tables ${statSync(made.written).size} bytes, without them ${statSync(plain).size}`);
+  });
+
+  it('when it opens in Arabic, then the table is mirrored and still picks', async () => {
+    const app = open(made.rtl, { FORGE_APPEARANCE: 'light', FORGE_LOCALE_PREFERENCE: 'ar' });
+    const directions = await app.drive('wait', '500', 'directions');
+    assert.ok(directions.some((line) => /^SysListView32.* mirrored$/.test(line)), directions.join('\n'));
+    assert.equal((await app.drive('row', '0', '1', 'list', '0'))[0], 'list 2 1');
+    if (shots) await app.drive('shot', join(shots, 'table-rtl-arabic.bmp'));
+    app.stop();
   });
 
   for (const [how, appearance] of [['written', 'light'], ['written', 'dark'], ['table', 'light'], ['table', 'dark'], ['light', 'dark'], ['rtl', 'dark']]) {
@@ -130,7 +146,7 @@ describe('given the tables of a Windows app', { skip }, () => {
       assert.deepEqual(await now('row', '0', '4'), { list: 'list 2 1', button: 'on', second: true });
       assert.deepEqual(await now('row', '0', '0'), { list: 'list 2 0', button: 'on', second: false });
       // A right click picks the row under it before the menu shows.
-      await app.drive('rightrow', '0', '1');
+      assert.deepEqual(await app.drive('rightrow', '0', '1'), ['item Start']);
       assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
       // Nothing is selected in a table without a choice.
       assert.equal((await app.drive('row', '1', '0', 'list', '1'))[0], 'list 1 -1');
