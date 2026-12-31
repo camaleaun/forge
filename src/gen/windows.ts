@@ -17,6 +17,7 @@ import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import { tableLayout } from './windows-table.ts';
 import { menuRow, menusOf } from './windows-menu.ts';
+import { trayHook } from './windows-tray.ts';
 import type { Widget } from './windows-layout.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -620,7 +621,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
         wide,
       ]));
     }
-    const actions = menus.rows.flatMap((row, i) => (row.entry.kind === 'item' && row.entry.handler !== undefined ? [`  case ${i}: ${checked ? 'g_refused = false; ' : ''}action_${row.entry.handler}(g_surface); return;`] : []));
+    const actions = menus.rows.flatMap((row, i) => (row.entry.kind === 'item' && row.entry.role === 'show' && menus.tray ? [`  case ${i}: tray_show(g_window); return;`] : row.entry.kind === 'item' && row.entry.handler !== undefined ? [`  case ${i}: ${checked ? 'g_refused = false; ' : ''}action_${row.entry.handler}(g_surface); return;`] : []));
     const toggling = menuFlags.checks ? [
       'const MenuRow& item = kMenu[row];',
       ...(menuFlags.radios && entries.every((item) => item.checked === undefined || item.radio)
@@ -1006,7 +1007,10 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     const button = ownKeys ? 'primary_button' : fallback ? `[] { return h[${fallback.control}]; }` : 'nullptr';
     functions.push(`constexpr WindowParts kParts{&g_window, &g_dpi, &g_focus, layout, ${textControls.length > 0 ? 'update_fonts' : 'nullptr'}, ${dark ? 'apply_theme' : 'nullptr'}, ${hasPainting ? 'paint' : 'nullptr'}, window_size, ${button}, ${second !== undefined && /^h\[/.test(cancel) ? `h + ${cancel.slice(2, -1)}` : 'nullptr'}, ${shell.join(' | ')}};\n`);
   }
+  const tray = menus?.tray && trayHook(app.root.node.tray!, menus.tray, { flag: (id) => ir.flags!.findIndex((flag) => flag.id === id), words: menuWords, title: ir.app.displayName ?? ir.app.name, rtl: rtl ? 'g_rtl' : 'false' });
+  if (tray) functions.push(tray.table);
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
+    ...(tray ? [tray.call] : []),
     ...(cases.length > 0 ? ['switch (message) {', ...cases.join('\n').split('\n').map((line) => `  ${line}`), '}'] : []),
     written ? 'return DefWindowProcW(window, message, wparam, lparam);' : 'return common_message(kParts, window, message, wparam, lparam);',
   ]));
@@ -1116,7 +1120,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
-${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
+${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${menus?.tray ? '#include "win_tray.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 ${named !== undefined && (tabled || naming) ? '\nnamespace forge_app {\nvoid open_named_window(const char* name);\n}\n' : ''}

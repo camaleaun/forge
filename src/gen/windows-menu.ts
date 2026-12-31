@@ -17,6 +17,7 @@ export type Menus = {
   bar: number;      // the rows of the menu bar: 0 up to this one
   titles: number;   // how many menus the bar has
   places: { first: number; end: number; widget: Widget }[];
+  tray?: { first: number; end: number };  // the rows of the menu of the <tray>
 };
 
 export function menusOf(root: Widget, widgets: readonly Widget[]): Menus | undefined {
@@ -36,7 +37,10 @@ export function menusOf(root: Widget, widgets: readonly Widget[]): Menus | undef
     add(widget.node.contextMenu!);
     return { first, end: rows.length, widget };
   });
-  return rows.length > 0 ? { rows, bar, titles: root.node.menubar?.length ?? 0, places } : undefined;
+  const first = rows.length;
+  add(root.node.tray?.entries ?? []);
+  const tray = root.node.tray ? { first, end: rows.length } : undefined;
+  return rows.length > 0 ? { rows, bar, titles: root.node.menubar?.length ?? 0, places, ...(tray ? { tray } : {}) } : undefined;
 }
 
 // The initializer of a row; `text` is its literal, or nullptr for a text the app gives in the language in use.
