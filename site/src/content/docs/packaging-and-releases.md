@@ -136,7 +136,7 @@ An administrator always sees only **Install**. Each program carries only the cod
 
 A newer file offers to update what is installed, in the same place, and closes the open app first; **Just open** runs it instead. With `"run"`, an account that is not an administrator is not asked about an installation for all users: the file just opens. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
 
-**An app already installed for one account** (by an earlier version of forge, or with `"per-user"`) stays there: its updates and its removal need no administrator, and no second copy is made.
+**An app already installed for one account** (by an earlier version of forge, with `"per-user"`, or by a `--forge-install --quiet` without an administrator) stays there: its updates and its removal need no administrator, and no second copy is made.
 
 Windows removes the app from the list of installed apps, asking for an administrator when it was installed for all users; a check box also deletes the settings and downloaded languages of the account that removes it. Those of other accounts stay.
 
@@ -162,7 +162,7 @@ An app that waits for connections from other computers can ask for an inbound ru
 "forge": { "firewall": true }
 ```
 
-The install wizard then has a check box, **Add a Windows Firewall exception**, ticked at first: the person chooses. The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). Unticked, no rule is added, and no update adds it later. `--forge-install`, and an app with its own setup screens, do not ask and add it. An update leaves a rule that is there as it is, and removing the app removes it, together with the choice. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
+The install wizard then has a check box, **Add a Windows Firewall exception**, ticked at first: the person chooses. The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). Unticked, no rule is added, and no update adds it later. `--forge-install`, and an app with its own setup screens, do not ask and add it. An update leaves a rule that is there as it is, and adds it when it is missing and was not declined: a version that starts asking for `firewall` gets it that way, and so does a rule that someone deleted by hand. Removing the app removes the rule, and forgets the choice. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
 
 The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
 
