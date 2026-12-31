@@ -33,7 +33,8 @@ add_executable(hello WIN32
 target_compile_definitions(hello PRIVATE FORGE_SETUP UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _HAS_EXCEPTIONS=0 _CRT_SECURE_NO_WARNINGS)
 target_compile_options(hello PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR- /Gy /Gw /utf-8 /W4 /wd4100>)
 # A window program with a main(): the command line and the window live in the same .exe. app.rc carries the manifest.
-target_link_options(hello PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib)
+# The setup runs elevated from the folder of the download: its DLLs come from System32, never from beside it.
+target_link_options(hello PRIVATE /ENTRY:mainCRTStartup /MANIFEST:NO /INCREMENTAL:NO /OPT:REF /OPT:ICF /NODEFAULTLIB:libucrt.lib /DEFAULTLIB:ucrt.lib /DEPENDENTLOADFLAG:0x800)
 target_link_libraries(hello PRIVATE user32 gdi32 comctl32 uxtheme dwmapi advapi32 ole32 shell32)
 # The same place with every generator: Visual Studio adds a folder per configuration.
 set_target_properties(hello PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}")

@@ -54,6 +54,15 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
     else if (settings[name] !== undefined && settings[name] !== true) errors.push(`package.json: forge.${name} must be true or false, got ${JSON.stringify(settings[name])}`);
   }
   if (target === 'windows' && built.ir.setup && built.ir.app.install === false) errors.push('package.json: forge.install false leaves no first run on Windows: remove it or the setup export of App.tsx');
+  // An inbound rule of the Windows firewall, added by an installation for all users. Only `true` is kept.
+  if (settings.firewall === true) built.ir.app.firewall = true;
+  else if (settings.firewall !== undefined && settings.firewall !== false) errors.push(`package.json: forge.firewall must be true or false, got ${JSON.stringify(settings.firewall)}`);
+  if (target === 'windows' && built.ir.app.firewall && built.ir.app.install === false) errors.push('package.json: forge.firewall needs the installer, which forge.install false leaves out');
+  // What the Windows installer offers to somebody who is not an administrator. "elevate", the usual one, stays out.
+  const { standardUser } = settings;
+  if (standardUser === 'run' || standardUser === 'per-user') built.ir.app.standardUser = standardUser;
+  else if (standardUser !== undefined && standardUser !== 'elevate') errors.push(`package.json: forge.standardUser must be "elevate", "run" or "per-user", got ${JSON.stringify(standardUser)}`);
+  if (target === 'windows' && built.ir.app.standardUser && built.ir.app.install === false) errors.push('package.json: forge.standardUser needs the installer, which forge.install false leaves out');
   if (settings.opens !== undefined) {
     if (Array.isArray(settings.opens) && settings.opens.length > 0 && settings.opens.every(isOpens)) built.ir.app.opens = settings.opens;
     else errors.push(`package.json: forge.opens must be a list of { "scheme": "magnet" } (not http, https or file) and { "extension": "torrent", "type": "application/x-bittorrent", "name": "…" }, got ${JSON.stringify(settings.opens)}`);

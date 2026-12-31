@@ -95,3 +95,94 @@ describe('given an app without dark mode (forge.darkMode: false)', () => {
     assert.deepEqual(generateProject(ir(), 'macos'), generateProject(helloIr(), 'macos'));
   });
 });
+
+describe('given forge.firewall in package.json', () => {
+  const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
+  const withForge = async (forge: unknown, target = 'windows') => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-options-'));
+    try {
+      cpSync(fixture, dir, { recursive: true });
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, forge }));
+      return await buildProjectIr(dir, target);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('when it is true, then the IR carries it; false and absent leave the IR as before', async () => {
+    assert.equal((await withForge({ firewall: true })).ir!.app.firewall, true);
+    const plain = (await withForge({})).ir!.app;
+    assert.deepEqual((await withForge({ firewall: false })).ir!.app, plain);
+    assert.ok(!('firewall' in plain));
+  });
+
+  it('when it is not true or false, then the build names the setting', async () => {
+    for (const bad of ['true', 1, null]) {
+      const { errors } = await withForge({ firewall: bad });
+      assert.match(errors[0] ?? '', /^package\.json: forge\.firewall must be true or false/, JSON.stringify(bad));
+    }
+  });
+
+  it('when the app does not install itself, then Windows refuses it: nothing would add the rule', async () => {
+    const { errors } = await withForge({ firewall: true, install: false });
+    assert.match(errors[0] ?? '', /^package\.json: forge\.firewall needs the installer/);
+    assert.deepEqual((await withForge({ firewall: true, install: false }, 'macos')).errors, []);
+  });
+
+  it('when the windows target is generated, then only that app compiles the firewall code', () => {
+    const cmake = file(withApp({ firewall: true }), 'windows', 'CMakeLists.txt');
+    assert.match(cmake, /target_compile_definitions\(\w+ PRIVATE FORGE_SETUP FORGE_FIREWALL /);
+    assert.match(cmake, /target_link_libraries\(\w+ PRIVATE [^)]* oleaut32\b/);
+    assert.doesNotMatch(file(helloIr(), 'windows', 'CMakeLists.txt'), /FIREWALL|oleaut32/);
+  });
+});
+
+describe('given a program that runs elevated from the folder where it was downloaded', () => {
+  it('when it installs itself, then the DLLs it needs come from System32 only, not from beside it', () => {
+    assert.match(file(helloIr(), 'windows', 'CMakeLists.txt'), /target_link_options\([^)]* \/DEPENDENTLOADFLAG:0x800/);
+    assert.doesNotMatch(file(withApp({ install: false }), 'windows', 'CMakeLists.txt'), /DEPENDENTLOADFLAG/);
+  });
+});
+
+describe('given forge.standardUser in package.json: what somebody who is not an administrator is offered', () => {
+  const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
+  const withForge = async (forge: unknown, target = 'windows') => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-options-'));
+    try {
+      cpSync(fixture, dir, { recursive: true });
+      const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ ...pkg, forge }));
+      return await buildProjectIr(dir, target);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const defines = (ir: Ir) => /target_compile_definitions\(\w+ PRIVATE (.*?)UNICODE /.exec(file(ir, 'windows', 'CMakeLists.txt'))![1].trim();
+
+  it('when it is "run" or "per-user", then the IR carries it; "elevate" and absent leave the IR as before', async () => {
+    assert.equal((await withForge({ standardUser: 'run' })).ir!.app.standardUser, 'run');
+    assert.equal((await withForge({ standardUser: 'per-user' })).ir!.app.standardUser, 'per-user');
+    const plain = (await withForge({})).ir!.app;
+    assert.deepEqual((await withForge({ standardUser: 'elevate' })).ir!.app, plain);
+    assert.ok(!('standardUser' in plain));
+  });
+
+  it('when it is something else, then the build names the values', async () => {
+    for (const bad of ['user', true, null]) {
+      const { errors } = await withForge({ standardUser: bad });
+      assert.match(errors[0] ?? '', /^package\.json: forge\.standardUser must be "elevate", "run" or "per-user"/, JSON.stringify(bad));
+    }
+  });
+
+  it('when the app does not install itself, then Windows refuses the choice', async () => {
+    const { errors } = await withForge({ standardUser: 'run', install: false });
+    assert.match(errors[0] ?? '', /^package\.json: forge\.standardUser needs the installer/);
+  });
+
+  it('when the windows target is generated, then only what the choice uses is compiled', () => {
+    assert.equal(defines(helloIr()), 'FORGE_SETUP');
+    assert.equal(defines(withApp({ standardUser: 'run' })), 'FORGE_SETUP FORGE_STANDARD_RUN_ONLY');
+    assert.equal(defines(withApp({ standardUser: 'per-user' })), 'FORGE_SETUP FORGE_PER_USER_INSTALL');
+  });
+});
