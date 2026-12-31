@@ -448,9 +448,12 @@ export function call(name: string): () => void {
 }
 
 // One action while a state is on, and another (or none) while it is off. Alone or as a step of a handler.
-export function when(on: Flag, action: () => void, otherwise?: () => void): () => void {
+export function when(on: Flag, action: () => void, ...rest: [otherwise?: () => void]): () => void {
+  const [otherwise] = rest;
   if (!(on instanceof Flag)) throw new Error('when() expects a state that is on or off, e.g. when(ask, openQuestion, call("remove"))');
   if (typeof action !== 'function' || (otherwise !== undefined && typeof otherwise !== 'function')) throw new Error("when() expects an action, e.g. when(ask, openQuestion, call('remove'))");
+  // openWindow('b') as the last argument opens it whatever the state says, and gives nothing.
+  if (recorder !== null && rest.length > 0 && otherwise === undefined) throw new Error("when() expects an action, not already done: () => openWindow('name'), not openWindow('name')");
   const act = (): void => {
     record({ op: 'when', flag: on.id });
     action();

@@ -526,7 +526,7 @@ button   { width: 85px; height: 24px; }
 
 ## The program behind the screens
 
-> `<table rows>`, `programFlag()`, `programText()` and `when()` work in the preview. A native target that does not have one of them yet stops the build, saying where it is used. `native` and `call()` work on the three systems.
+> All of it works on macOS, Windows and Linux, and in the preview.
 
 What an app does besides showing windows is C++ of its own. `package.json` lists the files:
 

@@ -144,12 +144,13 @@ export default function App() { return (<window title="M"><button onClick={go}>g
     ['a text of the program is in a field', `<input value={t} />`, /<input> cannot change programText\("t"\)/],
     ['a handler sets a text of the program', `<button onClick={() => t.set('x')}>b</button>`, /programText\("t"\) is only changed by the program/],
     ['a file is chosen into a text of the program', `<button onClick={chooseFile(t)}>b</button>`, /programText\("t"\) is only changed by the program/],
+    ['a handler does the other action instead of giving it to when()', `<button onClick={() => { when(f, () => s.set('a'), s.set('b')); }}>b</button>`, /when\(\) expects an action.*not already done/],
     ['a name is used for two things', `<button onClick={call('f')}>b</button>`, /"f" is already the name of/],
   ];
   for (const [what, body, says] of wrong) {
     it(`when ${what}, then the build says so`, async () => {
       const { errors } = await tryApp(`const c = choice('none'); const r = programRows('r'); const r2 = programRows('r2', { preview: [{ id: 'a', cells: ['1', '2'] }] });
-const f = programFlag('f'); const t = programText('t');
+const f = programFlag('f'); const t = programText('t'); const s = state('');
 export default function App() { return (<window title="M">${body}</window>); }
 `);
       assert.match(errors.join('\n'), says);
