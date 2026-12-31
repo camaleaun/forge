@@ -3,13 +3,14 @@
 // Needs Linux with g++, GTK 4, xvfb-run, dbus-run-session and xdotool.
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
+import { generateProject, writeProjectFiles, runtimeFilesFor, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
-import { helloI18nOptions } from '../helpers.ts';
+import { helloI18nIr, helloI18nOptions, node } from '../helpers.ts';
+import { optionsFor, PT_PACK, ptName } from './i18n-app.ts';
 import { NAVIGATION_STATES, navigationIr } from '../navigation-app.ts';
 
 const has = (command: string): boolean => spawnSync('sh', ['-c', `command -v ${command}`]).status === 0;
@@ -76,6 +77,10 @@ describe('given a GTK window with a view that scrolls', { skip: SKIP }, () => {
     const { stored, out } = drive(dir, 'on=false\nauth=false', 'height Main\nkeys Tab space\nsnapshot');
     assert.match(out, /^height=200$/m);
     assert.match(stored[0], /^auth=true$/m);
+  });
+  it('when it follows the window, a state and the space between, then the compiler accepts it', async () => {
+    const css = 'window { justify-content: space-between; gap: 6px; } .page { flex: 1; overflow: scroll; } @media (max-width: 500px) { window { gap: 2px; } .page { height: 50px; padding: 2px; } }';
+    compile(await app('<text>T</text><view class="page" visible={on}><text>x</text></view><checkbox checked={on}>On</checkbox>', { css }));
   });
 });
 
@@ -175,5 +180,54 @@ describe('given a GTK window with right click menus', { skip: SKIP }, () => {
   it('when the element with the focus has one, then the menu key and Shift+F10 open it', async () => {
     const dir = compile(await extra(`<checkbox checked={on} contextMenu={${INNER}}>On</checkbox>`));
     for (const key of ['Menu', 'shift+F10']) assert.match(drive(dir, off, `keys ${key}\nsleep 1\nkeys Return\nsnapshot`).stored[0], /^auth=true$/m);
+  });
+});
+
+const canBuild = canRun && has('cmake') && has('gdbus') && spawnSync('pkg-config', ['--exists', 'libsoup-3.0']).status === 0;
+
+describe('given a GTK app with a menu bar and the Language menu', { skip: !canBuild && `${SKIP || 'needs'} cmake, gdbus and libsoup-3.0` }, () => {
+  it('when another language is chosen, then the menus of the app change too, and Language stays after them', () => {
+    const ir = helloI18nIr();
+    const greet = ir.root.children[1].content as never;
+    const item = node('item', 'open', { content: greet });
+    ir.root.children.push(node('menubar', 'bar', { children: [node('menu', 'file', { title: greet, children: [item, node('separator', 'line'), node('item', 'other', { content: greet })] })] }));
+    const dir = mkdtempSync(join(tmpdir(), 'forge-nav-pieces-i18n-'));
+    dirs.push(dir);
+    const options = optionsFor();
+    writeProjectFiles(generateProject(ir, 'linux', { i18n: options }), dir);
+    for (const file of runtimeFilesFor(options, 'linux', ir)) copyFileSync(join(RUNTIME_DIR, file), join(dir, file));
+    for (const args of [['-S', dir, '-B', join(dir, 'build'), '-G', 'Unix Makefiles'], ['--build', join(dir, 'build')]]) {
+      const made = spawnSync('cmake', args, { encoding: 'utf8' });
+      assert.equal(made.status, 0, made.stdout + made.stderr);
+    }
+    writeFileSync(join(dir, ptName()), PT_PACK);
+    const id = /gtk_application_new\("([^"]+)"/.exec(readFileSync(join(dir, 'ui_linux.cpp'), 'utf8'))![1];
+    const path = `/${id.replaceAll('.', '/').replaceAll('-', '_')}`;
+    const script = `"$1" & app=$!
+menubar() { gdbus call --session --dest ${id} --object-path ${path}/menus/menubar --method org.gtk.Menus.Start '[0,1,2,3,4,5,6,7,8]'; }
+until_says() {
+  for try in $(seq 150); do
+    case "$(menubar 2>/dev/null)" in *"$1"*) return 0 ;; esac
+    sleep 0.2
+  done
+}
+until_says "'Language'"
+menubar
+gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Activate language "[<'pt-BR'>]" '{}'
+until_says "'Cumprimentar'"
+sleep 0.5
+menubar
+kill $app`;
+    const env = { PATH: process.env.PATH ?? '', HOME: dir, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', FORGE_LOCALE_PREFERENCE: 'en', FORGE_I18N_CACHE_DIR: dir };
+    const result = spawnSync('xvfb-run', ['-a', 'dbus-run-session', '--', 'bash', '-c', script, 'bash', join(dir, 'build/hello')], { encoding: 'utf8', env, timeout: 60000 });
+    const lines = result.stdout.split('\n').filter((line) => line.startsWith('([('));
+    assert.equal(lines.length, 2, result.stdout + result.stderr);
+    for (const [line, word] of [[lines[0], 'Greet'], [lines[1], 'Cumprimentar']]) {
+      assert.equal(line.split(`'${word}'`).length - 1, 3, line);  // the title and the two items
+      assert.ok(line.indexOf(`'${word}'`) >= 0 && line.indexOf("'Language'") >= 0, line);
+      assert.equal(line.split("'Language'").length - 1, 1, line);
+    }
+    // Language is the second menu of the bar, after the one of the app.
+    assert.match(lines[1], /\(uint32 0, uint32 0, \[\{'label': <'Cumprimentar'>[^\]]*\}, \{'label': <'(Language|Idioma)'>/);
   });
 });
