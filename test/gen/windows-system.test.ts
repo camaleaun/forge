@@ -35,3 +35,13 @@ describe('given the runtime files of a Windows app', () => {
     assert.ok(!runtimeFilesFor(undefined, 'windows', helloIr()).includes('win_system.hpp'));
   });
 });
+
+describe('given the button that offers the app as default, in a column that stretches its children', () => {
+  it('when it is laid out, then it is as wide as its text', () => {
+    const ir = systemIr();
+    ir.root.align = 'stretch';
+    const code = text('ui_windows.cpp', ir);
+    assert.doesNotMatch(code, /const int ac_checkbox_2 = iw_window_0;/);
+    assert.match(code, /const int ac_checkbox_2 = [^\n]*(t_checkbox_2\.cx|w_checkbox_2)[^\n]*;/);
+  });
+});

@@ -192,7 +192,7 @@ const autostart = state(false);
 
 ## Radios
 
-`choice('small', { save: 'size' })` is one of several values, starting with the one given. `<radio group={size} value="big">` shows one of them and picks it; the radios of a choice turn each other off, wherever they are. `is(size, 'big')` is on while that value is picked, for `enabled={…}`. With `save`, the value is remembered under that name; a stored value no radio has is ignored. macOS and Linux only for now.
+`choice('small', { save: 'size' })` is one of several values, starting with the one given. `<radio group={size} value="big">` shows one of them and picks it; the radios of a choice turn each other off, wherever they are. `is(size, 'big')` is on while that value is picked, for `enabled={…}`. With `save`, the value is remembered under that name; a stored value no radio has is ignored.
 
 ```tsx
 const size = choice('small');
@@ -206,7 +206,7 @@ const size = choice('small');
 
 ## Number fields
 
-`state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. The number is taken when the field is left or on Enter; `invalid(port)` is on when it is left with anything but a number of the range, to show a message with `visible`. In a second window, `saveSettings()` with a wrong field saves nothing and keeps the window open. With `save`, the number is remembered under that name. Whole numbers from 0, macOS and Linux only for now.
+`state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. The number is taken when the field is left or on Enter; `invalid(port)` is on when it is left with anything but a number of the range, to show a message with `visible`. In a second window, `saveSettings()` with a wrong field saves nothing and keeps the window open. With `save`, the number is remembered under that name. Whole numbers from 0.
 
 ```tsx
 const port = state(8999, { min: 1, max: 65535, save: 'port' });

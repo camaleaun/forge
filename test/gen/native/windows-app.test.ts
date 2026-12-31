@@ -79,8 +79,8 @@ function printWindow(file: string): void {
 const releaseFile = (binary: string) => join(binary, `../hello-0.1.0-windows-${process.arch === 'arm64' ? 'arm64' : 'x86_64'}.exe`);
 
 interface App { drive: (...commands: string[]) => Promise<string[]>; exit: Promise<number | null>; stop: () => void }
-function open(binary: string, env: Record<string, string> = {}): App {
-  const child = spawn(binary, [], { env: cleanEnv(env), stdio: 'ignore' });
+function open(binary: string, env: Record<string, string> = {}, args: string[] = []): App {
+  const child = spawn(binary, args, { env: cleanEnv(env), stdio: 'ignore' });
   running.add(child);
   const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => { running.delete(child); resolve(code); }));
   return {
@@ -272,6 +272,15 @@ describe('given generated Windows apps', { skip }, () => {
     spawnSync('reg', ['delete', 'HKCU\\Software\\RegisteredApplications', '/v', APP_ID, '/f']);
     for (const entry of ['magnet', 'torrent']) spawnSync('reg', ['delete', `HKCU\\Software\\Classes\\${APP_ID}.${entry}`, '/f']);
     spawnSync('reg', ['delete', 'HKCU\\Software\\Classes\\.torrent\\OpenWithProgids', '/v', `${APP_ID}.torrent`, '/f']);
+  });
+
+  it('when an app that opens files and links is given one, then its window opens', async () => {
+    for (const argument of ['magnet:?xt=urn:btih:abc', join(base, 'some.torrent')]) {
+      const app = open(system, { FORGE_APPEARANCE: 'light' }, [argument]);
+      const dump = await app.drive('wait', '300', 'dump');
+      assert.match(dump.join('\n'), /Start with Windows/, argument);
+      app.stop();
+    }
   });
 
   describe('and the command line of the hello app', () => {

@@ -593,6 +593,8 @@ export class Layout {
 
   // The size across of a child in a box that stretches: the room there is, unless it has a size of its own.
   private stretched(row: string, child: Widget, room: string, size: () => string): string {
+    // The button that stands for an associate box sits where the box would: as wide as its text.
+    if (child.node.kind === 'button' && child.node.handler === 'choose-default') return size();
     const axis = (key: 'width' | 'height'): string => {
       const fixed = this.fixed(child, key);
       if (!fixed) return room;

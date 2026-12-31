@@ -71,12 +71,20 @@ inline void draw_widget(GtkDrawingArea* area, cairo_t* cr, int width, int height
 #else
   gtk_style_context_get_color(gtk_widget_get_style_context(GTK_WIDGET(area)), &color);
 #endif
+  // On a button that does nothing now, the icon is faded as a whole.
+  const bool faded = !gtk_widget_is_sensitive(GTK_WIDGET(area));
+  if (faded) cairo_push_group(cr);
   draw(cr, *static_cast<const Icon*>(data), 0, 0, width, height, color);
+  if (faded) {
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, 0.4);
+  }
 }
 
 // A widget that shows the icon in whatever size it gets.
 inline GtkWidget* widget(const Icon& icon) {
   GtkWidget* area = gtk_drawing_area_new();
+  g_signal_connect(area, "state-flags-changed", G_CALLBACK(+[](GtkWidget* changed, GtkStateFlags, gpointer) { gtk_widget_queue_draw(changed); }), nullptr);
   gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(area), draw_widget, const_cast<Icon*>(&icon), nullptr);
   return area;
 }
