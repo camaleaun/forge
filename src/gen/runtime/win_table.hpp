@@ -249,8 +249,7 @@ FORGE_ONCE LRESULT common_message(const WindowParts& parts, HWND window, UINT me
     case WM_SYSCOLORCHANGE:
     case WM_THEMECHANGED:
       if (!(flags & kWindowDark) || !theme::changes(message, lparam)) break;
-      if (!theme::update() && !(flags & kWindowShared)) break;
-      parts.theme();
+      if (theme::update() || (flags & kWindowShared)) parts.theme();
       parts.layout();
       RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
       break;

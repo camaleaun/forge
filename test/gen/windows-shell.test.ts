@@ -31,6 +31,12 @@ describe('given the windows of a Windows app written as tables', () => {
   it('when the app is generated, then the shared parts come with it', () => {
     assert.match(files(true).get('win_table.hpp') as string, /common_message\(const WindowParts& parts/);
   });
+  // High contrast, or another color of the system, changes what is drawn without changing from light to dark.
+  it('when the colors of the system change, then the window is laid out and redrawn even if it stays light', () => {
+    const header = files(true).get('win_table.hpp') as string;
+    const change = header.slice(header.indexOf('case WM_THEMECHANGED:'), header.indexOf('case DM_GETDEFID:'));
+    assert.match(change, /if \(theme::update\(\) \|\| \(flags & kWindowShared\)\) parts\.theme\(\);\n      parts\.layout\(\);\n      RedrawWindow/);
+  });
   it('when a window is written out, then it keeps its own procedure, and a small app has none of this', () => {
     assert.match(window(false), /case WM_DPICHANGED/);
     assert.doesNotMatch(window(false), /common_message|kParts/);
