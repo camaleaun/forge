@@ -133,6 +133,12 @@ describe('given a stored text', () => {
     const code = await file('ui_macos.mm', APP, helloI18nOptions());
     assert.doesNotMatch(code, /g_surface\.set_state\(StateId::s[01],/);
   });
+  it('when there are two and language packs, then the screen is drawn once, after both are held', async () => {
+    const code = await file('ui_macos.mm', APP, helloI18nOptions());
+    assert.match(code, /g_surface\.hold_text\(0, [^\n]*\n {2}g_surface\.hold_text\(1, [^\n]*\n {2}g_surface\.refresh_all\(\);/);
+    // Drawn after each one, the other field would get its old text back for a moment.
+    assert.doesNotMatch(code, /void hold_text\([^}]*(show_state|refresh_all)/);
+  });
   it('when it is typed in a second window, then it is held until saved', async () => {
     const second = await file('ui_window_prefs.mm');
     assert.match(second, /g_text\[0\] != g_base_text\[0\]/);

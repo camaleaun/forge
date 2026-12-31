@@ -617,7 +617,7 @@ class Emitter {
     }
   }
 
-  // A text of forge itself: translated by the packs that have it.
+  // A word of forge itself. In English: no pack carries it.
   phrase(words: string): MenuItem['text'] {
     return { kind: 'literal', value: words };
   }
@@ -1195,9 +1195,12 @@ function withSavedTexts(source: string, texts: Ir['states'], translated: boolean
   const index = `  static int saved_text(StateId id) { return ${texts.map((state, i) => `id == StateId::${state.id} ? ${i} : `).join('')}-1; }\n`;
   const shown = translated
     ? `  // A Text points at the characters: they are copied where only this changes them.
-  void show_text(int at, StateId id, const std::string& value) {
+  // sync_flags() holds all of them before drawing once: drawn after each, another field would get its old text back.
+  void hold_text(int at, StateId id, const std::string& value) {
     held_[at] = value;
-    show_state(id, Text(held_[at].c_str()));
+    const std::size_t index = static_cast<std::size_t>(id);
+    if (states_.size() <= index) states_.resize(index + 1);
+    states_[index] = Text(held_[at].c_str());
   }
   std::string held_[${texts.length}];
 `
@@ -1232,7 +1235,7 @@ std::vector<std::pair<NSControl*, int>> g_enabled;
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
 ${computed}${flags.length === 0 ? '' : `  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-`}${texts.map((state, i) => (translated ? `  g_surface.show_text(${i}, StateId::${state.id}, g_text[${i}]);\n` : `  g_surface.show_state(StateId::${state.id}, g_text[${i}].c_str());\n`)).join('')}${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
+`}${texts.map((state, i) => (translated ? `  g_surface.hold_text(${i}, StateId::${state.id}, g_text[${i}]);\n` : `  g_surface.show_state(StateId::${state.id}, g_text[${i}].c_str());\n`)).join('')}${translated && texts.length > 0 ? '  g_surface.refresh_all();\n' : ''}${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
     for (NSMenuItem* item in [list itemArray])
       if (g_flags[item.tag]) [list selectItem:item];
   }
