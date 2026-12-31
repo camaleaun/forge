@@ -1430,7 +1430,7 @@ function withFields(source: string, ir: Ir, translated: boolean): string {
   let out = source;
   if (out.includes('g_surface.bind_text(Kind::Group, ')) {
     out = out
-      .replace(/(enum class Kind \{[^}]*Menu) \};/, '$1, Group };')
+      .replace(/(enum class Kind \{[^}]*Menu[^}]*?) \};/, '$1, Group };')
       .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Group: [(NSBox*)bound.object setTitle:value]; break;\n${line}`);
   }
   if (!out.includes('g_surface.add_field(')) return out;

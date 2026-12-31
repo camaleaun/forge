@@ -211,3 +211,13 @@ describe('given the generated macOS sources of tables and stored texts', { skip:
     }
   }
 });
+
+describe('given a table beside a group with a translated title', () => {
+  it('when it is generated for an app with languages, then the group is still a kind the language can rename', async () => {
+    const app = `const t = choice('none');
+export default function App() { return (<window title="M"><group title={__('Box')}><table group={t}><column width={9}>{__('A')}</column><row value="a" cells={['1']} /></table></group></window>); }
+`;
+    const code = await file('ui_macos.mm', app, helloI18nOptions());
+    assert.match(code, /enum class Kind \{[^}]*\bGroup\b[^}]*\};/);
+  });
+});
