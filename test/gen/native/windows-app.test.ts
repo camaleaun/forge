@@ -709,6 +709,13 @@ describe('given generated Windows apps', { skip }, () => {
     }
   });
 
+  // fields.ts with a state before the others that it never shows, so no place is the number of its state.
+  const statesIr = (): Ir => {
+    const ir = fieldsIr();
+    ir.states.unshift({ id: 'other', initial: { kind: 'literal', value: 'elsewhere' } });
+    return ir;
+  };
+
   // What the tables of a large window do besides placing (runtime/win_table.hpp): the same steps on both builds.
   it('when a window written as tables is used, then it shows, keeps and reads back what the written one does', async () => {
     const step = (...commands: string[]) => [...commands, 'wait', '150', 'dump'];
@@ -720,6 +727,8 @@ describe('given generated Windows apps', { skip }, () => {
         step('click', 'Preferences'), prefs(), prefs('tick', 'Big'), prefs('click', 'Apply'), step('title', 'Main'),
         prefs('fill', '0', '42'), prefs('tick', 'Big', 'click', 'Cancel'), step('title', 'Main', 'click', 'Preferences'), prefs(),
       ], [step('click', 'Preferences'), prefs()]],
+      // A window written as tables holds only the states it shows, each in a place of its own.
+      ['states', statesIr, { i18n: optionsFor() }, APP_ID, [step(), step('fill', '1', 'abc'), step('click', 'Greet')], [step()]],
       ['draft', draftIr, { i18n: optionsFor({ appId: `${APP_ID}.draft`, menu: false, bundle: { tag: 'pt-BR', text: PT_PACK } }) }, `${APP_ID}.draft`, [
         step('click', 'Greet'), prefs(), prefs('select', '1'), prefs('click', 'Cancel'),
       ], [step('click', 'Greet'), prefs()]],
