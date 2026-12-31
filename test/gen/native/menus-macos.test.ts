@@ -73,7 +73,9 @@ for (const [how, i18n] of [['', undefined], [', with a language pack', helloI18n
     assert.ok(run(COMMAND_B, 'menu').includes('  Status bar|0062|0|1'));
   });
   it('when a field has the focus, then Delete is typing, and Command and F keys still act', () => {
-    assert.deepEqual(run('focus:area', DELETE_SHORTCUT, 'log', DELETE, 'area', COMMAND_O, 'log', F6, 'log'), ['log -', 'area on', 'log open', 'log f6']);
+    assert.deepEqual(run('focus:area', DELETE, 'area', COMMAND_O, 'log', F6, 'log'), ['area on', 'log open', 'log f6']);
+    // In a run of its own: where the app is the active one, a key matched against the shortcuts is typed too.
+    assert.deepEqual(run('focus:area', DELETE_SHORTCUT, 'log'), ['log -']);
     // A field of one line too: Delete is its own.
     assert.deepEqual(run('focus:field', DELETE_SHORTCUT, 'log'), ['log -']);
   });

@@ -72,7 +72,7 @@ void print_menu(NSMenu* menu, int depth) {
 // Built from the key itself, like a press on the keyboard (its characters and flags are those the system gives it),
 // and sent to NSApplication as typed in the window of the app. A program that a test starts is not the active one, so
 // there are two ways: the event of the key itself is matched against the key equivalents like a real one (a shortcut),
-// but is not delivered to the field; one made again with its characters is delivered (typing).
+// but is delivered to the field only where the program is the active one; one made again with its characters is delivered (typing).
 void press(CGEventFlags flags, CGKeyCode code, bool shortcut) {
   NSWindow* window = window_of_app();
   for (bool down : {true, false}) {
