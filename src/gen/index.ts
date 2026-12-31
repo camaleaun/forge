@@ -14,6 +14,7 @@ import { withBuiltinMessages } from '../i18n/builtin.ts';
 import type { Ir } from '../ir/types.ts';
 import { appIdFor } from '../project/app-id.ts';
 import { opensHeader } from './opens.ts';
+import { withMacUninstall } from './macos-uninstall.ts';
 import { checkPieces } from './pieces.ts';
 import { generateActionsCpp } from './actions-cpp.ts';
 import { generateAppHeader } from './app-header.ts';
@@ -139,6 +140,11 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     const members = { ...view, windows: ir.windows };
     const own = generateMacosUi(view, i18n && { ...i18n, menu: false });
     files.set(`ui_window_${name}.mm`, asMacWindow(withWindowMembers(own, members, 'macos', name), members, name));
+  }
+  // Only the app's own file: the setup screens and the other windows have no menu of their own.
+  if (ir.app.uninstall) {
+    files.set('uninstall_macos.hpp', readFileSync(join(RUNTIME_DIR, 'uninstall_macos.hpp'), 'utf8'));
+    files.set('ui_macos.mm', withMacUninstall(files.get('ui_macos.mm') as string, ir, options.appId ?? appIdFor(ir.app, 'macos'), !!i18n));
   }
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
