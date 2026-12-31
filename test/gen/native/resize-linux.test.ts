@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { generateProject, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 import { ROOT } from '../helpers.ts';
-import { linkIr, resizeIr, stretchIr, wrapIr } from './resize-irs.ts';
+import { aboveFixedIr, besideGrowingIr, linkIr, resizeIr, stretchIr, wrapIr } from './resize-irs.ts';
 
 const has = (command: string, args: string[]): boolean => spawnSync(command, args).status === 0;
 const gtk = spawnSync('pkg-config', ['--cflags', '--libs', 'gtk4'], { encoding: 'utf8' });
@@ -101,5 +101,24 @@ describe('given a GTK window with a link', { skip: !canRun && SKIP }, () => {
     const built = build(linkIr());
     dirs.push(built.dir);
     assert.match(frames(built.binary, 'gtk')[0], /^320x\d+ 10,10,\d+,\d+$/);
+  });
+});
+
+describe('given a GTK window where only one part grows', { skip: !canRun && SKIP }, () => {
+  const parts = (line: string): number[][] => line.split(' ').slice(1).map((part) => part.split(',').map(Number));
+  for (const first of ['text', 'box'] as const) {
+    it(`when a ${first} is beside a column that grows, then it keeps its own width and the column takes the rest`, () => {
+      const built = build(besideGrowingIr(first));
+      dirs.push(built.dir);
+      const [narrow, wide] = frames(built.binary, 'gtk', '900x400').map(parts);
+      assert.ok(narrow[0][2] > 10 && narrow[0][2] < 60, JSON.stringify(narrow));
+      assert.equal(wide[0][2], narrow[0][2]);
+      assert.deepEqual([narrow[1][2], wide[1][2]], [500 - narrow[0][2], 900 - narrow[0][2]]);
+    });
+  }
+  it('when a list is above a box of a fixed height, then the list takes all the rest', () => {
+    const built = build(aboveFixedIr());
+    dirs.push(built.dir);
+    for (const line of frames(built.binary, 'gtk', '900x400')) assert.equal(parts(line)[1][3], 60, line);
   });
 });
