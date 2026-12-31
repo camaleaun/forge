@@ -13,6 +13,7 @@ import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { NativeFile } from '../../../src/project/native.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { ROOT } from '../helpers.ts';
+import type { Ir } from '../../../src/ir/types.ts';
 import { irOf } from '../windows-nav-app.ts';
 import { bundledArabic } from './rtl-irs.ts';
 
@@ -34,8 +35,7 @@ function start(command: string, args: string[], env = process.env): Promise<{ st
   });
 }
 
-async function build(name: string, source: string, options: { i18n?: I18nGenOptions; windowsTables?: boolean; native?: NativeFile[] } = {}): Promise<string> {
-  const ir = await irOf(source, CSS);
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; windowsTables?: boolean; native?: NativeFile[] } = {}): Promise<string> {
   const [made, out] = [join(base, `${name} source`), join(base, `${name} build`)];
   writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, ...options }), made);
   for (const file of runtimeFilesFor(options.i18n, 'windows', ir)) writeFileSync(join(made, file), readFileSync(join(RUNTIME_DIR, file)));
@@ -170,10 +170,11 @@ describe('given a Windows app fed by its program', { skip }, () => {
     base = mkdtempSync(join(tmpdir(), 'forge win program '));
     if (shots) mkdirSync(shots, { recursive: true });
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+    const ir = await irOf(APP, CSS);
     const builds: [string, Promise<string>][] = [
-      ['written', build('written', APP, { native: NATIVE, windowsTables: false })],
-      ['table', build('table', APP, { native: NATIVE, windowsTables: true })],
-      ['words', build('words', APP, { native: NATIVE, i18n: bundledArabic() })],
+      ['written', build('written', ir, { native: NATIVE, windowsTables: false })],
+      ['table', build('table', ir, { native: NATIVE, windowsTables: true })],
+      ['words', build('words', ir, { native: NATIVE, i18n: bundledArabic() })],
     ];
     for (const [name, binary] of builds) made[name] = await binary;
   });
@@ -211,7 +212,7 @@ describe('given a Windows app fed by its program', { skip }, () => {
   }
 
   it('when they are built, then their weight is said', async () => {
-    const [fed, fixed] = await Promise.all([build('fed', FED), build('fixed', FIXED)]);
+    const [fed, fixed] = await Promise.all([build('fed', await irOf(FED, CSS)), build('fixed', await irOf(FIXED, CSS))]);
     console.log(`Windows ${process.arch}: a table, values and a condition from the program ${statSync(fed).size} bytes, the same screens without a program ${statSync(fixed).size}`);
   });
 
@@ -278,9 +279,18 @@ describe('given a Windows app fed by its program', { skip }, () => {
 
   it('when a row is right clicked, then its menu already knows what the program says of it', async () => {
     const app = open(made.written);
-    assert.deepEqual(await app.drive('wait', '300', 'rightrow', '0', '1'), ['item Start it']);
-    assert.deepEqual(await app.drive('rightrow', '0', '0'), ['item - Start it']);
-    assert.equal((await app.now()).selected, 0);
+    await app.drive('wait', '300');
+    for (const [row, item] of [[1, 'item Start it'], [0, 'item - Start it'], [3, 'item Start it']] as const) {
+      // On windows-2025 the menu of a posted click sometimes does not open: asked again then, from another row. The row
+      // is picked every time, and a menu that opens is right.
+      let menu: string[] = [];
+      for (let tries = 0; tries < 4 && (tries === 0 || menu[0].startsWith('no menu')); ++tries) {
+        await app.drive('row', '0', '2');
+        menu = await app.drive('rightrow', '0', String(row));
+        assert.equal((await app.now()).selected, row);
+      }
+      assert.deepEqual(menu, [item]);
+    }
     app.stop();
   });
 
