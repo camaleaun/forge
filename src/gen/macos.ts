@@ -1,3 +1,5 @@
+import { withMacProgram } from './macos-program.ts';
+import { programFlagLines } from './program.ts';
 import { withMacTray } from './macos-tray.ts';
 import { hasNumbers, numberTables } from './numbers.ts';
 import { choiceNumber, choiceNumbers, choiceTable, hasChoices, shows, tableFlags } from './choices.ts';
@@ -1124,7 +1126,7 @@ class Emitter {
   table(node: LayoutNode, parent: LayoutNode): void {
     const [v, table] = [`w_${node.id}`, `table_${node.id}`];
     const made = this.classFor('ForgeTable', node.id, tableClass);
-    const { columns, rows, group, picked } = node.table!;
+    const { columns, rows, group, picked, program } = node.table!;
     this.emit(`NSScrollView* ${v} = [[NSScrollView alloc] init];`, `[${v} setTranslatesAutoresizingMaskIntoConstraints:NO];`,
       `[${v} setBorderType:NSBezelBorder];`, `[${v} setHasVerticalScroller:YES];`, `[${v} setHasHorizontalScroller:YES];`, `[${v} setAutohidesScrollers:YES];`,
       `${made}* ${table} = [[${made} alloc] initWithFrame:NSZeroRect];`,
@@ -1142,7 +1144,12 @@ class Emitter {
       else this.emit(`[${call} setTitle:${objcString(textOf(column.title))}];`);
     }
     const cells = rows.flatMap((row) => row.cells);
-    if (cells.length > 0) {
+    if (program !== undefined) {
+      // Its rows come and go with what the program says: see macos-program.ts.
+      const listing = `rows_${node.id}`;
+      this.emit(`${table}.cellText = ^NSString*(NSInteger at) { return [NSString stringWithUTF8String:${listing}.cells[static_cast<std::size_t>(at)].c_str()] ?: @""; };`,
+        `${table}.picks = YES;`, `${table}.picked = ^(NSInteger row) { ${listing}.select(static_cast<int>(row)); };`, `g_${listing} = ${table};`);
+    } else if (cells.length > 0) {
       this.emit(`${table}.lines = ${rows.length};`);
       if (this.i18n && cells.some((cell) => cell.kind !== 'literal')) {
         const data = `cells_${node.id}`;
@@ -1165,6 +1172,8 @@ class Emitter {
       if (first >= 0) this.emit(`[${table} selectRowIndexes:[NSIndexSet indexSetWithIndex:${first}] byExtendingSelection:NO];`);
     }
     this.mirror(`forge_rtl::direction(${v}, rtl);`, `forge_rtl::direction(${table}, rtl);`);
+    // A table that is turned around has no selection any more.
+    if (program !== undefined) this.mirror(`pick_row(${table}, rows_${node.id});`);
     if (titled) this.mirror(`forge_rtl::direction([${table} headerView], rtl);`);
     columns.forEach((column, i) => this.mirror(`[[[${table} tableColumns][${i}] headerCell] setAlignment:${mirroredAlignment(column.align)}];`));
     this.mirror(`[${table} reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, static_cast<NSUInteger>([${table} numberOfRows]))] columnIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, ${columns.length})]];`);
@@ -1241,7 +1250,7 @@ export const savesByTable = (ir: Ir): boolean =>
 
 // The states that are on or off: the boxes that show them and the controls they enable. Stored texts are kept the
 // same way, in an app with or without those.
-function withFlags(source: string, ir: Ir, texts: Ir['states'], translated: boolean): string {
+function withFlags(source: string, ir: Ir, texts: Ir['states'], translated: boolean, said: string[]): string {
   const flags = ir.flags ?? [];
   const lists = hasLists(ir.root);
   // In their order: what a state is made of always comes before it.
@@ -1257,7 +1266,7 @@ std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
 `}${texts.length === 0 ? '' : `std::string g_text[${texts.length}] = {${texts.map((state) => cppString(textOf(state.initial))).join(', ')}};\n`}${source.includes('g_marks.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_marks;  // menu items that show a state\n' : ''}${source.includes('g_greyed.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_greyed;  // menu items a state enables\n' : ''}${source.includes('forge_dot()') ? DOT : ''}${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-${computed}${flags.length === 0 ? '' : `  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
+${said.map((line) => `  ${line}\n`).join('')}${computed}${flags.length === 0 ? '' : `  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
 `}${texts.map((state, i) => (translated ? `  g_surface.hold_text(${i}, StateId::${state.id}, g_text[${i}]);\n` : `  g_surface.show_state(StateId::${state.id}, g_text[${i}].c_str());\n`)).join('')}${translated && texts.length > 0 ? '  g_surface.refresh_all();\n' : ''}${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
     for (NSMenuItem* item in [list itemArray])
@@ -1525,8 +1534,9 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const choosing = emitter.chooses.size === 0 ? tabled : tabled.replace('@interface ForgeTarget', () => `${choosePath(ir.states.length, translated)}\n@interface ForgeTarget`);
   const texts = savedTexts(ir, root);
   const kept = withSavedTexts(choosing, texts, translated);
-  const flagged = ir.flags || texts.length > 0 ? withFlags(kept, ir, texts, translated) : kept;
-  const fielded = withFields(flagged, ir, translated);
+  const flagged = ir.flags || texts.length > 0 ? withFlags(kept, ir, texts, translated, screensAppId === undefined ? programFlagLines(ir) : []) : kept;
+  const filled = withFields(flagged, ir, translated);
+  const fielded = ir.program && screensAppId === undefined ? withMacProgram(filled, ir, translated) : filled;
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
   const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
@@ -1827,7 +1837,7 @@ function i18nUi(ir: Ir, i18n: I18nGenOptions, emitter: Emitter, width: number, h
         : `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`;
   // Not the stored texts: setting one saves it, and what is stored has not been read yet.
   const stored = new Set(savedTexts(ir, ir.root).map((state) => state.id));
-  const initialStates = ir.states.filter((state) => !stored.has(state.id)).map((state) => `    g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('');
+  const initialStates = ir.states.filter((state) => !stored.has(state.id) && !state.program).map((state) => `    g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('');
   return `${I18N_SURFACE}
 @implementation ForgeTarget
 
