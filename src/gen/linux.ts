@@ -60,8 +60,13 @@ function hasVariants(node: LayoutNode): boolean {
   return node.variants !== undefined || node.children.some(hasVariants);
 }
 
-function hasSelect(node: Node): boolean {
-  return node.kind === 'select' || node.children.some(hasSelect);
+// A <select language>, whose items are the languages, and a <select group>, whose items pick a value of a choice.
+function hasLanguageList(node: Node): boolean {
+  return (node.select !== undefined && 'language' in node.select) || node.children.some(hasLanguageList);
+}
+
+function hasPickList(node: Node): boolean {
+  return (node.select !== undefined && 'group' in node.select) || node.children.some(hasPickList);
 }
 
 // Where a flag is in g_flags.
@@ -349,6 +354,12 @@ class Emitter {
     this.emit(`GtkWidget* ${v} = gtk_check_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
     this.style(node, v);
     if (bound && node.content!.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Check, ${v}, ${textExpr(this.ir, node.content as TextValue)});`);
+    this.check(node, v, flag);
+    this.attach(node, v, parent, holder, first);
+  }
+
+  // What a check button does with its flag: follows it, joins the radios of its choice and reports what is picked.
+  check(node: LayoutNode, v: string, flag: number): void {
     this.emit(`g_checks.push_back({${v}, ${flag}});`);
     const choice = this.ir.flags![flag].choice;
     if (choice) {
@@ -358,7 +369,42 @@ class Emitter {
     }
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(${v}, "toggled", G_CALLBACK(on_toggle), GINT_TO_POINTER(${flag}));`);
+  }
+
+  // <radio row>: the same grouped check button, so it is still a radio to the keyboard and to screen readers; only
+  // the drawing changes. It holds its icon, text and count, and ROW_CSS takes the circle away.
+  row(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const content = `content_${node.id}`;
+    this.emit(`GtkWidget* ${v} = gtk_check_button_new();`);
+    this.style(node, v);
+    this.emit(`gtk_widget_add_css_class(${v}, "forge-row");`);
+    this.emit(`GtkWidget* ${content} = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);`);
+    if (node.icon !== undefined) {
+      const image = `image_${node.id}`;
+      this.emit(`GtkWidget* ${image} = forge_icons::widget(forge_icons::icon_${node.icon});`);
+      this.emit(`gtk_widget_set_size_request(${image}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE});`);
+      this.emit(`gtk_widget_set_valign(${image}, GTK_ALIGN_CENTER);`);
+      this.emit(`gtk_box_append(GTK_BOX(${content}), ${image});`);
+    }
+    const labels = [this.rowLabel(node, `text_${node.id}`, content)];
+    this.emit(`gtk_widget_set_hexpand(${labels[0]}, TRUE);`);  // the count goes to the end
+    if (node.count !== undefined) labels.push(this.rowLabel({ ...node, content: node.count }, `count_${node.id}`, content));
+    this.emit(`set_row_child(${v}, ${content});`);
+    this.emit(`gtk_accessible_update_relation(GTK_ACCESSIBLE(${v}), GTK_ACCESSIBLE_RELATION_LABELLED_BY, ${labels.join(', ')}, nullptr, -1);`);
+    // GTK hands hexpand up: without this the box around the rows would take the free space of the window.
+    this.emit(`gtk_widget_set_hexpand(${v}, FALSE);`);
+    this.check(node, v, flagIndex(this.ir, node.checked!));
     this.attach(node, v, parent, holder, first);
+  }
+
+  rowLabel(node: LayoutNode, v: string, holder: string): string {
+    const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
+    this.emit(`GtkWidget* ${v} = gtk_label_new(${cppString(bound ? '' : this.textOf(node))});`);
+    this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), 0.0f);`);
+    this.emit(`gtk_box_append(GTK_BOX(${holder}), ${v});`);
+    if (!this.bindContent(node, v, false) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, false);`);
+    return v;
   }
 
   // <group title>: a titled frame around the box of its children.
@@ -440,6 +486,24 @@ class Emitter {
     this.attach(node, v, parent, holder, first);
   }
 
+  // <select group>: a dropdown of the <option>s. g_picks tells which flag each item turns on.
+  pick(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const options = node.options!;
+    if (this.i18n) {
+      this.emit(`GtkWidget* ${v} = gtk_drop_down_new(nullptr, nullptr);`);
+      for (const option of options) this.emit(`g_surface.bind_option(${v}, ${textExpr(this.ir, option.text)});`);
+    } else {
+      this.emit(`const char* const items_${node.id}[] = {${options.map((option) => cppString(textOf(option.text))).join(', ')}, nullptr};`);
+      this.emit(`GtkWidget* ${v} = gtk_drop_down_new_from_strings(items_${node.id});`);
+    }
+    this.style(node, v);
+    this.emit(`g_picks.push_back({${v}, {${options.map((option) => flagIndex(this.ir, option.flag)).join(', ')}}});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.emit(`g_signal_connect(${v}, "notify::selected", G_CALLBACK(on_pick), nullptr);`);
+    this.attach(node, v, parent, holder, first);
+  }
+
   // <progress>: a GtkProgressBar. Indeterminate bars are pulsed by a timer; a language-download bar starts hidden
   // (a hidden widget takes no space in a GtkBox) and the surface shows it while a download runs.
   progress(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
@@ -468,9 +532,11 @@ class Emitter {
   node(node: LayoutNode, parent: LayoutNode | undefined, holder: string | undefined, first: boolean): void {
     if (node.kind === 'icon' && parent) this.icon(node, parent, holder!, first);
     else if (node.kind === 'progress' && parent) this.progress(node, parent, holder!, first);
+    else if (node.options && parent) this.pick(node, parent, holder!, first);
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
+    else if (node.row && parent) this.row(node, parent, holder!, first);
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent, holder!, first);
     else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
@@ -638,6 +704,47 @@ void on_language_selected(GObject* object, GParamSpec*, gpointer) {
 }
 `;
 
+// The options of a <select group> are texts too. Rewriting a list moves its selection, so it is put back.
+const OPTION_MEMBERS = `  // An option of a <select group>, in the order of the list (its model is created with the first one).
+  void bind_option(GtkWidget* widget, const Text& text) {
+    for (Options& known : options_) {
+      if (known.widget != widget) continue;
+      known.texts.push_back(text);
+      return;
+    }
+    GtkStringList* list = gtk_string_list_new(nullptr);
+    gtk_drop_down_set_model(GTK_DROP_DOWN(widget), G_LIST_MODEL(list));
+    g_object_unref(list);  // the dropdown keeps it
+    options_.push_back({widget, list, {text}, {}});
+  }
+`;
+const OPTION_REFRESH = `    for (Options& options : options_) {
+      std::vector<std::string> names;
+      for (const Text& text : options.texts) names.push_back(render(text));
+      if (names == options.shown) continue;
+      std::vector<const char*> items;
+      for (const std::string& name : names) items.push_back(name.c_str());
+      items.push_back(nullptr);
+      const guint kept = gtk_drop_down_get_selected(GTK_DROP_DOWN(options.widget));
+      gtk_string_list_splice(options.list, 0, static_cast<guint>(options.shown.size()), items.data());
+      options.shown = names;
+      gtk_drop_down_set_selected(GTK_DROP_DOWN(options.widget), kept);
+    }
+`;
+const OPTION_FIELDS = `  struct Options {
+    GtkWidget* widget;
+    GtkStringList* list;
+    std::vector<Text> texts;
+    std::vector<std::string> shown;
+  };
+  std::vector<Options> options_;
+`;
+const withOptions = (surface: string): string =>
+  surface
+    .replace('  // A bar that shows the language download: hidden', () => `${OPTION_MEMBERS}  // A bar that shows the language download: hidden`)
+    .replace('    const bool downloading = download_active();\n', (line) => OPTION_REFRESH + line)
+    .replace('  std::vector<Bound> bound_;\n', (line) => OPTION_FIELDS + line);
+
 // The Language menu, in the menu bar of the window (forge.i18n.menu). GTK marks the item whose target is the state of the action.
 const MENU_MEMBERS = `  // An item of the Language menu; "" follows the system.
   void add_menu_language(const char* value, const Text& name) { menu_.push_back({value, name}); }
@@ -755,8 +862,27 @@ gboolean pulse_bar(gpointer bar) {
 }
 `;
 
+// The rows of <radio row>: no circle, the picked one filled with the line color of the theme, light or dark.
+const ROW_CSS = `checkbutton.forge-row { padding: 4px 8px; border-radius: 6px; border-spacing: 0; }
+checkbutton.forge-row > radio, checkbutton.forge-row > check { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; box-shadow: none; outline: none; opacity: 0; -gtk-icon-size: 0; }
+checkbutton.forge-row:checked { background-color: ${GTK_COLORS.line}; }
+checkbutton.forge-row:focus-visible { outline: 2px solid alpha(@theme_fg_color, 0.7); outline-offset: -2px; }`;
+
+// What a row holds takes the place of the label of its check button.
+const ROW_CHILD = `
+void set_row_child(GtkWidget* row, GtkWidget* content) {
+#if GTK_CHECK_VERSION(4, 8, 0)
+  gtk_check_button_set_child(GTK_CHECK_BUTTON(row), content);
+#else
+  gtk_widget_set_parent(content, row);  // where GTK 4.6 puts the label of a check button
+#endif
+}
+`;
+
+const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
+
 // The states that are on or off: the boxes that show them and the controls they enable.
-function withFlags(source: string, ir: Ir, appId: string): string {
+function withFlags(source: string, ir: Ir, appId: string, translated: boolean): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
   const plain = saved.filter(([, i]) => !ir.flags![i].choice && !ir.flags![i].number);
   const numbers = saved.flatMap(([name, i]) => (ir.flags![i].number ? [[name, i, ir.flags![i].number!] as const] : []));
@@ -833,11 +959,37 @@ ${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", 
 ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
+  // not() and all of several: nothing changes them, so they are worked out before anything reads them.
+  const derived = ir.flags!.map((flag, i) => {
+    if (!flag.derived) return '';
+    const of = (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).map((id) => `g_flags[${flagIndex(ir, id)}]`);
+    return `  g_flags[${i}] = ${flag.derived.op === 'not' ? `!${of[0]}` : of.join(' && ')};\n`;
+  }).join('');
+  // <select group>: the items of each list and the flags they turn on.
+  const picks = hasPickList(ir.root);
+  const pickSync = !picks ? '' : `  for (const auto& pick : g_picks) {
+    guint selected = GTK_INVALID_LIST_POSITION;
+    for (std::size_t i = 0; i < pick.second.size(); ++i)
+      if (g_flags[pick.second[i]]) selected = static_cast<guint>(i);
+    gtk_drop_down_set_selected(GTK_DROP_DOWN(pick.first), selected);
+  }
+`;
+  const onPick = !picks ? '' : `void on_pick(GObject* list, GParamSpec*, gpointer) {
+${translated ? '  if (g_surface.refreshing()) return;  // its texts are being written again\n' : ''}  const guint selected = gtk_drop_down_get_selected(GTK_DROP_DOWN(list));
+  int flag = -1;
+  for (const auto& pick : g_picks)
+    if (pick.first == GTK_WIDGET(list) && selected < pick.second.size()) flag = pick.second[selected];
+  if (flag < 0 || g_flags[flag]) return;  // sync_flags() set it
+  choose_flag(flag);
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+
+`;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
-
+${picks ? 'std::vector<std::pair<GtkWidget*, std::vector<int>>> g_picks;\n' : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
+${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (gtk_widget_get_state_flags(field.first) & GTK_STATE_FLAG_FOCUS_WITHIN) continue;  // being typed in
@@ -845,7 +997,7 @@ ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (g_flags[field.second] || (read_number(gtk_editable_get_text(GTK_EDITABLE(field.first)), field.second, &typed) && typed == g_number[field.second])) continue;
     gtk_editable_set_text(GTK_EDITABLE(field.first), std::to_string(g_number[field.second]).c_str());
   }
-` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}}
+` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}${pickSync}}
 
 ${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
 void on_number(GtkEditable* field, gpointer data) {
@@ -891,7 +1043,7 @@ ${hasChoices(ir) ? `  const int flag = GPOINTER_TO_INT(data);
 `}  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 
-`;
+${onPick}`;
   // Apps with language packs: a box's label is rendered again like any other text.
   const labelled = source
     .replace(/(enum class Kind \{[^}]*Window) \};/, '$1, Check };')
@@ -940,7 +1092,7 @@ function withFields(source: string, ir: Ir, translated: boolean): string {
 
 export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false): string {
   const { root } = ir;
-  if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
+  if (hasLanguageList(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   const translated = i18n !== undefined && i18n.packs.length > 0;
   const menu = translated && i18n.menu;
   checkProgressSources(root, translated);
@@ -957,6 +1109,8 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.steps = steps;
   emitter.framed = hasVariants(layout);
+  const rows = hasRows(root);
+  if (rows) emitter.css.push(ROW_CSS);
   emitter.node(layout, undefined, undefined, true);
   const cases = emitter.handlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
@@ -964,6 +1118,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
   const menuItems = `
   g_surface.add_menu_language("", Text::tr("Auto (system language)"));${languageChoices(i18n).map(([value, name]) => `\n  g_surface.add_menu_language(${cppString(value)}, Text(${cppString(name)}));`).join('')}
   g_surface.show_menu(app, window);`;
+  const listed = (surface: string): string => (hasPickList(root) ? withOptions(surface) : surface);
   const title = root.title;
   const windowTitle =
     translated && title !== undefined && title.kind !== 'literal' && !hasStepTitles(ir)
@@ -995,14 +1150,14 @@ using namespace forge_app;
 
 namespace {
 
-${translated ? withMnemonics(withDirection(menu ? withMenu(I18N_SURFACE) : I18N_SURFACE, emitter.rtl), hasMnemonics(ir.messages)) : PLAIN_SURFACE}
+${translated ? withMnemonics(withDirection(listed(menu ? withMenu(I18N_SURFACE) : I18N_SURFACE), emitter.rtl), hasMnemonics(ir.messages)) : PLAIN_SURFACE}
 GtkSurface g_surface;
 
 void on_click(GtkButton*, gpointer data) {
   switch (GPOINTER_TO_INT(data)) {
 ${cases}  }
 }
-${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasSelect(root) ? LANGUAGE_SELECTED : ''}${dark ? THEME : ''}
+${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasLanguageList(root) ? LANGUAGE_SELECTED : ''}${dark ? THEME : ''}${rows ? ROW_CHILD : ''}
 void on_quit(GSimpleAction*, GVariant*, gpointer app) { g_application_quit(G_APPLICATION(app)); }
 
 void activate(GtkApplication* app, gpointer) {
@@ -1040,7 +1195,7 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const flagged = withFields(ir.flags ? withFlags(framed, ir, appId) : framed, ir, translated);
+  const flagged = withFields(ir.flags ? withFlags(framed, ir, appId, translated) : framed, ir, translated);
   const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
   const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
   return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
