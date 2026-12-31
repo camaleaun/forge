@@ -2,7 +2,8 @@
 // ones that are kept in the registry, under a key of the app's own.
 import type { Ir } from '../ir/types.ts';
 import { textOf } from '../ir/text.ts';
-import { savedTexts } from './extra-windows.ts';
+import { savedTexts, windowFlags } from './extra-windows.ts';
+import { conditions, programFlagLines } from './program.ts';
 import { cppString } from './escape.ts';
 import { choiceTable } from './choices.ts';
 import { numberTables } from './numbers.ts';
@@ -35,7 +36,19 @@ const choiceOf = (ir: Ir, widget: Widget | undefined): string | undefined =>
 export const startsGroup = (ir: Ir, controls: readonly Widget[], widget: Widget): boolean =>
   widget.control! > 0 && choiceOf(ir, widget) !== choiceOf(ir, controls[widget.control! - 1]);
 
-export function usesFlags(controls: readonly Widget[], widgets: readonly Widget[]): boolean {
+// The states that the actions of this window ask about, from a button or an item of a menu.
+export function asked(ir: Ir): Set<string> {
+  const clicked = new Set<string | undefined>();
+  const visit = (node: Ir['root']): void => {
+    clicked.add(node.on?.click);
+    node.children.forEach(visit);
+  };
+  visit(ir.root);
+  return conditions(ir, ir.handlers.filter((handler) => clicked.has(handler.id)));
+}
+
+export function usesFlags(ir: Ir, controls: readonly Widget[], widgets: readonly Widget[]): boolean {
+  if (asked(ir).size > 0 || windowFlags(ir, ir.root)?.some((flag) => flag.program !== undefined)) return true;
   return controls.some((widget) => isToggle(widget) || isPick(widget) || isNumberField(widget)) || widgets.some((widget) => widget.node.enabledBy !== undefined || widget.node.visibleBy !== undefined);
 }
 
@@ -98,6 +111,9 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
   // unsaved() is off where changes are stored at once.
   const waiting = options.held ? flags.findIndex((flag) => flag.unsaved) : -1;
 
+  // Only a condition may read what is stored: then nothing here stores it.
+  const changes = controls.some((widget) => isToggle(widget) && !widget.gone) || picks.length > 0 || fields.length > 0 || options.menu?.checks === true;
+  const storer = shared || changes || t > 0 ? 'void save_flags()' : '[[maybe_unused]] void save_flags()';
   const autostarts = flags.map((flag, i) => (flag.autostart ? `  set_autostart(${wide(options.appId)}, g_flags[${i}]);\n` : '')).join('');
   const held = saved.filter(({ flag }) => !flag.number);
   const loadTexts = texts.map((_, i) => `  load_text(kValues, ${textName(i)}, g_text[${i}]);\n`).join('');
@@ -108,14 +124,14 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
 void load_flags() {
 ${call(plain, `load_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `load_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, choose_flag)`)}${call(numbers, `load_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_min, g_max, g_number)`)}${loadTexts}}
 
-void save_flags() {
+${storer} {
 ${call(plain, `keep_flags_of(kValues, ${packed(plain.map(({ flag }) => flag.save!))}, kPlain, ${plain.length}, g_flags)`)}${call(chosen, `keep_choices_of(kValues, ${packed(chosen.flatMap(({ flag }) => [flag.save!, flag.choice!.value]))}, kChosen, ${chosen.length}, g_flags)`)}${call(numbers, `keep_numbers_of(kValues, ${packed(numbers.map(({ flag }) => flag.save!))}, kNumbered, ${numbers.length}, g_number)`)}${keepTexts}${autostarts}}
 `;
   const storage = !stores ? '' : tabled ? tabledStorage() : `${values}
 void load_flags() {
 ${plain.map(({ i, name }) => `  load_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (kept_value(kValues, ${name}, ${wide(flag.choice!.value)})) choose_flag(${i});\n`).join('')}${numbers.map(({ i, name }) => `  load_number(kValues, ${name}, g_min[${i}], g_max[${i}], g_number[${i}]);\n`).join('')}${loadTexts}}
 
-void save_flags() {
+${storer} {
 ${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}${keepTexts}${autostarts}}
 `;
 
@@ -140,7 +156,8 @@ ${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (t
 }
 `;
 
-  const lines: string[] = [];
+  // What the program says comes before everything that is computed from it.
+  const lines: string[] = programFlagLines(ir);
   // The fields first: what is unsaved is told from what they hold, and a window opened again still holds what was dropped.
   const numbered = fields.map(({ node, control }) => `{${control}, ${flagIndex(ir, node.number!)}}`);
   const fieldTable = tabled && fields.length > 0 ? `constexpr Shows kFields[] = {${numbered.join(', ')}};\n` : '';
@@ -235,7 +252,6 @@ void take_number(int flag, HWND field) {
 ${typed}${compared}${retyped}  return ${answer};
 }
 `];
-  const changes = toggles.length > 0 || picks.length > 0 || fields.length > 0 || options.menu?.checks === true;
   const byTable = tabled && toggles.length > 0;
   const toggled = !byTable ? [] : [fn('void toggled(int id)', [
     `static constexpr struct { unsigned short id, flag;${radios ? ' bool radio;' : ''} } toggles[] = {${toggles.map((widget) => `{${options.idOf(widget)}, ${flagIndex(ir, widget.node.checked!)}${radios ? `, ${widget.node.kind === 'radio'}` : ''}}`).join(', ')}};`,
