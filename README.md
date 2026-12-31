@@ -103,4 +103,4 @@ Optional C++ runtime libraries are copied into a build only when the app uses th
 - TDD/BDD: every behavior starts as a Given/When/Then test that is seen failing before any code is written.
 
 ## License
-MIT
+MIT, with an exception for the apps you make: what forge puts into an app needs no notice, so the app can be open or closed (see [LICENSE](LICENSE)).
