@@ -41,13 +41,14 @@ const SHOW_TEXT = `
   }
 `;
 
-export function withMacProgram(source: string, ir: Ir, translated: boolean): string {
+// An action with a condition needs no program, and the screens of setup can have one; the rest does not run there (`runs`).
+export function withMacProgram(source: string, ir: Ir, translated: boolean, runs: boolean): string {
   const nodes = nodesOf(ir.root);
   const clicked = new Set(nodes.map((node) => node.on?.click));
   const asks = conditions(ir, ir.handlers.filter((handler) => clicked.has(handler.id))).size > 0;
-  const tables = nodes.filter((node) => node.table?.program !== undefined);
-  const texts = programTexts(ir, ir.root);
-  const flagged = programFlagLines(ir).length > 0;
+  const tables = runs ? nodes.filter((node) => node.table?.program !== undefined) : [];
+  const texts = runs ? programTexts(ir, ir.root) : [];
+  const flagged = runs && programFlagLines(ir).length > 0;
   const follows = tables.length > 0 || texts.length > 0 || flagged;
   if (!asks && !follows) return source;
   const made = /@interface (ForgeTable_\w+) /.exec(source)?.[1] ?? '';

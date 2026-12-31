@@ -109,7 +109,7 @@ async function build(dir: string, i18n?: I18nGenOptions): Promise<string> {
   for (const name of runtimeFilesFor(i18n, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
   const binary = join(dir, `forge-program-test-${process.pid}`);
   const result = spawnSync('clang++', [
-    '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-DFORGE_PROGRAM', ...(i18n ? ['-DFORGE_I18N', '-DFORGE_RTL', '-DFORGE_BUNDLED', '-Wno-unused-function'] : []), '-I', dir,  // as its CMakeLists.txt does
+    '-std=c++20', '-fobjc-arc', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations', '-DFORGE_PROGRAM', ...(i18n ? ['-DFORGE_RTL', '-Wno-unused-function'] : []), '-I', dir,  // as its CMakeLists.txt does
     join(ROOT, 'test/gen/fixtures/ui_program_driver.mm'),
     ...readdirSync(dir).filter((name) => /\.(mm|cpp)$/.test(name) && !['main.cpp', 'cli_router.cpp'].includes(name)).map((name) => join(dir, name)),
     '-framework', 'Cocoa', '-o', binary,

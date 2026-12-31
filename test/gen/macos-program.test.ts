@@ -42,4 +42,25 @@ export default function App() { return (<window title="M"><button enabled={f} on
     assert.match(files.get('ui_macos.mm') as string, /follow_program/);
     assert.doesNotMatch(files.get('ui_window_other.mm') as string, /follow_program|program_|is_on/);
   });
+
+  for (const [how, i18n] of both) {
+    it(`when an action asks about a state in an app without a program${how}, then every window answers, the screens of setup too`, async () => {
+      const button = "<button onClick={when(s, () => said.set('on'), () => said.set('off'))}>b</button>";
+      const ir = await app(`const s = state(true); const said = state('-');
+function Other() { return (<window title="O">${button}</window>); }
+function Setup() { return (<window title="S"><steps><step id="one">${button}<button onClick={finish}>Ok</button></step></steps></window>); }
+export const windows = { other: Other };
+export const setup = Setup;
+export default function App() { return (<window title="M">${button}<button onClick={() => openWindow('other')}>o</button></window>); }
+`);
+      assert.equal(ir.program, undefined);
+      const files = generateProject(ir, 'macos', { i18n });
+      for (const name of ['ui_macos.mm', 'ui_window_other.mm', 'ui_setup.mm']) {
+        const made = files.get(name) as string;
+        assert.match(made, /bool is_on\(FlagId id\) override;/, name);
+        assert.match(made, /::is_on\(FlagId id\) \{\n  return id == FlagId::\w+ && g_flags\[0\];\n\}/, name);
+        assert.doesNotMatch(made, /follow_program|forge::/, name);
+      }
+    });
+  }
 });

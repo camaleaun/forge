@@ -1536,7 +1536,7 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const kept = withSavedTexts(choosing, texts, translated);
   const flagged = ir.flags || texts.length > 0 ? withFlags(kept, ir, texts, translated, screensAppId === undefined ? programFlagLines(ir) : []) : kept;
   const filled = withFields(flagged, ir, translated);
-  const fielded = ir.program && screensAppId === undefined ? withMacProgram(filled, ir, translated) : filled;
+  const fielded = withMacProgram(filled, ir, translated, screensAppId === undefined);
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
   const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
