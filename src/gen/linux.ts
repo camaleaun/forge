@@ -31,6 +31,8 @@ function rgba(hex: string): string {
 }
 
 const bool = (value: boolean): string => (value ? 'true' : 'false');
+// The widget that stands for a node in its parent: the frame of a <group>, the scroller of a view that scrolls.
+const outerOf = (node: LayoutNode): string => `${node.role === 'group' ? 'box' : node.scroll ? 'scroll' : 'w'}_${node.id}`;
 const XALIGN: Record<string, string> = { start: '0.0f', left: '0.0f', center: '0.5f', right: '1.0f', end: '1.0f' };
 const SIDES = ['top', 'right', 'bottom', 'left'];
 
@@ -218,7 +220,7 @@ class Emitter {
     }
     // With space-between the box has no spacing: the gap is a margin before every child but the first.
     node.children.slice(1).forEach((child) => {
-      const target = `w_${child.id}`;
+      const target = outerOf(child);
       this.vary(`gtk_widget_set_margin_start(${target}, ${hz} ? ${gap} : 0);`, `gtk_widget_set_margin_top(${target}, ${hz} ? 0 : ${gap});`);
     });
   }
@@ -259,7 +261,7 @@ class Emitter {
       );
     } else if (parent === undefined) this.emit(`gtk_window_set_child(GTK_WINDOW(window), ${v});`);
     else if (node.role === 'group') this.frame(node, v, parent, holder!, first);
-    else this.attach(node, v, parent, holder!, first);
+    else this.attach(node, node.scroll ? this.scroller(node, v) : v, parent, holder!, first);
     // center and end sit in an inner box that takes the free space and aligns its content.
     let children = v;
     if (node.justify === 'center' || node.justify === 'end') {
@@ -407,9 +409,22 @@ class Emitter {
     return v;
   }
 
+  // overflow: scroll: the box goes up and down inside a scroller, which takes its place in the parent. Its width is the
+  // one the box needs, and what is inside must not make it grow.
+  scroller(node: LayoutNode, v: string): string {
+    const scroll = outerOf(node);
+    this.emit(
+      `GtkWidget* ${scroll} = gtk_scrolled_window_new();`,
+      `gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(${scroll}), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);`,
+      `gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(${scroll}), ${v});`,
+    );
+    if (!node.grow) this.emit(`gtk_widget_set_vexpand(${scroll}, FALSE);`);
+    return scroll;
+  }
+
   // <group title>: a titled frame around the box of its children.
   frame(node: LayoutNode, v: string, parent: LayoutNode, holder: string, first: boolean): void {
-    const frame = `box_${node.id}`;
+    const frame = outerOf(node);
     const title = node.title!;
     const bound = this.i18n && title.kind !== 'literal';
     this.emit(`GtkWidget* ${frame} = gtk_frame_new(${cppString(bound ? '' : textOf(title))});`);
@@ -540,7 +555,7 @@ class Emitter {
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent, holder!, first);
     else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
-    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${outerOf(node)});` : `gtk_widget_set_visible(${outerOf(node)}, FALSE);`);
   }
 }
 
