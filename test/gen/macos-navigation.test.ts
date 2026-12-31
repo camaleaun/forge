@@ -67,8 +67,8 @@ const files = generated();
 const source = async (file: string): Promise<string> => (await files).get(file) as string;
 
 describe('given the macOS generator', () => {
-  it('then it has the rows, the lists and the computed states', () => {
-    assert.deepEqual([...PIECES.macos].sort(), ['derived-state', 'radio-row', 'select-group']);
+  it('then it has every piece of navigation so far', () => {
+    assert.deepEqual([...PIECES.macos].sort(), ['context-menu', 'derived-state', 'menubar', 'multiline-input', 'radio-row', 'scroll', 'select-group']);
   });
 });
 

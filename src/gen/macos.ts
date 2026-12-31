@@ -1,13 +1,13 @@
 import { hasNumbers, numberTables } from './numbers.ts';
 import { choiceNumber, choiceNumbers, choiceTable, shows } from './choices.ts';
-import type { Ir, Node } from '../ir/types.ts';
+import type { Ir, Node, Shortcut } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
 import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, paddingSide, varies } from './layout.ts';
-import type { LayoutNode } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, macMenus, paddingMirrors, paddingSide, varies } from './layout.ts';
+import type { LayoutNode, MenuEntry, MenuItem } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { endingWithMain, withWindowMembers } from './extra-windows.ts';
 import { textExpr } from './text-cpp.ts';
@@ -171,6 +171,10 @@ const rowClasses = (name: string): string => {
 }
 // The whole row takes the click: AppKit takes it only on the title of a radio.
 - (void)mouseDown:(NSEvent*)event {
+  if ([event modifierFlags] & NSEventModifierFlagControl) {  // a right click
+    [self rightMouseDown:event];
+    return;
+  }
   if (![self isEnabled]) return;
   NSEvent* next = event;
   while ([next type] != NSEventTypeLeftMouseUp) next = [[self window] nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged];
@@ -211,6 +215,119 @@ const rowClasses = (name: string): string => {
 @end
 `;
 };
+// <input lines>: the text view of a scroll view, which answers what a field is asked (its tag, its text, enabled) and
+// tells of what is typed. Tab moves the focus, as in the other fields; Enter starts a new line.
+const areaClass = (name: string): string => `@interface ForgeArea_${name} : NSTextView
+@property(nonatomic) NSInteger tag;
+@property(nonatomic, weak) id<NSControlTextEditingDelegate> typed;
+@end
+@implementation ForgeArea_${name}
+@synthesize tag = _tag;
+- (NSString*)stringValue {
+  return [[self string] copy];
+}
+- (void)setStringValue:(NSString*)value {
+  [self setString:value];
+}
+- (void)didChangeText {
+  [super didChangeText];
+  [_typed controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:self]];
+}
+- (void)setEnabled:(BOOL)enabled {
+  [self setEditable:enabled];
+  [self setSelectable:enabled];
+  [self setTextColor:enabled ? [NSColor textColor] : [NSColor disabledControlTextColor]];
+}
+- (void)insertTab:(id)sender {
+  [[self window] selectNextKeyView:self];
+}
+- (void)insertBacktab:(id)sender {
+  [[self window] selectPreviousKeyView:self];
+}
+// Escape is for the cancel button: a text view would offer to complete the word.
+- (void)cancelOperation:(id)sender {
+  [[self nextResponder] tryToPerform:@selector(cancelOperation:) with:sender];
+}
+@end
+`;
+// overflow: scroll: the content starts at the top, and what takes the focus is scrolled into sight.
+const clipClass = (name: string): string => `@interface ForgeClip_${name} : NSClipView
+@end
+@implementation ForgeClip_${name}
+- (BOOL)isFlipped {
+  return YES;
+}
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  [[self window] addObserver:self forKeyPath:@"firstResponder" options:0 context:nullptr];
+}
+- (void)observeValueForKeyPath:(NSString*)path ofObject:(id)window change:(NSDictionary*)change context:(void*)context {
+  NSView* focus = (NSView*)[(NSWindow*)window firstResponder];
+  if (![focus isKindOfClass:[NSView class]] || ![focus isDescendantOf:[self documentView]]) return;
+  // Of a field that is typed in, the whole field is shown: what has the focus is the text inside it.
+  if ([focus isKindOfClass:[NSText class]]) focus = [(NSText*)focus isFieldEditor] ? [[focus superview] superview] : [focus enclosingScrollView];
+  [[self documentView] scrollRectToVisible:[[self documentView] convertRect:[focus bounds] fromView:focus]];
+}
+@end
+`;
+// A shortcut without Command (Delete, Insert) is typing while a field has the focus. F keys are never typing.
+const menuBarClass = (name: string): string => `@interface ForgeMenuBar_${name} : NSMenu
+@end
+@implementation ForgeMenuBar_${name}
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+  NSString* typed = [event charactersIgnoringModifiers];
+  const unichar key = [typed length] > 0 ? [typed characterAtIndex:0] : 0;
+  NSResponder* focus = [([event window] ?: [NSApp keyWindow]) firstResponder];
+  const BOOL typing = [focus isKindOfClass:[NSText class]] && [(NSText*)focus isEditable];
+  if (typing && !([event modifierFlags] & NSEventModifierFlagCommand) && !(key >= NSF1FunctionKey && key <= NSF12FunctionKey)) return NO;
+  return [super performKeyEquivalent:event];
+}
+@end
+`;
+// The menu key of a PC keyboard (kVK_ContextualMenu) opens the menu of what has the focus, or of what holds it.
+const MENU_KEY = `[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                      handler:^NSEvent*(NSEvent* event) {
+  NSResponder* focus = [window firstResponder];
+  if ([event window] != window || [event keyCode] != 110 || ![focus isKindOfClass:[NSView class]] || [focus isKindOfClass:[NSText class]]) return event;
+  for (NSView* view = (NSView*)focus; view; view = [view superview]) {
+    if ([view isKindOfClass:[NSPopUpButton class]] || ![view menu]) continue;
+    [[view menu] popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, [view isFlipped] ? NSHeight([view bounds]) : 0) inView:view];
+    return nil;
+  }
+  return event;
+}];`;
+// The mark of a value of a choice in a menu: round, not the check of a state that is on or off.
+const DOT = `NSImage* forge_dot() {
+  NSImage* dot = [NSImage imageWithSize:NSMakeSize(8, 8)
+                                flipped:NO
+                         drawingHandler:^BOOL(NSRect rect) {
+                           [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(rect, 1, 1)] fill];
+                           return YES;
+                         }];
+  [dot setTemplate:YES];
+  return dot;
+}
+
+`;
+
+// What a menu item is pressed with. Ctrl is Command; Delete is the key with that name on a Mac (backspace).
+function keyEquivalent(shortcut: Shortcut): string {
+  const { key } = shortcut;
+  const special: Record<string, string> = { Delete: '@"\\b"', Enter: '@"\\r"', Insert: '[NSString stringWithFormat:@"%C", (unichar)NSInsertFunctionKey]' };
+  if (/^F\d+$/.test(key)) return `[NSString stringWithFormat:@"%C", (unichar)(NSF${key.slice(1)}FunctionKey)]`;
+  return special[key] ?? `@"${key.toLowerCase()}"`;
+}
+function modifiers(shortcut: Shortcut): string {
+  const names = [shortcut.ctrl && 'Command', shortcut.alt && 'Option', shortcut.shift && 'Shift'].filter(Boolean);
+  return names.map((name) => `NSEventModifierFlag${name}`).join(' | ') || '0';
+}
+// Some shortcut could be typed in a field: one without Ctrl that is not an F key.
+const typable = (entries: MenuEntry[]): boolean =>
+  entries.some((entry) => (entry.kind === 'menu' ? typable(entry.items) : entry.kind === 'item' && entry.shortcut !== undefined && !entry.shortcut.ctrl && !/^F\d+$/.test(entry.shortcut.key)));
+
+// The view that stands for a node in its parent: a <group> is in its box, a view that scrolls in its scroll view.
+const outer = (node: LayoutNode): string => `${node.role === 'group' ? 'box' : node.scroll ? 'scroll' : 'w'}_${node.id}`;
+
 const systemBackground = (node: LayoutNode): boolean => isSystem(node.paint.background) || (node.variants ?? []).some((variant) => isSystem(variant.set.background));
 
 function colorExpr(hex: string): string {
@@ -283,6 +400,13 @@ class Emitter {
   rowsName: string | undefined;
   rows = 0;
   readonly lines: string[] = [];
+  // The classes this file needs for its menus, fields of several lines and views that scroll.
+  readonly classes = new Map<string, string>();
+  // The application menu of the menu bar (none: only Quit) and the menus of the app after it.
+  application: string[] | undefined;
+  readonly menuLines: string[] = [];
+  menuBarClass = 'NSMenu';
+  menuKey = false;
   // The body of the block that applies @media variants for a window of w by h (see apply()).
   readonly variantLines: string[] = [];
   // Right-to-left only: what mirrors the window, the end of the same block (see runtime/rtl_macos.hpp).
@@ -301,6 +425,84 @@ class Emitter {
 
   mirror(...lines: string[]): void {
     if (this.rtl) this.mirrorLines.push(...lines.map((line) => `${INDENT}  ${line}`));
+  }
+
+  // A class of this file is named after the first node that needs it, which no other file has.
+  classFor(kind: 'ForgeArea' | 'ForgeClip', id: string, source: (name: string) => string): string {
+    const made = [...this.classes.keys()].find((name) => name.startsWith(`${kind}_`));
+    if (made) return made;
+    this.classes.set(`${kind}_${id}`, source(id));
+    return `${kind}_${id}`;
+  }
+
+  title(kind: 'Menu' | 'MenuItem', object: string, text: MenuItem['text'], out: string[]): void {
+    out.push(this.i18n && text.kind !== 'literal' ? `g_surface.bind_text(Kind::${kind}, ${object}, ${textExpr(this.ir, text)});` : `[${object} setTitle:${objcString(textOf(text))}];`);
+  }
+
+  item(item: MenuItem, menu: string, out: string[]): void {
+    const v = `mi_${item.id}`;
+    const flag = item.checked === undefined ? undefined : flagIndex(this.ir, item.checked);
+    let action = 'nil';
+    let tag = flag;
+    if (flag !== undefined) action = `@selector(${item.radio ? `choose${choiceNumber(this.ir, flag)}` : 'mark'}:)`;
+    else if (item.handler !== undefined) {
+      action = '@selector(invoke:)';
+      tag = this.buttonHandlers.push(item.handler) - 1;
+    }
+    const key = item.shortcut ? keyEquivalent(item.shortcut) : '@""';
+    out.push(`NSMenuItem* ${v} = [${menu} addItemWithTitle:@"" action:${action} keyEquivalent:${key}];`);
+    this.title('MenuItem', v, item.text, out);
+    if (item.shortcut) out.push(`[${v} setKeyEquivalentModifierMask:${modifiers(item.shortcut)}];`);
+    if (action !== 'nil') out.push(`[${v} setTag:${tag}];`, `[${v} setTarget:target];`);
+    if (flag !== undefined) {
+      if (item.radio) out.push(`[${v} setOnStateImage:forge_dot()];`);
+      out.push(`g_marks.push_back({${v}, ${flag}});`);
+    }
+    if (item.enabledBy !== undefined) out.push(`g_greyed.push_back({${v}, ${flagIndex(this.ir, item.enabledBy)}});`);
+  }
+
+  // The entries of the NSMenu `menu`, which does not enable its items by itself.
+  entries(entries: MenuEntry[], menu: string, out: string[]): void {
+    for (const entry of entries) {
+      if (entry.kind === 'separator') out.push(`[${menu} addItem:[NSMenuItem separatorItem]];`);
+      else if (entry.kind === 'item') this.item(entry, menu, out);
+      else {
+        const [made, holder] = [`menu_${entry.id}`, `holder_${entry.id}`];
+        out.push(`NSMenu* ${made} = [[NSMenu alloc] init];`, `[${made} setAutoenablesItems:NO];`, `NSMenuItem* ${holder} = [${menu} addItemWithTitle:@"" action:nil keyEquivalent:@""];`, `[${holder} setSubmenu:${made}];`);
+        this.title('Menu', made, entry.title, out);
+        this.title('MenuItem', holder, entry.title, out);
+        this.entries(entry.items, made, out);
+      }
+    }
+  }
+
+  // <menubar>: About, Preferences and Quit go to the application menu, the other menus after it. `quit` is forge's own
+  // Quit, for an app that does not give one.
+  menubar(node: LayoutNode, quit: string[]): void {
+    const { application, menus } = macMenus(node.menubar ?? []);
+    const groups = [application.about, application.preferences, application.quit].map((item, i) => {
+      const out: string[] = [];
+      if (item) this.item(item, 'appMenu', out);
+      else if (i === 2) out.push(...quit);
+      return out;
+    });
+    this.application = ['[appMenu setAutoenablesItems:NO];', ...groups.filter((group) => group.length > 0).flatMap((group, i) => (i === 0 ? group : ['[appMenu addItem:[NSMenuItem separatorItem]];', ...group]))];
+    this.entries(menus, 'menubar', this.menuLines);
+    if (typable(node.menubar ?? [])) {
+      this.menuBarClass = `ForgeMenuBar_${node.id}`;
+      this.classes.set(this.menuBarClass, menuBarClass(node.id));
+    }
+  }
+
+  // contextMenu={…}: AppKit looks for it from the view clicked up, so the innermost wins.
+  contextMenu(node: LayoutNode): void {
+    const menu = `context_${node.id}`;
+    const out = [`NSMenu* ${menu} = [[NSMenu alloc] init];`, `[${menu} setAutoenablesItems:NO];`];
+    this.entries(node.contextMenu!, menu, out);
+    this.emit(...out, `[${outer(node)} setMenu:${menu}];`);
+    this.mirror(`forge_rtl::menu(${menu}, rtl);`);
+    if (!this.menuKey) this.emit(...MENU_KEY.split('\n'));
+    this.menuKey = true;
   }
 
   emit(...lines: string[]): void {
@@ -465,7 +667,7 @@ class Emitter {
     if (node.grow) {
       this.emit(`[${v} setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientation${orientation(axis)}];`);
       // A stack view has no content of its own: what holds it tight is its hugging.
-      if (node.kind === 'box') this.emit(`[${v} setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientation${orientation(axis)}];`);
+      if (node.kind === 'box' && v.startsWith('w_')) this.emit(`[${v} setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientation${orientation(axis)}];`);
     }
   }
 
@@ -500,6 +702,8 @@ class Emitter {
       );
     } else if (node.role === 'group') {
       this.frame(node, v, parent);
+    } else if (node.scroll) {
+      this.scrolled(node, v, parent);
     } else {
       this.attach(node, v, parent, `w_${parent.id}`);
     }
@@ -647,8 +851,58 @@ class Emitter {
     this.attach(node, box, parent, `w_${parent.id}`);
   }
 
+  // overflow: scroll: the stack of the view is the document of a scroll view, as wide as what is seen of it and at
+  // least as high, so that its background and what grows in it fill the view.
+  scrolled(node: LayoutNode, v: string, parent: LayoutNode): void {
+    const [scroll, clip] = [outer(node), this.classFor('ForgeClip', node.id, clipClass)];
+    this.emit(`NSScrollView* ${scroll} = [[NSScrollView alloc] init];`, `[${scroll} setTranslatesAutoresizingMaskIntoConstraints:NO];`,
+      `[${scroll} setContentView:[[${clip} alloc] init]];`, `[${scroll} setDrawsBackground:NO];`, `[${scroll} setHasVerticalScroller:YES];`, `[${scroll} setAutohidesScrollers:YES];`,
+      `[${scroll} setDocumentView:${v}];`, '[NSLayoutConstraint activateConstraints:@[',
+      ...['top', 'leading', 'width'].map((side) => `  [[${v} ${side}Anchor] constraintEqualToAnchor:[[${scroll} contentView] ${side}Anchor]],`),
+      `  [[${v} heightAnchor] constraintGreaterThanOrEqualToAnchor:[[${scroll} contentView] heightAnchor]],`, ']];');
+    if (node.paint.radius !== undefined) this.emit(`[${scroll} setWantsLayer:YES];`, `[[${scroll} layer] setCornerRadius:${node.paint.radius}];`, `[[${scroll} layer] setMasksToBounds:YES];`);
+    this.attach(node, scroll, parent, `w_${parent.id}`);
+  }
+
+  // <input lines>: a text view in a scroll view, `lines` high unless CSS says otherwise.
+  area(node: LayoutNode, parent: LayoutNode): void {
+    const [v, text] = [`w_${node.id}`, `text_${node.id}`];
+    const made = this.classFor('ForgeArea', node.id, areaClass);
+    const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
+    this.emit(`NSScrollView* ${v} = [[NSScrollView alloc] init];`, `[${v} setTranslatesAutoresizingMaskIntoConstraints:NO];`,
+      `[${v} setBorderType:NSBezelBorder];`, `[${v} setHasVerticalScroller:YES];`, `[${v} setAutohidesScrollers:YES];`,
+      `${made}* ${text} = [[${made} alloc] initWithFrame:NSZeroRect];`,
+      `[${text} setAutoresizingMask:NSViewWidthSizable];`, `[${text} setVerticallyResizable:YES];`, `[${text} setMaxSize:NSMakeSize(FLT_MAX, FLT_MAX)];`,
+      `[[${text} textContainer] setWidthTracksTextView:YES];`, `[${text} setTextContainerInset:NSMakeSize(0, 3)];`,
+      `[${text} setRichText:NO];`, `[${text} setAllowsUndo:YES];`, `[${text} setFont:[NSFont systemFontOfSize:[NSFont systemFontSize]]];`, `[${text} setTextColor:[NSColor textColor]];`,
+      // What is typed is kept as it is: addresses and paths are not prose.
+      `[${text} setAutomaticQuoteSubstitutionEnabled:NO];`, `[${text} setAutomaticDashSubstitutionEnabled:NO];`,
+      `[${text} setAutomaticTextReplacementEnabled:NO];`, `[${text} setAutomaticSpellingCorrectionEnabled:NO];`,
+      `[${v} setDocumentView:${text}];`);
+    this.font(node, text);
+    this.textVariants(node, text);
+    this.emit(`[${text} setString:${objcString(textOf(initial))}];`, `[${text} setTag:static_cast<NSInteger>(StateId::${node.value})];`,
+      `[${text} setTyped:(id<NSControlTextEditingDelegate>)target];`,
+      // It answers what a field is asked.
+      `g_surface.add_field(StateId::${node.value}, (NSTextField*)(id)${text});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({(NSControl*)(id)${text}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.mirror(`forge_rtl::direction(${v}, rtl);`, `[${text} setBaseWritingDirection:rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight];`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+    if (node.height === undefined) {
+      const lines = `ceil([[[NSLayoutManager alloc] init] defaultLineHeightForFont:[${text} font]]) * ${node.lines} + 8`;
+      // Below required: a height of an @media rule, of a row that stretches it or of flex wins.
+      this.emit('{', `  NSLayoutConstraint* high = [[${v} heightAnchor] constraint${node.grow || varies(node, 'grow') ? 'GreaterThanOrEqualTo' : 'EqualTo'}Constant:${lines}];`,
+        '  [high setPriority:NSLayoutPriorityDefaultHigh];', '  [high setActive:YES];', '}');
+    }
+    if (node.width === undefined) this.emit('{', `  NSLayoutConstraint* wide = [[${v} widthAnchor] constraintEqualToConstant:200];`, '  [wide setPriority:NSLayoutPriorityDefaultLow - 1];', '  [wide setActive:YES];', '}');
+  }
+
   // <input>: a field with the text of its state, which follows what is typed.
   input(node: LayoutNode, parent: LayoutNode): void {
+    if (node.lines !== undefined) {
+      this.area(node, parent);
+      return;
+    }
     const v = `w_${node.id}`;
     if (node.number !== undefined) {
       const flag = flagIndex(this.ir, node.number);
@@ -725,7 +979,8 @@ class Emitter {
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent);
     else if (node.kind === 'input' && parent) this.input(node, parent);
     else this.container(node, parent);
-    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `[w_${node.id} setHidden:YES];`);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${outer(node)});` : `[${outer(node)} setHidden:YES];`);
+    if (node.contextMenu) this.contextMenu(node);
   }
 }
 
@@ -755,11 +1010,11 @@ function withFlags(source: string, ir: Ir): string {
 bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
-${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
+${source.includes('g_marks.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_marks;  // menu items that show a state\n' : ''}${source.includes('g_greyed.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_greyed;  // menu items a state enables\n' : ''}${source.includes('forge_dot()') ? DOT : ''}${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
 ${computed}  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-${lists ? `  for (NSPopUpButton* list : g_lists) {
+${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
     for (NSMenuItem* item in [list itemArray])
       if (g_flags[item.tag]) [list selectItem:item];
   }
@@ -873,7 +1128,11 @@ ${ir.flags!.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being ty
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
-${choiceActions(ir, saved.length > 0)}${lists ? `- (void)pick:(NSPopUpButton*)sender {
+${source.includes('@selector(mark:)') ? `- (void)mark:(NSMenuItem*)sender {
+  g_flags[sender.tag] = !g_flags[sender.tag];
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+` : ''}${choiceActions(ir, saved.length > 0)}${lists ? `- (void)pick:(NSPopUpButton*)sender {
   choose_flag(static_cast<int>(sender.selectedTag));
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
@@ -934,6 +1193,7 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const emitter = new Emitter(ir, i18n);
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.node(layout, undefined);
+  if (layout.menubar) emitter.menubar(layout, quitItem(ir, i18n));
   const cases = emitter.buttonHandlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
@@ -945,7 +1205,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const source = boxed.includes('forge_shade(') ? boxed.replace('@interface ForgeTarget', `${SHADE}\n@interface ForgeTarget`) : boxed;
   const linked = source.includes('[[ForgeLink alloc]') ? source.replace('@interface ForgeTarget', `${LINK_BOX}\n@interface ForgeTarget`) : source;
   const rowed = emitter.rowsName === undefined ? linked : linked.replace('@interface ForgeTarget', `${rowClasses(emitter.rowsName)}\n@interface ForgeTarget`);
-  const flagged = ir.flags ? withFlags(rowed, ir) : rowed;
+  const classed = [...emitter.classes.values()].reduce((out, made) => out.replace('@interface ForgeTarget', () => `${made}\n@interface ForgeTarget`), rowed);
+  const flagged = ir.flags ? withFlags(classed, ir) : classed;
   const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
@@ -991,6 +1252,17 @@ function withMirroring(source: string): string {
     .replace('    [window_ setContentSize:NSMakeSize(steps_[index].width, steps_[index].height)];\n', (resize) => `${resize}    if (after_refresh) after_refresh();\n`)
     .replace('    [window makeKeyAndOrderFront:nil];', (show) => `    g_surface.after_refresh = ^{ g_apply([content frame].size.width, [content frame].size.height); };\n${show}`);
 }
+
+// forge's own Quit, for an app whose menus have no role="quit".
+function quitItem(ir: Ir, i18n: I18nGenOptions | undefined): string[] {
+  const words = `Quit ${ir.app.displayName ?? ir.app.name}`;
+  if (!i18n) return [`[appMenu addItemWithTitle:${objcString(words)} action:@selector(terminate:) keyEquivalent:@"q"];`];
+  return ['NSMenuItem* quitItem = [appMenu addItemWithTitle:@"" action:@selector(terminate:) keyEquivalent:@"q"];', `g_surface.bind_text(Kind::MenuItem, quitItem, Text::tr(${cppString(words)}));`];
+}
+
+const indented = (lines: string[]): string => lines.map((line) => `${INDENT}${line}\n`).join('');
+const applicationMenu = (emitter: Emitter, quit: string[]): string => indented(emitter.application ?? quit);
+const appMenus = (emitter: Emitter): string => indented(emitter.menuLines);
 
 // A window with screens has the size of the current screen: the user cannot resize it.
 function windowParts(ir: Ir): { steps: boolean; mask: string; startSteps: string } {
@@ -1067,13 +1339,12 @@ int forge_app::run_ui(int argc, char** argv) {
     ForgeTarget* target = [[ForgeTarget alloc] init];
     [app setDelegate:target];
 
-    NSMenu* menubar = [[NSMenu alloc] init];
+    NSMenu* menubar = [[${emitter.menuBarClass} alloc] init];
     NSMenuItem* appItem = [[NSMenuItem alloc] init];
     [menubar addItem:appItem];
     NSMenu* appMenu = [[NSMenu alloc] init];
-    [appMenu addItemWithTitle:${objcString(`Quit ${ir.app.displayName ?? ir.app.name}`)} action:@selector(terminate:) keyEquivalent:@"q"];
-    [appItem setSubmenu:appMenu];
-    [app setMainMenu:menubar];
+${applicationMenu(emitter, quitItem(ir, undefined))}    [appItem setSubmenu:appMenu];
+${appMenus(emitter)}    [app setMainMenu:menubar];
 
     NSWindow* window = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, ${width}, ${height})
@@ -1266,14 +1537,12 @@ ${initialStates}
     ForgeTarget* target = [[ForgeTarget alloc] init];
     [app setDelegate:target];
 
-    NSMenu* menubar = [[NSMenu alloc] init];
+    NSMenu* menubar = [[${emitter.menuBarClass} alloc] init];
     NSMenuItem* appItem = [[NSMenuItem alloc] init];
     [menubar addItem:appItem];
     NSMenu* appMenu = [[NSMenu alloc] init];
-    NSMenuItem* quitItem = [appMenu addItemWithTitle:@"" action:@selector(terminate:) keyEquivalent:@"q"];
-    g_surface.bind_text(Kind::MenuItem, quitItem, Text::tr(${cppString(`Quit ${ir.app.displayName ?? ir.app.name}`)}));
-    [appItem setSubmenu:appMenu];
-${i18n.menu ? languageMenu(i18n) : ''}    [app setMainMenu:menubar];
+${applicationMenu(emitter, quitItem(ir, i18n))}    [appItem setSubmenu:appMenu];
+${appMenus(emitter)}${i18n.menu ? languageMenu(i18n) : ''}    [app setMainMenu:menubar];
 
     NSWindow* window = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(0, 0, ${width}, ${height})
