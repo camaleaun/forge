@@ -33,6 +33,9 @@ struct Table {
   unsigned short column_count, row_count, flag_count;
   short picked;     // the row it starts with, or -1
   bool selectable;  // without, nothing in it can be selected
+#ifdef FORGE_PROGRAM
+  Listing* rows;  // what the program gives, for a list that asks for the texts it shows (LVS_OWNERDATA), or null
+#endif
   // Given when the window is made.
   bool* values;
   void (*changed)();
@@ -91,6 +94,9 @@ FORGE_ONCE void follow_list(HWND list) {
   DWORD_PTR data = 0;
   if (!GetWindowSubclass(list, list_procedure, 1, &data)) return;
   const Table& table = *reinterpret_cast<const Table*>(data);
+#ifdef FORGE_PROGRAM
+  if (table.rows) return table.rows->select(ListView_GetNextItem(list, -1, LVNI_SELECTED));
+#endif
   if (table.values && picked_flags(table.values, table.flags, table.flag_count, ListView_GetNextItem(list, -1, LVNI_SELECTED))) table.changed();
 }
 
@@ -106,6 +112,35 @@ FORGE_ONCE LRESULT draw_dark_list(NMLVCUSTOMDRAW& draw) {
   return CDRF_NEWFONT;
 }
 
+#ifdef FORGE_PROGRAM
+// In the hook of the window: the list keeps no texts of its own, so it only has to draw again. Its scroll position and
+// the keyboard stay; the selection goes where the selected row is now.
+FORGE_ONCE void show_rows(HWND list, Listing& rows) {
+  if (rows.change == Change::None) return;
+  if (rows.change == Change::Rows) {
+    rows.busy = true;
+    ListView_SetItemCountEx(list, rows.size(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
+    ListView_SetItemState(list, -1, 0, LVIS_SELECTED);
+    const int picked = rows.picked_row();
+    if (picked >= 0) ListView_SetItemState(list, picked, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    rows.busy = false;
+  }
+  InvalidateRect(list, nullptr, TRUE);
+}
+
+// The row whose first cell starts with what is being typed, or -1.
+FORGE_ONCE int find_row(const Listing& rows, const NMLVFINDITEMW& asked) {
+  if (!(asked.lvfi.flags & (LVFI_STRING | LVFI_PARTIAL))) return -1;
+  const int count = rows.size(), length = lstrlenW(asked.lvfi.psz);
+  for (int i = 0; i < count; ++i) {
+    const int row = ((asked.iStart < 0 ? 0 : asked.iStart) + i) % count;
+    Wide text(rows.cell(row, 0).c_str());
+    if (lstrlenW(text.c_str()) >= length && CompareStringOrdinal(text.c_str(), length, asked.lvfi.psz, length, TRUE) == CSTR_EQUAL) return row;
+  }
+  return -1;
+}
+#endif
+
 // What the window hears of its tables, which none of its own code sees.
 FORGE_ONCE LRESULT CALLBACK lists_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
   if (message == kTableMessage) {
@@ -116,6 +151,17 @@ FORGE_ONCE LRESULT CALLBACK lists_procedure(HWND window, UINT message, WPARAM wp
   if (message == WM_NOTIFY && GetWindowSubclass(reinterpret_cast<const NMHDR*>(lparam)->hwndFrom, list_procedure, 1, &data)) {
     if (reinterpret_cast<const NMHDR*>(lparam)->code == static_cast<UINT>(NM_CUSTOMDRAW))
       return theme::dark() ? draw_dark_list(*reinterpret_cast<NMLVCUSTOMDRAW*>(lparam)) : CDRF_DODEFAULT;
+#ifdef FORGE_PROGRAM
+    if (const Listing* const rows = reinterpret_cast<const Table*>(data)->rows) {
+      const UINT code = reinterpret_cast<const NMHDR*>(lparam)->code;
+      if (code == static_cast<UINT>(LVN_ODFINDITEMW)) return find_row(*rows, *reinterpret_cast<const NMLVFINDITEMW*>(lparam));
+      if (code == static_cast<UINT>(LVN_GETDISPINFOW)) {
+        const LVITEMW& asked = reinterpret_cast<const NMLVDISPINFOW*>(lparam)->item;
+        if ((asked.mask & LVIF_TEXT) && asked.iItem < rows->size()) lstrcpynW(asked.pszText, Wide(rows->cell(asked.iItem, asked.iSubItem).c_str()).c_str(), asked.cchTextMax);
+        return 0;
+      }
+    }
+#endif
     const NMLISTVIEW& item = *reinterpret_cast<const NMLISTVIEW*>(lparam);
     const bool selecting = (item.uNewState & LVIS_SELECTED) != 0;
     if (item.hdr.code == static_cast<UINT>(LVN_ITEMCHANGING)) return selecting && !reinterpret_cast<const Table*>(data)->selectable;

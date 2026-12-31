@@ -16,6 +16,7 @@ import { menusIr } from '../windows-menus-app.ts';
 import { irOf } from '../windows-nav-app.ts';
 import { bundledArabic } from './rtl-irs.ts';
 import './windows-data.suite.ts';
+import './windows-program.suite.ts';
 
 const hasCmake = spawnSync('cmake', ['--version']).status === 0;
 const skip = skipNoMsvc || (!hasCmake && 'needs cmake');
