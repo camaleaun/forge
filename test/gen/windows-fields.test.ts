@@ -23,8 +23,9 @@ describe('given a Windows app with a group and fields', () => {
     assert.match(code, /load_number\(kValues, L"port", g_min\[0\], g_max\[0\], g_number\[0\]\);/);
     assert.match(code, /keep_number\(kValues, L"port", g_number\[0\]\);/);
   });
-  it('when text is typed, then the state follows it', () => {
-    assert.match(window(), /EN_CHANGE\) on_typed\(StateId::s1, /);
+  // A field says it changed while it is still being made: what it holds then is not what was typed.
+  it('when text is typed, then the state follows it, not what a field says while being made', () => {
+    assert.match(window(), /EN_CHANGE && h\[(\d+)\]\) on_typed\(StateId::s1, h\[\1\]\);/);
   });
   it('when an app has neither, then nothing of it is in the program', () => {
     assert.doesNotMatch(window(helloIr()), /EDIT|GROUPBOX|take_number|on_typed|frame_group/);
