@@ -15,6 +15,11 @@
 //   until TEXT MS   waits until a visible control or the title has that text
 //   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
 //   choose INDEX    picks an item of that menu
+//   bar             the titles of the menu bar
+//   keys MODS VK    presses a key with modifiers held (1 Ctrl, 4 Shift), as a shortcut; VK is the virtual key, in hex
+//   context X Y N   right clicks that place (96 DPI pixels): prints the menu that opens (* checked, - disabled), then
+//                   picks its item N, or none when N is -1
+//   wheel N         turns the mouse wheel N notches down over the middle of the window
 //   menuwidth       the width of the title of the menu bar
 //   pixel X Y       the color at that place of the client area (96 DPI pixels), as rrggbb
 //   shot FILE       saves the window as a .bmp
@@ -137,11 +142,65 @@ std::string menu_text(HMENU menu, UINT position) {
 void print_menu() {
   const HMENU bar = GetMenu(g_window), menu = GetSubMenu(bar, 0);
   if (!bar) return static_cast<void>(std::puts("no menu"));
+  SendMessageW(g_window, WM_INITMENUPOPUP, reinterpret_cast<WPARAM>(menu), 0);  // as opening it does
   std::printf("menu %s\n", menu_text(bar, 0).c_str());
   for (int i = 0; i < GetMenuItemCount(menu); ++i) {
     const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
     std::printf("%s%s\n", state & MF_CHECKED ? "* " : state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
   }
+}
+
+void print_bar() {
+  const HMENU bar = GetMenu(g_window);
+  for (int i = 0; bar && i < GetMenuItemCount(bar); ++i) std::printf("bar %s\n", menu_text(bar, static_cast<UINT>(i)).c_str());
+}
+
+void press_keys(int mods, UINT key) {
+  const HWND target = focus() ? focus() : g_window;
+  const DWORD theirs = GetWindowThreadProcessId(g_window, nullptr), ours = GetCurrentThreadId();
+  AttachThreadInput(ours, theirs, TRUE);
+  BYTE before[256] = {}, held[256] = {};
+  GetKeyboardState(before);
+  memcpy(held, before, sizeof(held));
+  held[VK_CONTROL] = mods & 1 ? 0x80 : 0;
+  held[VK_SHIFT] = mods & 4 ? 0x80 : 0;
+  held[VK_MENU] = 0;
+  SetKeyboardState(held);
+  PostMessageW(target, WM_KEYDOWN, key, 1);
+  Sleep(200);
+  SetKeyboardState(before);
+  AttachThreadInput(ours, theirs, FALSE);
+}
+
+void context(int x, int y, int item) {
+  const int dpi = static_cast<int>(GetDpiForWindow(g_window));
+  POINT at = {MulDiv(x, dpi, 96), MulDiv(y, dpi, 96)};
+  ClientToScreen(g_window, &at);
+  PostMessageW(g_window, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(g_window), MAKELPARAM(at.x, at.y));
+  HWND popup = nullptr;
+  for (int left = 2000; left > 0 && !popup; left -= 20) Sleep(20), popup = FindWindowW(L"#32768", nullptr);
+  if (!popup) return static_cast<void>(std::puts("no menu"));
+  const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
+  for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+    const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
+    std::printf("item %s%s\n", state & MF_CHECKED ? "* " : state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
+  }
+  const auto key = [](WPARAM code) { PostMessageW(g_window, WM_KEYDOWN, code, 1), Sleep(50); };
+  if (item < 0) key(VK_ESCAPE);
+  else {
+    for (int i = 0; i <= item; ++i) key(VK_DOWN);
+    key(VK_RETURN);
+  }
+  Sleep(150);
+}
+
+void wheel(int notches) {
+  RECT area;
+  GetClientRect(g_window, &area);
+  POINT at = {area.right / 2, area.bottom / 2};
+  ClientToScreen(g_window, &at);
+  SendMessageW(g_window, WM_MOUSEWHEEL, MAKEWPARAM(0, -notches * WHEEL_DELTA), MAKELPARAM(at.x, at.y));
+  Sleep(150);
 }
 
 // How wide the menu bar draws its title, in 96 DPI pixels.
@@ -422,6 +481,14 @@ int drive(int argc, char** argv) {
     } else if (command == "shot") shot(argv[++i]);
     else if (command == "menu") print_menu();
     else if (command == "menuwidth") menu_width();
+    else if (command == "bar") print_bar();
+    else if (command == "keys") {
+      const int mods = std::atoi(argv[++i]);
+      press_keys(mods, static_cast<UINT>(std::strtoul(argv[++i], nullptr, 16)));
+    } else if (command == "context") {
+      const int x = std::atoi(argv[++i]), y = std::atoi(argv[++i]);
+      context(x, y, std::atoi(argv[++i]));
+    } else if (command == "wheel") wheel(std::atoi(argv[++i]));
     else if (command == "directions") directions();
     else if (command == "menuflags") menu_flags();
     else if (command == "physical") physical();

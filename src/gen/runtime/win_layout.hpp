@@ -14,6 +14,7 @@ enum : unsigned char {
   kMarks = 8,       // its text marks a shortcut letter
   kWithIcon = 16,    // a row with an icon
   kKeepWidth = 32,  // as wide as it asks in a box that stretches
+  kScrolls = 64,    // a box that scrolls: `control` is its view
 };
 constexpr short kUnset = -32768;  // no width or height of its own
 
@@ -43,6 +44,8 @@ struct Window {
   UINT dpi;
   bool rtl;   // the window is mirrored now
   int width;  // of its client area
+  // Where the content of a view that scrolls goes (runtime/win_scroll.hpp): only in a window that has one.
+  RECT (*scroll)(int view, int x, int y, int width, int height, int content);
 };
 
 struct Sides {
@@ -71,29 +74,36 @@ FORGE_ONCE SIZE box_size(const Window& window, int i, int room) {
   const int gap = window.scale(node.gap);
   int left_over = -1;  // in a row, what the texts that wrap can still take
   bool wrapping = false;
-  for (int k = i + 1; k < node.end; k = window.nodes[k].end) wrapping |= window.nodes[k].kind == kText && (window.nodes[k].flags & kWraps);
+  for (int k = i + 1; k < node.end; k = window.nodes[k].end) wrapping |= (window.nodes[k].flags & kWraps) != 0;
   if (row && wrapping && room != -1) {
     left_over = room;
+    int shares = 0;
     for (int k = i + 1; k < node.end; k = window.nodes[k].end) {
-      const Node& child = window.nodes[k];
       if (!visible(window, k)) continue;
-      if (child.kind != kText || !(child.flags & kWraps)) left_over -= natural(window, k, -1).cx;
+      if (window.nodes[k].flags & kWraps) ++shares;
+      else left_over -= natural(window, k, -1).cx;
       left_over -= gap;
     }
-    left_over = larger(0, left_over + gap);
+    left_over = larger(0, left_over + gap) / larger(1, shares);
   }
   int along = 0, across = 0, count = 0;
   for (int k = i + 1; k < node.end; k = window.nodes[k].end) {
     const Node& child = window.nodes[k];
     if (!visible(window, k)) continue;
-    const bool text = child.kind == kText && (child.flags & kWraps);
-    const SIZE size = natural(window, k, row ? (text ? left_over : -1) : room);
+    const SIZE size = natural(window, k, row ? (child.flags & kWraps ? left_over : -1) : room);
     along += row ? size.cx : size.cy;
     across = larger(across, row ? size.cy : size.cx);
     ++count;
   }
   if (count > 0) along += gap * (count - 1);
   return row ? SIZE{along, across} : SIZE{across, along};
+}
+
+// The group box around what is inside it: its title on the line at the top, and its border around the rest.
+FORGE_ONCE SIZE framed(const Window& window, int i, SIZE inside) {
+  const Node& node = window.nodes[i];
+  const SIZE title = text_size(window.h[node.control], window.fonts[node.font], DT_NOPREFIX);
+  return {larger(inside.cx + window.scale(18), title.cx + window.scale(24)), inside.cy + window.scale(26)};
 }
 
 // The size of a widget without its padding and fixed sizes.
@@ -120,14 +130,14 @@ FORGE_ONCE SIZE content_size(const Window& window, int i) {
     }
     case kProgress: return {scale(150), scale(15)};
     case kIcon: return {scale(24), scale(24)};
-    case kInput: return {scale(150), scale(23)};
+    case kInput:  // `gap` is its number of lines, of a field of several
+      return {scale(150), node.gap ? measure_text(window.h[node.control], window.fonts[node.font], L" ", DT_NOPREFIX).cy * node.gap + scale(8) : scale(23)};
     default: break;
   }
   const SIZE inside = box_size(window, i, -1);
-  if (node.kind != kGroup) return inside;
-  // The group box: its title on the line at the top, and its border around the rest.
-  const SIZE title = text_size(window.h[node.control], window.fonts[node.font], DT_NOPREFIX);
-  return {larger(inside.cx + scale(18), title.cx + scale(24)), inside.cy + scale(26)};
+  // A view that scrolls takes the height its parent gives, not that of its content; its bar takes room beside it.
+  if (node.flags & kScrolls) return {inside.cx + scale(17), 0};
+  return node.kind == kGroup ? framed(window, i, inside) : inside;
 }
 
 // What a widget asks for. One that holds a text that wraps is measured for the width `available` (-1: no limit).
@@ -145,7 +155,10 @@ inline SIZE natural(const Window& window, int i, int available) {
     if (available != -1 && size.cx > available) size = {available, wrapped_height(window.h[node.control], window.fonts[node.font], larger(1, available), text_flags(node))};
   } else {
     const int limit = own_width ? fixed_length(window, node.width) : available;
-    size = box_size(window, i, limit == -1 ? -1 : larger(0, limit - pad.left - pad.right));
+    const int border = node.kind == kGroup ? window.scale(18) : 0;
+    size = box_size(window, i, limit == -1 ? -1 : larger(0, limit - pad.left - pad.right - border));
+    if (node.kind == kGroup) size = framed(window, i, size);
+    if (node.flags & kScrolls) size.cy = 0;
   }
   size.cx += pad.left + pad.right;
   size.cy += pad.top + pad.bottom;
@@ -186,6 +199,14 @@ FORGE_ONCE void arrange(const Window& window, int i, int x, int y, int width, in
     width = larger(0, width - scale(18));
     height = larger(0, height - scale(26));
   }
+  if ((node.flags & kScrolls) && window.scroll) {
+    const Sides around = padding_of(window, node, true);
+    const int all = box_size(window, i, larger(0, width - scale(17) - around.left - around.right)).cy + around.top + around.bottom;
+    const RECT seen = window.scroll(node.control, x, y, width, height, all);
+    y = seen.top;
+    width = seen.right - seen.left;
+    height = seen.bottom - seen.top;
+  }
   const bool row = node.flags & kHorizontal, stretches = node.align == 3, wraps = node.flags & kWraps;
   const Sides pad = padding_of(window, node, false);
   const int gap = scale(node.gap);
@@ -198,11 +219,10 @@ FORGE_ONCE void arrange(const Window& window, int i, int x, int y, int width, in
     int taken = 0, wrapping = 0;
     bool any = false;
     for (int k = i + 1; k < node.end; k = window.nodes[k].end) {
-      const Node& child = window.nodes[k];
-      const bool text = child.kind == kText && (child.flags & kWraps);
-      any |= text;
+      const bool holds = window.nodes[k].flags & kWraps;
+      any |= holds;
       if (!visible(window, k)) continue;
-      if (text) ++wrapping;
+      if (holds) ++wrapping;
       else taken += natural(window, k, -1).cx;
       taken += gap;
     }
@@ -211,7 +231,7 @@ FORGE_ONCE void arrange(const Window& window, int i, int x, int y, int width, in
   const auto asked = [&](int k) {
     const Node& child = window.nodes[k];
     int available = -1;
-    if (child.flags & kWraps) available = row ? (child.kind == kText ? share : -1) : inner_width;
+    if (child.flags & kWraps) available = row ? share : inner_width;
     return natural(window, k, available);
   };
   int used = 0, shown = 0, growing = 0;
@@ -267,7 +287,7 @@ FORGE_ONCE void lay_out(const Window& window, int count, int width, int height) 
   arrange(window, 0, 0, 0, width, height, false);
   for (int i = 0; i < count; ++i) {
     const Node& node = window.nodes[i];
-    if (node.shown && node.control >= 0) ShowWindow(window.h[node.control], visible(window, i) ? SW_SHOWNA : SW_HIDE);
+    if (node.shown && node.control >= 0 && !(node.flags & kScrolls)) ShowWindow(window.h[node.control], visible(window, i) ? SW_SHOWNA : SW_HIDE);
   }
 }
 

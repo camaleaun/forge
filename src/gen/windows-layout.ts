@@ -16,6 +16,8 @@ export type Widget = {
   flag?: string;                // a C++ condition: shown only while it holds
   painted?: number;             // the index of its rectangle in boxes[], for a background or an icon
   frame?: Widget;               // a <group>: the group box around it
+  view?: number;                // a view that scrolls: which of views[] (runtime/win_scroll.hpp)
+  bar?: boolean;                // the scroll bar of such a view
 };
 
 export type Context = {
@@ -198,8 +200,14 @@ export class Layout {
     }
     if (node.kind === 'progress') return { w: () => 'S(150)', h: () => 'S(15)' };
     if (node.kind === 'icon') return { w: () => 'S(24)', h: () => 'S(24)' };
+    if (node.lines !== undefined) {
+      const line = once(() => scope.local(`t_${name}`, `measure_text(h[${control}], ${font()}, L" ", DT_NOPREFIX)`, 'SIZE'));
+      return { w: () => 'S(150)', h: () => `${line()}.cy * ${node.lines} + S(8)` };
+    }
     if (node.kind === 'input') return { w: () => 'S(150)', h: () => 'S(23)' };
     const inside = this.boxContent(scope, widget);
+    // A view that scrolls takes the height its parent gives, not that of its content; its bar takes room beside it.
+    if (node.scroll) return { w: () => `${inside.w()} + S(17)`, h: () => '0' };
     if (!widget.frame) return inside;
     // The group box: its title on the line at the top, and its border around the rest.
     const title = once(() => scope.local(`t_${name}`, `text_size(h[${widget.frame!.control}], ${this.context.font(widget.frame!)}, DT_NOPREFIX)`, 'SIZE'));
@@ -286,7 +294,12 @@ export class Layout {
   dims(scope: Scope, widget: Widget, available = '-1'): Dims {
     if (wrapsInside(widget)) {
       const size = () => scope.local(`z_${widget.name}`, `measure_${widget.name}(${available})`, 'SIZE');
-      return { w: () => `${size()}.cx`, h: () => `${size()}.cy` };
+      const rest = (): string => {
+        const fixed = this.fixed(widget, 'height');
+        const [top, , bottom] = paddings(widget.node, this.context.rtl, true);
+        return fixed ? fixed.expr : sum(top, bottom);
+      };
+      return { w: () => `${size()}.cx`, h: widget.node.scroll ? rest : () => `${size()}.cy` };
     }
     const kept = scope.memo.get(widget);
     if (kept) return kept;
@@ -333,14 +346,16 @@ export class Layout {
       scope.add(`if (available != -1 && size.cx > available) size = {available, ${this.wrapped(widget)}};`);
     } else {
       const row = this.horizontal(scope, widget);
+      const framed = widget.frame !== undefined;
       const limit = !width ? 'available' : width.auto ? scope.local('limit', `${scope.local('set_w', width.expr)} < 0 ? available : set_w`) : width.expr;
-      scope.add(`const int room = ${limit} == -1 ? -1 : ${atLeastZero(minus(limit, left, right), true)};`);
+      scope.add(`const int room = ${limit} == -1 ? -1 : ${atLeastZero(minus(limit, left, right, ...(framed ? ['S(18)'] : [])), true)};`);
       const kids = this.shown(widget);
       const gap = value(node, 'gap', node.gap);
-      const held = kids.filter((child) => !isWrapLeaf(child));
+      const held = kids.filter((child) => !wrapsInside(child));
+      const wrapping = kids.filter(wrapsInside);
       let leftOver = '-1';
-      if (row !== 'false' && kids.some(isWrapLeaf)) {
-        // In a row, what the texts that wrap can still take.
+      if (row !== 'false' && wrapping.length > 0) {
+        // In a row, what those that hold a text that wraps can still take, in equal parts.
         scope.add('int left_over = room;');
         const inner = new Scope();
         for (const child of held) {
@@ -349,23 +364,32 @@ export class Layout {
         }
         if (gap !== '0') for (const child of kids) inner.add(child.flag === undefined ? `left_over -= ${gap};` : `if (${child.flag}) left_over -= ${gap};`);
         inner.add(`left_over = larger(0, left_over${gap === '0' ? '' : ` + ${gap}`});`);
+        if (wrapping.length > 1) {
+          inner.add(`int wrapping = 0;`, ...wrapping.map((child) => (child.flag === undefined ? '++wrapping;' : `if (${child.flag}) ++wrapping;`)), 'left_over /= larger(1, wrapping);');
+        }
         scope.add(`if (${row === 'true' ? '' : `${row} && `}room != -1) {`, ...inner.lines.map((line) => `  ${line}`), '}');
         leftOver = 'left_over';
       }
       scope.add('int along = 0, across = 0, count = 0;');
       for (const child of kids) {
-        const dim = this.dims(scope, child, pick(row, isWrapLeaf(child) ? leftOver : '-1', 'room'));
+        const dim = this.dims(scope, child, pick(row, wrapsInside(child) ? leftOver : '-1', 'room'));
         const body = `along += ${pick(row, dim.w(), dim.h())}; across = larger(across, ${pick(row, dim.h(), dim.w())}); ++count;`;
         scope.add(child.flag === undefined ? body : `if (${child.flag}) { ${body} }`);
       }
       if (gap !== '0') scope.add(`if (count > 0) along += ${gap} * (count - 1);`);
       scope.add(`SIZE size = {${pick(row, 'along', 'across')}, ${pick(row, 'across', 'along')}};`);
+      if (framed) {
+        // The group box: its title on the line at the top, and its border around the rest.
+        const title = scope.local(`t_${name}`, `text_size(h[${widget.frame!.control}], ${this.context.font(widget.frame!)}, DT_NOPREFIX)`, 'SIZE');
+        scope.add(`size.cx = larger(size.cx + S(18), ${title}.cx + S(24));`, 'size.cy += S(26);');
+      }
     }
     const [wide, tall] = [sum(left, right), sum(top, bottom)];
     if (wide !== '0') scope.add(`size.cx += ${wide};`);
     if (tall !== '0') scope.add(`size.cy += ${tall};`);
     for (const [fixed, field] of [[width, 'cx'], [height, 'cy']] as const) {
-      if (!fixed) continue;
+      // What a view that scrolls measures is its whole content.
+      if (!fixed || (node.scroll && field === 'cy')) continue;
       scope.add(fixed.auto ? `if (${fixed.expr} >= 0) size.${field} = ${fixed.expr};` : `size.${field} = ${fixed.expr};`);
     }
     scope.add('return size;');
@@ -414,6 +438,14 @@ export class Layout {
     }
     const kids = this.shown(widget);
     if (kids.length === 0) return;
+    if (node.scroll) {
+      const all = scope.local(`all_${name}`, `measure_${name}(larger(0, ${w} - S(17)))`, 'SIZE');
+      const seen = scope.local(`seen_${name}`, `scroll_in(views[${widget.view}], ${x}, ${y}, ${w}, ${h}, ${all}.cy, S(17))`, 'RECT');
+      this.needsLarger = true;
+      y = scope.local(`sy_${name}`, `${seen}.top`);
+      w = scope.local(`sw_${name}`, `${seen}.right - ${seen}.left`);
+      h = scope.local(`sh_${name}`, `${seen}.bottom - ${seen}.top`);
+    }
     const row = this.horizontal(scope, widget);
     const [top, right, bottom, left] = paddings(node, rtl);
     const gap = value(node, 'gap', node.gap);
@@ -435,11 +467,11 @@ export class Layout {
 
     // In a row, what the texts that wrap share is what the others leave.
     let share = '-1';
-    if (wraps && row !== 'false' && kids.some(isWrapLeaf)) {
+    if (wraps && row !== 'false') {
       this.needsLarger = true;
       scope.add(`int taken_${name} = 0, wrapping_${name} = 0;`);
       for (const child of kids) {
-        const body = `${isWrapLeaf(child) ? `++wrapping_${name};` : `taken_${name} += ${this.dims(scope, child).w()};`}${gap === '0' ? '' : ` taken_${name} += ${gap};`}`;
+        const body = `${wrapsInside(child) ? `++wrapping_${name};` : `taken_${name} += ${this.dims(scope, child).w()};`}${gap === '0' ? '' : ` taken_${name} += ${gap};`}`;
         scope.add(child.flag === undefined ? body : `if (${child.flag}) { ${body} }`);
       }
       if (gap !== '0') scope.add(`taken_${name} = larger(0, taken_${name} - ${gap});`);
@@ -447,7 +479,7 @@ export class Layout {
     }
     const sizes = items.map(({ child }) => {
       if (!child) return undefined;
-      const available = wrapsInside(child) ? pick(row, isWrapLeaf(child) ? share : '-1', innerW()) : '-1';
+      const available = wrapsInside(child) ? pick(row, share, innerW()) : '-1';
       return this.dims(scope, child, available);
     });
     // Only what is used gets measured.
@@ -574,7 +606,7 @@ export class Layout {
   private stackedRow(widget: Widget): string[] | undefined {
     const { node, painted } = widget;
     const kids = this.shown(widget);
-    const plain = node.kind === 'box' && node.role === undefined && node.horizontal && node.justify === 'start' && !node.grow && guarded(widget) && painted === undefined
+    const plain = node.kind === 'box' && node.role === undefined && !node.scroll && node.horizontal && node.justify === 'start' && !node.grow && guarded(widget) && painted === undefined
       && !node.variants?.length && node.width === undefined && node.height === undefined && kids.length > 0
       && node.padding.every((side) => side <= 0) && !node.paddingRtl?.some((side) => side > 0);
     if (!plain) return undefined;
@@ -613,6 +645,12 @@ export class Layout {
   // The body of the function that lays the whole window out, `width` by `height` pixels.
   window(root: Widget, width: string, height: string): string[] {
     if (wrapsInside(root)) this.measureFunction(root);
+    // A view that scrolls is measured whole when it is placed, with or without a text that wraps.
+    const measured = (widget: Widget): void => {
+      if (widget.node.scroll && !wrapsInside(widget) && this.shown(widget).length > 0) this.measureFunction(widget);
+      this.shown(widget).forEach(measured);
+    };
+    measured(root);
     const scope = new Scope();
     this.arrange(scope, root, '0', '0', width, height, false);
     return shared(pruned(scope.lines));

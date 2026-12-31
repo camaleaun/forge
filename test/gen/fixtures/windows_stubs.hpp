@@ -26,6 +26,7 @@ inline forge::win::Rect placed[256];
 inline int larger(int a, int b) { return a > b ? a : b; }
 inline int smaller(int a, int b) { return a < b ? a : b; }
 inline SIZE text_size(HWND control, HFONT, unsigned) { return {natural_widths[control], 15}; }
+inline SIZE measure_text(HWND, HFONT, const wchar_t*, unsigned) { return {0, 15}; }
 inline SIZE choices_size(HWND control, HFONT) { return {natural_widths[control], 15}; }
 inline int wrapped_height(HWND control, HFONT, int width, unsigned) { return (natural_widths[control] + width - 1) / width * 15; }
 inline int paragraph(const void* natural, int width) { return (*static_cast<const int*>(natural) + width - 1) / width * 15; }
