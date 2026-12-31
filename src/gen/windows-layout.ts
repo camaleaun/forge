@@ -76,10 +76,10 @@ const pick = (row: string, yes: string, no: string): string => (row === 'true' ?
 // The fixed width or height of a widget: what the CSS says, or an @media rule. `auto`: it may be -1, "as it needs".
 type Fixed = { expr: string; auto: boolean; never?: never } | undefined;
 
-function wrapsInside(widget: Widget): boolean {
+export function wrapsInside(widget: Widget): boolean {
   return !widget.gone && (widget.node.wrap === true && widget.node.kind === 'text' || widget.children.some(wrapsInside));
 }
-const isWrapLeaf = (widget: Widget): boolean => widget.node.kind === 'text' && widget.node.wrap === true;
+export const isWrapLeaf = (widget: Widget): boolean => widget.node.kind === 'text' && widget.node.wrap === true;
 
 type Dims = { w: () => string; h: () => string };
 

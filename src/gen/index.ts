@@ -1,5 +1,5 @@
 import { asLinuxWindow, asMacWindow, windowFlags, withWindowMembers } from './extra-windows.ts';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderDmgBackground } from '../dmg/background.ts';
@@ -97,7 +97,7 @@ function dmgBackground(scale: 1 | 2): Uint8Array {
 }
 
 // Returns relative path -> file content for the generated (not runtime) files.
-export function generateProject(source: Ir, target: string, options: { iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta } = {}): ProjectFiles {
+export function generateProject(source: Ir, target: string, options: { iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta; windowsTables?: boolean } = {}): ProjectFiles {
   const i18nMode = hasPacks(options.i18n);
   // forge's own help texts become messages in i18n mode so the packs can translate them.
   let ir = i18nMode ? withBuiltinMessages(source) : source;
@@ -110,7 +110,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   if (mnemonics && !i18nMode) ir = englishIr(ir);
   const http = needsHttp(ir, i18n);
   if (target === 'linux') return generateLinuxProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'linux'), options.iconSvg, options.meta ?? {});
-  if (target === 'windows') return generateWindowsProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'windows'), options.iconSvg, options.meta ?? {});
+  if (target === 'windows') return generateWindowsProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'windows'), options.iconSvg, options.meta ?? {}, options.windowsTables);
   const files: ProjectFiles = new Map([
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
@@ -178,13 +178,13 @@ function hasSetupScreens(ir: Ir): boolean {
   return ir.setup !== undefined && ir.app.install !== false;
 }
 
-function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta): ProjectFiles {
+function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta, tables?: boolean): ProjectFiles {
   const icon = ir.app.icon !== undefined && iconSvg !== undefined;
   const files: ProjectFiles = new Map([
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle, true)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
-    ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId, ir.windows && { windows: ir.windows.map((other) => other.name) })],
+    ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId, ir.windows && { windows: ir.windows.map((other) => other.name) }, tables)],
     ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
@@ -193,14 +193,16 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
   // The app's own screens are one more window, without the Language menu.
-  if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi(screensOf(ir), i18n && { ...i18n, menu: false }, true, appId));
+  if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi(screensOf(ir), i18n && { ...i18n, menu: false }, true, appId, undefined, tables));
   for (const { name, root } of ir.windows ?? []) {
-    files.set(`ui_window_${name}.cpp`, generateWindowsUi(windowOf(ir, root), i18n && { ...i18n, menu: false }, false, appId, { name, windows: ir.windows!.map((other) => other.name) }));
+    files.set(`ui_window_${name}.cpp`, generateWindowsUi(windowOf(ir, root), i18n && { ...i18n, menu: false }, false, appId, { name, windows: ir.windows!.map((other) => other.name) }, tables));
   }
   if (ir.app.darkMode === false) files.set('win_theme.hpp', LIGHT_THEME_HPP);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (icon) files.set('app.ico', buildIco(iconSvg));
+  // What lays out a window written as data: only for an app that has one.
+  if ([...files.values()].some((content) => typeof content === 'string' && content.includes('#include "win_layout.hpp"'))) files.set('win_layout.hpp', readFileSync(join(RUNTIME_DIR, 'win_layout.hpp'), 'utf8'));
   return files;
 }
 

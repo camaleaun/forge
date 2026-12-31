@@ -15,12 +15,16 @@ import { flagCode, flagIndex, isNumberField, isPick, isRow, isToggle, offersDefa
 import { shows } from './choices.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
+import { tableLayout } from './windows-table.ts';
 import type { Widget } from './windows-layout.ts';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
 const FIRST_ID = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
 const CHOOSE_DEFAULT = 'choose-default';  // the handler of the button that stands for an associate box
+// From how many controls on the main window is data (windows-table.ts) instead of code for each one, as every other
+// window and the setup screens are. A small main window keeps its code, shorter than the tables and what reads them.
+const TABLE_AT = 40;
 
 const WINDOWS_COLORS: Record<string, string> = { window: 'COLOR_3DFACE', field: 'COLOR_WINDOW', text: 'COLOR_WINDOWTEXT', 'muted-text': 'COLOR_GRAYTEXT', line: 'COLOR_BTNSHADOW' };
 const WINDOW_COLOR = 'theme::color(COLOR_3DFACE)';
@@ -267,7 +271,7 @@ const fn = (head: string, lines: string[]): string => `${head} {\n${block(lines)
 
 // ui_windows.cpp (the app's window) or ui_setup.cpp (`screens`: the app's own first-run screens).
 // `of`: the app has more windows; `name` is the one being generated, none for the main one.
-export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows'), of?: { name?: string; windows: string[] }): string {
+export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows'), of?: { name?: string; windows: string[] }, tables?: boolean): string {
   const app = new App(ir, i18n);
   const { translated, rtl, menu, controls, steps, flags, boxes, dark } = app;
   const used = navigationUsed(ir);
@@ -300,8 +304,11 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
 
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
 
-  const layout = new Layout({ rtl, font: (widget) => app.font(widget), flags: (widget) => app.textFlags(widget), iconOnly: (widget) => app.iconOnly(widget), words: (widget) => app.knownText(widget) });
-  const body = layout.window(app.root, 'area.right', 'area.bottom');
+  const context = { rtl, font: (widget: Widget) => app.font(widget), flags: (widget: Widget) => app.textFlags(widget), iconOnly: (widget: Widget) => app.iconOnly(widget), words: (widget: Widget) => app.knownText(widget) };
+  const tabled = tables ?? (screens || second !== undefined || controls.length >= TABLE_AT);
+  const table = tabled ? tableLayout(app.root, context) : undefined;
+  const layout = new Layout(context);
+  const body = table ?? layout.window(app.root, 'area.right', 'area.bottom');
 
   const includes = new Set<string>();
   const globals: string[] = [];
@@ -375,7 +382,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
   if (hasPainting && boxes.some((widget) => widget.flag !== undefined)) layoutLines.push('for (RECT& box : boxes) box = {};');
   layoutLines.push(...body);
-  layoutLines.push(...shownAtTimes(controls));
+  if (!table) layoutLines.push(...shownAtTimes(controls));
   if (redraws) layoutLines.push('RedrawWindow(g_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);');
   const measures = layout.functions;
   functions.push(...measures, fn('void layout()', layoutLines));
@@ -871,7 +878,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
-
+${table ? '#include "win_layout.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 
@@ -903,7 +910,7 @@ function radiusRaw(node: LayoutNode): string {
 }
 
 // Shows or hides what is shown only at times: controls one after the other under the same condition take one loop.
-function shownAtTimes(controls: readonly Widget[]): string[] {
+export function shownAtTimes(controls: readonly Widget[]): string[] {
   const runs: { flag: string; first: number; count: number }[] = [];
   for (const { flag, gone, control } of controls) {
     if (flag === undefined || gone) continue;

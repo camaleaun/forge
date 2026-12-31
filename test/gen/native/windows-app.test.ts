@@ -45,7 +45,7 @@ function start(command: string, args: string[], env = process.env): Promise<{ st
 }
 
 // Generates and builds an app. NMake is the quickest generator; the default one is what users get.
-async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; windowsTables?: boolean } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
   const source = join(base, `${name} source`);
   const out = join(base, `${name} build`);
   ir.app.icon = 'AppIcon.icns';
@@ -672,6 +672,35 @@ describe('given generated Windows apps', { skip }, () => {
       }
       app.stop();
       await app.exit;
+    }
+  });
+
+  // The same window twice: laid out by the code written for it and from its table (windows-table.ts).
+  it('when a window is laid out from its table, then every control is where the written code puts it', async () => {
+    const [navigation, preferences] = [await navIr(), await prefsIr()];
+    const fixtures: [string, () => Ir, { i18n?: I18nGenOptions }, string[][]][] = [
+      // Hidden pages, a group inside a group, rows: first as it opens, then with the other page and the list picked.
+      ['nav', () => structuredClone(navigation), {}, [[], ['tick', 'Network\t3'], ['select', '1']]],
+      ['prefs', () => structuredClone(preferences), {}, [[]]],
+      ['wrapped', wrapIr, {}, [[], ['resize', '420', '300']]],
+      // Buttons that hug their text, a footer, two steps and a language of long texts.
+      ['footer', footerIr, {}, [[]]],
+      ['everything', everythingIr, { i18n: optionsFor({ appId: APP_ID }) }, [[], ['click', 'Next']]],
+    ];
+    for (const [name, ir, options, steps] of fixtures) {
+      const binaries = await Promise.all([false, true].map((windowsTables) => build(`${name}-${windowsTables ? 'table' : 'code'}`, ir(), { ...options, windowsTables })));
+      for (const dpi of ['96', '144']) {
+        const [written, table] = await Promise.all(binaries.map(async (binary) => {
+          const app = open(binary, { FORGE_LOCALE_PREFERENCE: 'en' });
+          const dumps = [await app.drive('wait', '200', 'dpi', dpi, 'wait', '100', 'dump')];
+          if (name === 'prefs') dumps.push(await app.drive('click', 'Preferences', 'wait', '200', 'title', 'Preferences', 'dpi', dpi, 'wait', '100', 'dump'));
+          else for (const step of steps) if (step.length) dumps.push(await app.drive(...step, 'wait', '150', 'dump'));
+          app.stop();
+          await app.exit;
+          return dumps;
+        }));
+        assert.deepEqual(table, written, `${name} at ${dpi}`);
+      }
     }
   });
 
