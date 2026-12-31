@@ -249,8 +249,10 @@ void press_row(int index, int row, bool right) {
   PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
   Sleep(300);
   // A right press opens the menu of the table: its items are said, and it is closed again.
-  const HWND popup = right ? FindWindowW(L"#32768", nullptr) : nullptr;
-  if (!popup) return;
+  if (!right) return;
+  HWND popup = FindWindowW(L"#32768", nullptr);
+  for (int left = 3000; left > 0 && !popup; left -= 20) Sleep(20), popup = FindWindowW(L"#32768", nullptr);  // a slow runner
+  if (!popup) return static_cast<void>(std::puts("no menu"));
   const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
   for (int i = 0; i < GetMenuItemCount(menu); ++i) {
     const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
