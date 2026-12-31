@@ -143,7 +143,11 @@ describe('given the menus and the views that scroll of a Windows app', { skip },
       assert.equal(await said(), 'button');
       assert.equal(await said('keys', '0', '2e'), 'gone', 'Del outside a field');
       assert.equal(await said('choose', '0'), 'open');
-      assert.notEqual(await said('key', 'tab', 'keys', '0', '2e'), 'gone', 'Del in a field is the field\'s');
+      // Where one Tab leads depends on where the focus was, which the menus and the runner decide: go until the field has it.
+      let typing = false;
+      for (let i = 0; i < 4 && !typing; ++i) typing = (await app.drive('key', 'tab', 'dump')).some((line) => /^Edit .* on\+focus /.test(line));
+      assert.ok(typing, 'Tab reaches the field');
+      assert.notEqual(await said('keys', '0', '2e'), 'gone', 'Del in a field is the field\'s');
       await app.drive('keys', '0', '75', 'wait', '200');
       assert.match(spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}\\values`, '/v', 'menuStatus'], { encoding: 'utf8' }).stdout, /0x0/);
       app.stop();
