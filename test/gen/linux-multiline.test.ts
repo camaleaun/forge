@@ -23,9 +23,6 @@ describe('given a field of several lines in a GTK app', () => {
     assert.match(source, /gtk_widget_set_size_request\(w_input_\d+, -1, 90\);/);
     assert.doesNotMatch(source, /set_lines\(w_/);
   });
-  it('when CSS colors it, then the text and the field behind it take the colors', async () => {
-    assert.match(await main(AREA, 'input { color: #ff0000; background: #00ff00; }'), /#w_input_\d+ textview, #w_input_\d+ textview text \{ background-color: rgba\(0, 255, 0, 1\); color: rgba\(255, 0, 0, 1\); \}/);
-  });
   it('when it shows a state, then both follow each other', async () => {
     const source = await main(AREA);
     assert.match(source, /set_area\(text_input_\d+, "3"\);\n[\s\S]*g_surface\.add_area\(StateId::s0, text_input_\d+\);\n  g_signal_connect\(gtk_text_view_get_buffer\(GTK_TEXT_VIEW\(text_input_\d+\)\), "changed", G_CALLBACK\(on_area_typed\), GINT_TO_POINTER\(static_cast<int>\(StateId::s0\)\)\);/);

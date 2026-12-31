@@ -485,7 +485,6 @@ class Emitter {
     if (node.width === undefined) this.emit(`gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(${v}), 160);`);
     this.emit(`set_area(${text}, ${cppString(textOf(initial))});`);
     this.style(node, v);
-    this.areaColors(node, v);
     this.emit(`g_surface.add_area(StateId::${node.value}, ${text});`);
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(${text})), "changed", G_CALLBACK(on_area_typed), GINT_TO_POINTER(static_cast<int>(StateId::${node.value})));`);
@@ -494,17 +493,6 @@ class Emitter {
     const lines = `set_lines(${v}, ${text}, ${node.lines});`;
     if (node.height === undefined) this.emit(lines);
     if (varies(node, 'height')) this.vary(`if (${this.size(node, 'height')} < 0) ${lines}`, `else gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(${v}), -1);`);
-    else if (node.height === undefined && varies(node, 'fontSize')) this.vary(lines);
-  }
-
-  // The theme colors the text view itself, so the color and the background of the field are set on it too.
-  areaColors(node: LayoutNode, v: string): void {
-    const rule = (selector: string, set: Pick<Changes, 'color' | 'background'>): void => {
-      const props = cssProps({ color: set.color, background: set.background });
-      if (props.length > 0) this.css.push(`${selector} textview, ${selector} textview text { ${props.join('; ')}; }`);
-    };
-    rule(`#${v}`, node.paint);
-    (node.variants ?? []).forEach((variant, index) => rule(`#${v}.m${index}`, variant.set));
   }
 
   // A button with an icon holds the drawing and, when it has text, a label of its own: setting the button's label
