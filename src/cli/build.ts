@@ -24,7 +24,7 @@ export async function build(options: BuildOptions): Promise<number> {
     console.error(`error: unsupported target "${options.target}" (supported: ${TARGETS.join(', ')})`);
     return 1;
   }
-  const { ir, errors, iconSvg, glassLayers, pkg } = await buildProjectIr(resolve(options.project), options.target);
+  const { ir, errors, iconSvg, glassLayers, traySvg, pkg } = await buildProjectIr(resolve(options.project), options.target);
   if (!ir || !pkg) {
     for (const error of errors) console.error(`error: ${error}`);
     return 1;
@@ -67,7 +67,7 @@ export async function build(options: BuildOptions): Promise<number> {
   };
   let files: ProjectFiles;
   try {
-    files = generateProject(ir, options.target, { iconSvg, glassLayers, appId, meta: readPackageMeta(resolve(options.project)), ...(i18nOptions ? { i18n: i18nOptions } : {}) });
+    files = generateProject(ir, options.target, { iconSvg, glassLayers, traySvg, appId, meta: readPackageMeta(resolve(options.project)), ...(i18nOptions ? { i18n: i18nOptions } : {}) });
   } catch (error) {
     console.error(`error: ${(error as Error).message}`);
     return 1;

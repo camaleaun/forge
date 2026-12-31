@@ -24,7 +24,8 @@ import { generateCmakeWindows } from './cmake-windows.ts';
 import { compressFiles } from './windows-compress.ts';
 import { generateDmgSetupScript } from './dmg.ts';
 import { generateIconsHeader } from './icons-cpp.ts';
-import { generateTrayIcon } from './tray-icon.ts';
+import { generateTrayIcon, generateTrayTemplate } from './tray-icon.ts';
+import { withTrayTemplate } from './macos-tray.ts';
 import { hasRtlPack } from './i18n-options.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { englishIr } from '../ir/text.ts';
@@ -101,7 +102,7 @@ function dmgBackground(scale: 1 | 2): Uint8Array {
 }
 
 // Returns relative path -> file content for the generated (not runtime) files.
-export function generateProject(source: Ir, target: string, options: { iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta; windowsTables?: boolean } = {}): ProjectFiles {
+export function generateProject(source: Ir, target: string, options: { iconSvg?: string; traySvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta; windowsTables?: boolean } = {}): ProjectFiles {
   const i18nMode = hasPacks(options.i18n);
   // forge's own help texts become messages in i18n mode so the packs can translate them.
   let ir = i18nMode ? withBuiltinMessages(source) : source;
@@ -126,6 +127,10 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['dmg/background@2x.png', dmgBackground(2)],
   ]);
   if (hasTray(ir)) files.set('tray_macos.hpp', readFileSync(join(RUNTIME_DIR, 'tray_macos.hpp'), 'utf8'));
+  if (hasTray(ir) && options.traySvg !== undefined) {
+    files.set('forge_tray_template.hpp', generateTrayTemplate(options.traySvg));
+    files.set('ui_macos.mm', withTrayTemplate(files.get('ui_macos.mm') as string));
+  }
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.mm', generateMacosUi(screensOf(ir), i18n && { ...i18n, menu: false }, options.appId ?? appIdFor(ir.app, 'macos')));
   for (const { name, root } of ir.windows ?? []) {

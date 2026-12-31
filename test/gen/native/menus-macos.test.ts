@@ -10,6 +10,7 @@ import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from
 import { helloI18nOptions, ROOT } from '../helpers.ts';
 import { APP, CSS, menusIr } from '../macos-menus-app.ts';
 import { app } from '../../ir/menu-app.ts';
+import { ALWAYS, trayIr } from '../tray-helpers.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
 import type { Ir } from '../../../src/ir/types.ts';
 
@@ -37,8 +38,8 @@ export default function App() { return (<window title="Main">
 </window>); }`;
 
 // The app of `ir` with the driver in the place of its command line, built in `dir`.
-function build(ir: Ir, dir: string, i18n?: I18nGenOptions): string {
-  writeProjectFiles(generateProject(ir, 'macos', { i18n }), dir);
+function build(ir: Ir, dir: string, i18n?: I18nGenOptions, traySvg?: string): string {
+  writeProjectFiles(generateProject(ir, 'macos', { i18n, traySvg }), dir);
   for (const name of runtimeFilesFor(i18n, 'macos', ir)) cpSync(join(RUNTIME_DIR, name), join(dir, name));
   const binary = join(dir, 'app');
   const result = spawnSync('clang++', [
@@ -70,6 +71,20 @@ describe('given a table with a context menu on macOS, running in a real window',
   after(() => rmSync(dir, { recursive: true, force: true }));
   it('when a row is right clicked, then it is picked and the menu opens', () => {
     assert.deepEqual(drive(binary, dir, 'rightclickrow:1'), ['opened Start', 'selected 1']);
+  });
+});
+
+describe('given a tray app with a one-colour tray icon on macOS, running', { skip: !canRun && 'needs macOS with clang++' }, () => {
+  let dir = '';
+  let binary = '';
+  before(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'forge-gen-tray-icon-'));
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="#000000"/></svg>';
+    binary = build(await trayIr('macos', ALWAYS), dir, undefined, svg);
+  });
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  it('when it opens, then the status item shows that drawing as a template, sharp on a Retina screen', () => {
+    assert.deepEqual(drive(binary, dir, 'trayimage'), ['trayimage 1 18x18 18 36']);
   });
 });
 

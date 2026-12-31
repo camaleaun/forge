@@ -53,6 +53,25 @@ inline void add(NSWindow* window, NSMenu* menu, NSString* title, BOOL (^keeps)(v
   [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
 }
 
+// forge.trayIcon: a drawing of one colour in place of the app's icon. A template image is black with its opacity, and
+// the menu bar colours it: white on a dark one, black on a light one. `once` is 18 pixels square, `twice` 36.
+inline void use_template(const unsigned char* once, const unsigned char* twice) {
+  NSImage* icon = [[NSImage alloc] initWithSize:NSMakeSize(18, 18)];
+  for (NSInteger size : {18, 36}) {
+    const unsigned char* alpha = size == 18 ? once : twice;
+    NSBitmapImageRep* pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:size * 4 bitsPerPixel:32];
+    unsigned char* data = [pixels bitmapData];
+    for (NSInteger i = 0; i < size * size; ++i) {
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 0;
+      data[i * 4 + 3] = alpha[i];
+    }
+    [pixels setSize:[icon size]];
+    [icon addRepresentation:pixels];
+  }
+  [icon setTemplate:YES];
+  [[g_tray.item button] setImage:icon];
+}
+
 inline void show() { [g_tray show]; }
 inline BOOL keeps() { return g_tray.keeps && g_tray.keeps(); }
 // Whether the app goes on without a window on screen: the option may have been turned off while it is in the tray.

@@ -5,6 +5,7 @@
 //   offer:delete         Delete offered to the menu bar: whether it takes it
 //   rightclick:TITLE     a right click on the button of that title; the menu that opens is told and closed
 //   rightclickrow:N      a right click on the Nth row of the first table
+//   trayimage            the image of the status item: template or not, its points and the pixels of each drawing
 //   log                  the text of the first label, which the handlers write
 //   menu                 the menu bar: title|key|state|enabled, submenus indented
 //   focus:area|field|button|none   the first field of several lines, or of one, or a button of the group
@@ -148,6 +149,18 @@ void run(const std::string& step) {
       }
       std::printf("selected %ld\n", static_cast<long>([table selectedRow]));
       break;
+    }
+  } else if (step == "trayimage") {
+    for (NSWindow* other in [NSApp windows]) {
+      NSMutableArray<NSView*>* all = [NSMutableArray array];
+      if ([other contentView]) collect([other contentView], all);
+      for (NSView* view in all) {
+        if (![view isKindOfClass:[NSStatusBarButton class]]) continue;
+        NSImage* image = [(NSButton*)view image];
+        std::printf("trayimage %d %dx%d", (int)[image isTemplate], (int)[image size].width, (int)[image size].height);
+        for (NSImageRep* drawing in [image representations]) std::printf(" %d", (int)[drawing pixelsWide]);
+        std::printf("\n");
+      }
     }
   } else if (step == "log") {
     std::printf("log %s\n", [[text_field(NO) stringValue] UTF8String]);
