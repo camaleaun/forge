@@ -6,6 +6,9 @@
 
 #include <shellapi.h>
 #include <shlobj.h>
+#ifdef FORGE_INSTALL_SCREENS
+#include "win_install.hpp"  // the program that was just installed
+#endif
 
 namespace forge::win {
 
@@ -20,6 +23,9 @@ inline void own_command(wchar_t (&out)[MAX_PATH + 8], const wchar_t* rest) {
     const int length = lstrlenW(program);
     if (CompareStringOrdinal(packed, length, program, length, TRUE) == CSTR_EQUAL && packed[length] == L'|') lstrcpynW(program, packed + length + 1, MAX_PATH);
   }
+#endif
+#ifdef FORGE_INSTALL_SCREENS
+  if (forge_app::g_installed_program[0]) lstrcpynW(program, forge_app::g_installed_program, MAX_PATH);
 #endif
   wsprintfW(out, L"\"%s\"%s", program, rest);
 }

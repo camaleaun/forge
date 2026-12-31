@@ -6,7 +6,7 @@ import { textExpr } from './text-cpp.ts';
 import { savedTexts } from './extra-windows.ts';
 import { cppString } from './escape.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
-export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean; finish: boolean; openApp: boolean };
+export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean; finish: boolean; openApp: boolean; install: boolean; uninstall: boolean };
 
 // Whether any <step> has a title of its own: then each screen has one, its own or the window's.
 export function hasStepTitles(ir: Ir): boolean {
@@ -31,12 +31,14 @@ export function stepIds(ir: Ir, window: Node = ir.root): string[] {
 
 // Only the navigation the handlers use is declared, so an app without it carries no extra code.
 export function navigationUsed(ir: Ir): Navigation {
-  const used: Navigation = { next: false, back: false, step: false, quit: false, open: false, finish: false, openApp: false };
+  const used: Navigation = { next: false, back: false, step: false, quit: false, open: false, finish: false, openApp: false, install: false, uninstall: false };
   for (const effect of ir.handlers.flatMap((handler) => handler.effects)) {
     if (effect.op === 'quit') used.quit = true;
     else if (effect.op === 'open') used.open = true;
     else if (effect.op === 'finish') used.finish = true;
     else if (effect.op === 'open-app') used.openApp = true;
+    else if (effect.op === 'install') used.install = true;
+    else if (effect.op === 'uninstall') used.uninstall = true;
     else if (effect.op === 'go') {
       if (effect.to === 'next') used.next = true;
       else if (effect.to === 'back') used.back = true;
@@ -309,7 +311,7 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
   const leave = mac ? '[NSApp terminate:nil];' : 'g_application_quit(g_application_get_default());';
   const answer = (name: string): string => `  void ${name}() override { g_answer = SetupAnswer::Finish; ${leave} }\n`;
   let ui = source
-    .replace('\n private:', `${used.finish ? answer('finish') : ''}${used.openApp ? answer('open_app') : ''}\n private:`)
+    .replace('\n private:', `${used.finish ? answer('finish') : ''}${used.openApp ? answer('open_app') : ''}${used.install ? answer('install') : ''}\n private:`)
     .replace(/\nclass (Cocoa|Gtk)Surface /, (line) => `\nSetupAnswer g_answer = SetupAnswer::Cancel;  // closing the window leaves it\n${line}`)
     .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n#include "setup_screens.hpp"\n\nconst char* const forge_app::kSetupAppId = ${cppString(appId)};\n`)
     .replace(/int forge_app::run_ui\(int(?: argc)?, char\*\*(?: argv)?\) \{\n(?:  \(void\)argc;\n)?(?:  \(void\)argv;\n)?/, 'forge_app::SetupAnswer forge_app::run_setup_screens() {\n');

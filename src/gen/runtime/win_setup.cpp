@@ -1,6 +1,9 @@
 #include "win_setup.hpp"
 
 #include "win_wizard.hpp"
+#ifdef FORGE_INSTALL_SCREENS
+#include "win_install.hpp"
+#endif
 
 #include <windows.h>
 
@@ -23,6 +26,9 @@ namespace forge_app {
 void use_parent_console();  // win_console.cpp
 
 namespace {
+#ifdef FORGE_INSTALL_SCREENS
+constexpr wchar_t kScreensProperty[] = L"forge-setup";  // of the window of the screens
+#endif
 
 constexpr int kFailed = 1, kCancelled = 2;  // exit codes
 constexpr int kDo = 101, kJustOpen = 102;   // buttons
@@ -48,6 +54,9 @@ struct Texts {
   const wchar_t* only_me;
 #endif
 #endif
+#ifdef FORGE_INSTALL_SCREENS
+  const wchar_t *folder_of_all, *folder_of_one;
+#endif
 };
 constexpr Texts kEnglish = {
     L"Update {}?", L"Installed version: {old}\nThis file: {new}", L"Update",
@@ -64,6 +73,9 @@ constexpr Texts kEnglish = {
     L"Install only for me",
 #endif
 #endif
+#ifdef FORGE_INSTALL_SCREENS
+    L"Choose a new folder in Program Files for {}: this one cannot be used when it is installed for all users.", L"This folder cannot be used for {}. Choose a folder of a drive, with a full path.",
+#endif
 };
 constexpr Texts kPortuguese = {
     L"Atualizar {}?", L"Versão instalada: {old}\nEste arquivo: {new}", L"Atualizar",
@@ -79,6 +91,9 @@ constexpr Texts kPortuguese = {
 #ifdef FORGE_PER_USER_INSTALL
     L"Instalar só para mim",
 #endif
+#endif
+#ifdef FORGE_INSTALL_SCREENS
+    L"Escolha uma pasta nova em Arquivos de Programas para {}: esta não pode ser usada na instalação para todos os usuários.", L"Esta pasta não pode ser usada para {}. Escolha uma pasta de um disco, com o caminho completo.",
 #endif
 };
 
@@ -376,6 +391,9 @@ BOOL CALLBACK close_window(HWND window, LPARAM data) {
   wchar_t type[32] = L"";
   GetClassNameW(window, type, 32);
   if (std::wcscmp(type, L"forge-window") != 0) return TRUE;
+#ifdef FORGE_INSTALL_SCREENS
+  if (GetPropW(window, kScreensProperty)) return TRUE;  // the screens that are removing it
+#endif
   DWORD id = 0;
   GetWindowThreadProcessId(window, &id);
   if (id == GetCurrentProcessId()) return TRUE;
@@ -452,6 +470,11 @@ std::wstring move_aside() {
   return L"";
 }
 
+#ifdef FORGE_INSTALL_SCREENS
+#define FORGE_DELETE_TRIES L"3600"  // the screen that says it was removed may stay open: about an hour
+#else
+#define FORGE_DELETE_TRIES L"60"
+#endif
 // A command of Windows deletes the file when it is free, and the folder if it is empty. The paths go in variables, so no
 // character of them needs quoting.
 void delete_later(const std::wstring& file) {
@@ -459,7 +482,7 @@ void delete_later(const std::wstring& file) {
   GetSystemDirectoryW(system, MAX_PATH);
   SetEnvironmentVariableW(L"FORGE_REMOVE", file.c_str());
   SetEnvironmentVariableW(L"FORGE_FOLDER", folder().c_str());
-  start(std::wstring(system) + L"\\cmd.exe", L" /d /c for /l %i in (1,1,60) do if exist \"%FORGE_REMOVE%\" (ping -n 2 127.0.0.1 >nul & del /f /q \"%FORGE_REMOVE%\" & rd \"%FORGE_FOLDER%\" 2>nul)", CREATE_NO_WINDOW);
+  start(std::wstring(system) + L"\\cmd.exe", L" /d /c for /l %i in (1,1," FORGE_DELETE_TRIES L") do if exist \"%FORGE_REMOVE%\" (ping -n 2 127.0.0.1 >nul & del /f /q \"%FORGE_REMOVE%\" & rd \"%FORGE_FOLDER%\" 2>nul)", CREATE_NO_WINDOW);
 }
 
 #ifdef FORGE_FIREWALL
@@ -576,12 +599,18 @@ std::wstring reason(DWORD code) {
   return message;
 }
 
+#ifdef FORGE_INSTALL_SCREENS
+std::wstring folder_words();  // below
+#endif
 // The elevated step for all users, from a window or a question: 0, or why not.
 DWORD install_for_all(bool start_menu, bool desktop, HWND owner) {
   if (!hold_self()) return last_error();
   std::wstring words = std::wstring(L"--forge-elevated install") + (start_menu ? L" --start-menu" : L"") + (desktop ? L" --desktop" : L"");
 #ifdef FORGE_FIREWALL
   if (g_firewall >= 0) words += g_firewall ? L" --firewall" : L" --no-firewall";
+#endif
+#ifdef FORGE_INSTALL_SCREENS
+  words += folder_words();
 #endif
   return run_elevated(words, owner);
 }
@@ -672,12 +701,21 @@ DWORD remove_program() {
   return 0;
 }
 
+#ifdef FORGE_INSTALL_SCREENS
+int ask_screens(Situation situation, const std::wstring& version);  // win_install_impl.hpp
+void delete_quick_launch();
+#endif
 int uninstall(bool quiet) {
   const Texts& t = texts();
   // The installation that this program belongs to; a downloaded file takes the one of this account first.
   const bool for_all = installed(true) && same_path(own_path(), program());
   const bool for_me = !for_all && installed(false);
   set_scope(for_all || (!for_me && installed(true)));
+#ifdef FORGE_INSTALL_SCREENS
+  if (!quiet && (SETUP_SITUATIONS & (1u << static_cast<int>(Situation::Remove)))) {
+    return ask_screens(Situation::Remove, registered(L"DisplayVersion")) == kInstalled ? 0 : kCancelled;
+  }
+#endif
   bool settings = false;
   if (!quiet) {
     const Question question = {filled(t.remove), g_all_users ? t.remove_note_all : t.remove_note, {{kDo, t.remove_button}, {IDCANCEL, t.cancel}}, 0, kDo, t.remove_settings, g_all_users ? kDo : 0};
@@ -695,6 +733,9 @@ int uninstall(bool quiet) {
   }
   if (code != 0) return failure(t.remove_failed, reason(code), quiet);
   delete_registrations();
+#ifdef FORGE_INSTALL_SCREENS
+  delete_quick_launch();
+#endif
   if (settings) delete_settings();
   return 0;
 }
@@ -705,6 +746,14 @@ void save_language() {
   }
 }
 
+#ifdef FORGE_INSTALL_SCREENS
+}  // namespace
+}  // namespace forge_app
+#include "win_install_impl.hpp"
+namespace forge_app {
+namespace {
+
+#endif
 // Installs for this account from a window: the scope that needs no administrator.
 [[maybe_unused]] int install_for_me(bool start_menu, bool desktop) {
   set_scope(false);
@@ -734,6 +783,9 @@ int ask_wizard() {
   hold_self();
 #ifdef FORGE_SETUP_SCREENS
   // The screens save the language they choose, and ask for nothing else: the shortcuts are the usual ones.
+#ifdef FORGE_INSTALL_SCREENS
+  return ask_screens(Situation::Install, L"");  // they install it themselves
+#else
   const SetupAnswer answer = run_setup_screens();
   if (answer == SetupAnswer::Cancel) return IDCANCEL;
   if (answer == SetupAnswer::JustOpen) return kJustOpen;
@@ -770,6 +822,7 @@ int ask_wizard() {
     if (!refused(code)) return failure(t.install_failed, reason(code), false), kNotInstalled;
     again = question = true;
   }
+#endif
 #else
   Wizard wizard;
   wizard.name = display_name();
@@ -828,6 +881,12 @@ int ask_install() {
   if (g_all_users && !administrator()) return kJustOpen;  // they are only offered to run it
 #endif
   hold_self();
+#ifdef FORGE_INSTALL_SCREENS
+  const Situation found = number < SETUP.number ? Situation::Update : number == SETUP.number ? Situation::Same : Situation::Older;
+  if (SETUP_SITUATIONS & (1u << static_cast<int>(found))) {
+    return ask_screens(found, version);
+  }
+#endif
   const wchar_t *title = t.update, *note = t.versions, *button = t.update_button;
   int preferred = kDo;
   if (number >= SETUP.number) {
@@ -851,6 +910,20 @@ int ask_install() {
   }
 }
 
+#ifdef FORGE_INSTALL_SCREENS
+std::wstring folder_words() { return g_relative.empty() ? L"" : L" --folder \"" + g_relative + L"\""; }
+
+// The folder given to the elevated step, as Windows has it (argv may lose letters of it), checked here again.
+bool elevated_folder(int at) {
+  int count = 0;
+  LPWSTR* words = CommandLineToArgvW(GetCommandLineW(), &count);
+  const bool ok = words && at < count && own_folder_of_program_files(words[at]);
+  if (ok) g_folder = programs() + L"\\" + words[at];
+  LocalFree(words);
+  return ok;
+}
+
+#endif
 // The step that runs as an administrator. It does files, the registry of the computer, the shortcuts of everybody and the
 // firewall, and shows nothing. It takes fixed words only: no path or text of whoever started it.
 int elevated_step(int argc, char** argv) {
@@ -862,6 +935,9 @@ int elevated_step(int argc, char** argv) {
   for (int i = 3; i < argc; ++i) {
     if (std::strcmp(argv[i], "--start-menu") == 0) start_menu = true;
     else if (std::strcmp(argv[i], "--desktop") == 0) desktop = true;
+#ifdef FORGE_INSTALL_SCREENS
+    else if (std::strcmp(argv[i], "--folder") == 0 && i + 1 < argc && elevated_folder(i + 1)) ++i;
+#endif
 #ifdef FORGE_FIREWALL
     else if (std::strcmp(argv[i], "--firewall") == 0) g_firewall = 1;
     else if (std::strcmp(argv[i], "--no-firewall") == 0) g_firewall = 0;

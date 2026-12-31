@@ -25,6 +25,8 @@ export function generateAppHeader(ir: Ir, i18n = false, http = false, bundled = 
     [opens('close'), 'close_window', '', ''],
     [opens('save'), 'save_settings', '', ''],
     [used.finish, 'finish', '', ''],
+    [used.install, 'install', '', ''],
+    [used.uninstall, 'uninstall', '', ''],
     [used.openApp, 'open_app', '', ''],
     [used.open, 'open_url', 'const char* url', '(void)url; '],
   ];

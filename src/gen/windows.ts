@@ -14,6 +14,8 @@ import { appIdFor } from '../project/app-id.ts';
 import { flagCode, flagIndex, isMultiline, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
 import { savedTexts } from './extra-windows.ts';
+import { drivesInstall } from './install.ts';
+import { installFunctions, installStart, installSteps, isFolder } from './install-windows.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import { tableLayout } from './windows-table.ts';
@@ -77,13 +79,15 @@ class App {
   readonly fontSpecs: string[] = [];
   readonly ownFonts: Widget[] = [];  // controls whose font an @media rule changes
   readonly states: string[];
+  private readonly installs: boolean;  // the screens drive the installation: an associate box stays a box
   readonly saved: string[];  // the stored texts of the window, as g_text numbers them
   readonly variants: boolean;
   readonly titles: number;  // the menus of the menu bar
   readonly views: number[][] = [];  // of each view that scrolls: {bar, first, count, box, boxes, parent}
   private inView = -1;
 
-  constructor(ir: Ir, i18n: I18nGenOptions | undefined) {
+  constructor(ir: Ir, i18n: I18nGenOptions | undefined, installs = false) {
+    this.installs = installs;
     this.ir = ir;
     this.translated = i18n !== undefined && i18n.packs.length > 0;
     this.i18n = this.translated ? i18n : undefined;
@@ -103,7 +107,7 @@ class App {
   }
 
   private visit(node: LayoutNode, parent: Widget | undefined, gone: boolean): Widget {
-    if (offersDefault(this.ir, node)) node = { ...node, kind: 'button', checked: undefined, handler: CHOOSE_DEFAULT };
+    if (!this.installs && offersDefault(this.ir, node)) node = { ...node, kind: 'button', checked: undefined, handler: CHOOSE_DEFAULT };
     const widget: Widget = { node, name: node.id.replace(/\W/g, '_'), parent, children: [], gone: gone || (node.when !== undefined && !this.translated) };
     this.widgets.push(widget);
     if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress' || node.kind === 'checkbox' || node.kind === 'radio' || node.kind === 'input' || node.kind === 'table') {
@@ -233,6 +237,8 @@ class App {
     const fields = this.controls.filter((widget) => widget.node.kind === 'input' && widget.node.value === state);
     if (fields.length > 0) return fields.some(isMultiline) ? 4096 : 256;  // and what is typed
     if (this.controls.some((widget) => widget.node.choose?.state === state)) return 4096;  // a path
+    const told = this.ir.states.find((declared) => declared.id === state)?.install;
+    if (told) return told === 'error' ? 1024 : 64;
     const values = this.ir.states.filter((declared) => declared.id === state).map((declared) => textOf(declared.initial));
     for (const handler of this.ir.handlers) {
       for (const effect of handler.effects) if (effect.op === 'set' && effect.state === state) values.push(textOf(effect.value));
@@ -312,7 +318,9 @@ const fn = (head: string, lines: string[]): string => `${head} {\n${block(lines)
 // ui_windows.cpp (the app's window) or ui_setup.cpp (`screens`: the app's own first-run screens).
 // `of`: the app has more windows; `name` is the one being generated, none for the main one.
 export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows'), of?: { name?: string; windows: string[] }, tables?: boolean): string {
-  const app = new App(ir, i18n);
+  // Screens that drive the installation: nothing of the app's settings is stored before it (install-windows.ts).
+  const drives = screens && drivesInstall({ ...ir, setup: ir.root });
+  const app = new App(ir, i18n, drives);
   const { translated, rtl, menu, controls, steps, flags, boxes, dark } = app;
   const used = navigationUsed(ir);
   const asked = screens ? ir.root.confirmClose : undefined;
@@ -464,12 +472,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && (app.saved.length > 0 || ir.flags?.some((flag) => flag.save !== undefined) === true);
   // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
-  const flagged = drafting || menuFlags.any || followed || app.saved.length > 0 || usesFlags(controls, app.widgets) || typeof app.root.node.tray?.closeToTray === 'string';
-  const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, menu: menuFlags, held: second !== undefined, drafting, shared, idOf }) : undefined;
+  const flagged = drafting || menuFlags.any || followed || app.saved.length > 0 || usesFlags(controls, app.widgets) || typeof app.root.node.tray?.closeToTray === 'string' || (drives && ir.flags !== undefined);
+  const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, menu: menuFlags, held: second !== undefined || drives, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
     if (drafting) globals.push('std::string g_before, g_picked;  // the language when the window opened, and the one chosen in it', 'void sync_flags();');
     if (ir.flags?.some((flag) => flag.autostart)) includes.add('#include "win_system.hpp"');
+    if (drives) includes.add('#include <string>');
     functions.push(...[states.storage, states.functions].filter(Boolean));
   }
 
@@ -596,19 +605,22 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       surface.push(`.save_settings = [] {\n  take_focused_number();\n  g_refused = ${wrong};\n  if (!g_refused) ${drafting ? '{\n    save_and_tell();\n    g_before = g_picked;\n  }' : 'save_and_tell();'}\n}`);
     } else surface.push(`.save_settings = [] { ${second !== undefined && states?.saves ? `save_and_tell();${drafting ? ' g_before = g_picked;' : ''}` : ''} }`);
   }
+  const uses_ = (op: string): boolean => ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
   const answer = (value: string): string => (screens ? `[] { g_answer = SetupAnswer::${value}; PostMessageW(g_window, WM_CLOSE, 0, 0); }` : '[] {}');
-  if (used.finish) surface.push(`.finish = ${answer('Finish')}`);
+  if (used.finish) surface.push(drives ? '.finish = [] { run_install(true); }' : `.finish = ${answer('Finish')}`);
+  if (drives && uses_('install')) surface.push('.install = [] { run_install(false); }');
+  if (drives && uses_('uninstall')) surface.push('.uninstall = [] { install_remove(g_window); }');
   if (used.openApp) surface.push(`.open_app = ${answer('JustOpen')}`);
   if (used.open) {
     includes.add('#include <shellapi.h>  // ShellExecuteA: <windows.h> leaves it out with WIN32_LEAN_AND_MEAN');
     // Only an https address written in the app's source gets here (see build.ts).
     surface.push('.open_url = [](const char* url) { ShellExecuteA(nullptr, "open", url, nullptr, nullptr, SW_SHOWNORMAL); }');
   }
-  functions.push(`Surface g_surface = {${surface.join(', ')}};\n`);
+  const surfaceAt = functions.push(`Surface g_surface = {${surface.join(', ')}};\n`) - 1;
 
   if (asked) {
     functions.push(fn('bool may_leave()', [
-      `return g_answer != SetupAnswer::Cancel || confirm(g_window, ${words(asked.text)}, ${words(asked.yes, true)}, ${words(asked.no, true)}, ${rtl ? 'g_rtl' : 'false'});`,
+      `return g_answer != SetupAnswer::Cancel || ${drives ? 'install_done() || ' : ''}confirm(g_window, ${words(asked.text)}, ${words(asked.yes, true)}, ${words(asked.no, true)}, ${rtl ? 'g_rtl' : 'false'});`,
     ]));
   }
 
@@ -616,12 +628,14 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   for (const widget of choosers) {
     const { state, what, filter } = widget.node.choose!;
     const kinds = filter === undefined ? 'nullptr, nullptr' : `${translated && filter.name.kind !== 'literal' ? `Wide(${words(filter.name)}).c_str()` : wide(textOf(filter.name))}, ${wide(filter.extensions.map((extension) => `*.${extension}`).join(';'))}`;
+    const appended = drives && isFolder(ir, state) ? ['path = install_folder_picked(path);'] : [];
     const asked = `choose_path(g_window, ${what === 'folder'}, ${kinds}, path)`;
     const at = app.saved.indexOf(state);
     functions.push(fn(`void choose_${widget.name}()`, [
       'std::string path;',
       ...(at >= 0 ? [`if (${asked}) text_set(${at}, path);`] : [
         `if (!${asked}) return;`,
+        ...appended,
         ...(translated ? ['static std::string chosen;  // a Text points at it', 'chosen = path;', `set_state(StateId::${state}, Text(chosen.c_str()));`] : [`set_state(StateId::${state}, path.c_str());`]),
       ]),
     ]));
@@ -715,6 +729,12 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     create.push(`SendMessageW(h[${control}], PBM_SETRANGE32, 0, kProgressRange);`);
     if (node.progress?.indeterminate) create.push(`SendMessageW(h[${control}], PBM_SETMARQUEE, TRUE, 30);`);
     else if (node.progress?.source !== 'language-download') create.push(`set_fraction(h[${control}], ${Number(((node.progress?.value ?? 0) / (node.progress?.max ?? 1)).toFixed(4))});`);
+  }
+  const shields = buttons.filter((widget) => widget.node.shield && !widget.gone);
+  if (shields.length > 0) {
+    if (shields.some((widget) => app.custom(widget))) throw new Error('<button shield>: shield needs a button that Windows draws, without color, background or border-radius');
+    if (!drives) includes.add('#include <shlobj.h>  // IsUserAnAdmin: <windows.h> leaves it out with WIN32_LEAN_AND_MEAN');
+    for (const widget of shields) create.push(`SendMessageW(h[${widget.control}], BCM_SETSHIELD, 0, ${drives ? 'install_needs_administrator()' : '!IsUserAnAdmin()'});`);
   }
   // The focus alone must not choose a row: Tab, and a window that gets its focus back, leave the choice as it is.
   for (const widget of rows) create.push(`SendMessageW(h[${widget.control}], BM_SETDONTCLICK, TRUE, 0);`);
@@ -842,6 +862,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (!globals.some((line) => line.startsWith('constexpr forge::win::Opens'))) globals.push(`constexpr forge::win::Opens kOpens[] = {${entries.join(', ')}};`);
     return `choose_default(${wide(appId)}, ${wide(ir.app.displayName ?? ir.app.name)}, kOpens, ${entries.length});`;
   };
+
+  // What gives a state the text of a std::string that stays.
+  const setText = (state: string, value: string): string => `set_state(StateId::${state}, ${translated ? `Text(${value}.c_str())` : `${value}.c_str()`});`;
+  if (drives) {
+    const offers = ir.flags?.some((flag) => flag.associate) === true && (schemesOf(ir).length > 0 || filesOf(ir).length > 0);
+    functions.splice(surfaceAt, 0, ...installFunctions(ir, controls, { set: setText, synced: flagged, saves: states?.storage.includes('void save_flags()') === true, choose: offers ? chooses : undefined }));
+  }
 
   const commands: string[] = [];
   const handlers: string[] = [];
@@ -1051,7 +1078,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     ]);
   } else {
     if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
-    when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
+    when('WM_DESTROY', [...(drives ? ['install_closed(window);'] : []), 'PostQuitMessage(0);', 'return 0;']);
   }
   if (!written) {
     const fallback = buttons.find((widget) => widget.node.primary);
@@ -1061,6 +1088,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const tray = menus?.tray && trayHook(app.root.node.tray!, menus.tray, { flag: (id) => ir.flags!.findIndex((flag) => flag.id === id), words: menuWords, title: ir.app.displayName ?? ir.app.name, rtl: rtl ? 'g_rtl' : 'false' });
   if (tray) functions.push(tray.table);
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
+    ...(drives ? ['if (install_busy() && (message == WM_COMMAND || message == WM_CLOSE)) return 0;'] : []),
     ...(tray ? [tray.call] : []),
     ...(cases.length > 0 ? ['switch (message) {', ...cases.join('\n').split('\n').map((line) => `  ${line}`), '}'] : []),
     written ? 'return DefWindowProcW(window, message, wparam, lparam);' : 'return common_message(kParts, window, message, wparam, lparam);',
@@ -1077,7 +1105,9 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (hasPainting) run.push('BufferedPaintInit();');
   const background = hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)';
   if (!shared_open) run.push(`register_window(procedure, ${background}${second ? `, L"forge-window-${second}"` : ''});`, 'g_dpi = GetDpiForSystem();');
-  if (stepped) run.push('g_step = 0;');
+  const situations = drives ? installSteps(ir) : undefined;
+  if (drives) run.push('g_install_screens = &kInstallScreens;');
+  if (stepped) run.push(...(situations?.situations ? [situations.table, 'g_step = static_cast<std::size_t>(install_step(kSteps));'] : ['g_step = 0;']));
   if (menu || barred) run.push('const HMENU bar = CreateMenu();');
   if (menu) run.push('AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(CreatePopupMenu()), L"");');
   if (barred) run.push(`fill_bar(bar, kMenu, ${menus.bar}, ${menuWords});`);
@@ -1100,8 +1130,10 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     '  SetWindowPos(g_window, nullptr, 0, 0, actual.cx, actual.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);',
     '}',
   );
+  if (situations?.situations && titled.length > 0) run.push('retitle();');
   run.push(
     ...(states?.starts ?? []),
+    ...(drives ? installStart(ir, controls, setText) : []),
     'layout();',
     ...(second ? ['ShowWindow(g_window, SW_SHOW);'] : [...(of ? ['g_main_window = g_window;'] : []), 'ShowWindow(g_window, SW_SHOWDEFAULT);', '', 'MSG message;', 'while (GetMessageW(&message, nullptr, 0, 0) > 0) {']),
   );
@@ -1158,7 +1190,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     ...(screens ? ['UnregisterClassW(L"forge-window", GetModuleHandleW(nullptr));'] : []),
   );
   if (screens) {
-    if (translated) run.push('if (g_answer == SetupAnswer::Cancel) restore_language(before);');
+    if (translated) run.push(`if (g_answer == SetupAnswer::Cancel${drives ? ' && !install_done()' : ''}) restore_language(before);`);
     run.push('return g_answer;');
   } else run.push('return static_cast<int>(message.wParam);');
   }
@@ -1171,7 +1203,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n' : ''}${translated || choosers.length > 0 ? '#include <string>\n' : ''}
 #include "forge_app.hpp"
-${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
+${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}${drives ? '#include "win_install.hpp"\n' : ''}#include "win_kit.hpp"
 ${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${menus?.tray ? '#include "win_tray.hpp"\n' : ''}${lists.length > 0 ? '#include "win_list.hpp"\n' : ''}${texted ? '#include "win_texts.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
@@ -1193,7 +1225,7 @@ void forge_app::saved_changed() {
   for (int i = 0; i < g_saved_count; ++i) g_saved_hooks[i]();
 }
 ` : ''}
-${naming ? `void forge_app::open_named_window(const char* name) {\n  ${named}\n}\n\n` : ''}${head} {
+${drives ? `const unsigned forge_app::SETUP_SITUATIONS = ${installSteps(ir).situations};\n\n` : ''}${naming ? `void forge_app::open_named_window(const char* name) {\n  ${named}\n}\n\n` : ''}${head} {
 ${block(run)}}
 `;
 }

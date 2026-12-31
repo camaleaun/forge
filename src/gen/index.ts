@@ -40,6 +40,7 @@ import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
 import { generateSetupInfo } from './windows-setup.ts';
+import { drivesInstall } from './install.ts';
 import { LIGHT_THEME_HPP } from './windows-light.ts';
 import { generateWindowsUi } from './windows.ts';
 
@@ -87,7 +88,8 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   // Starting with Windows and offering to open things: only for apps that do one of them.
   const system = target === 'windows' && (ir?.app.opens !== undefined || ir?.flags?.some((flag) => flag.autostart)) ? ['win_system.hpp'] : [];
   const tabled = target === 'macos' && ir !== undefined && savesByTable(ir) ? ['saved_macos.hpp'] : [];
-  return [...mirroring, ...tabled, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
+  const driving = target === 'windows' && ir !== undefined && hasSetupScreens(ir) && drivesInstall(ir) ? INSTALL_RUNTIME_FILES : [];
+  return [...driving, ...mirroring, ...tabled, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
 }
 // What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
 const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
@@ -195,6 +197,8 @@ const windowOf = (ir: Ir, root: Ir['root']): Ir => ({ ...ir, root, setup: undefi
 // The screens of setup are generated like the app, from their own window.
 const screensOf = (ir: Ir): Ir => ({ ...ir, root: ir.setup!, setup: undefined, windows: undefined });
 
+const INSTALL_RUNTIME_FILES = ['win_install.hpp', 'win_install_impl.hpp', 'win_folder.hpp'];
+
 // Windows shows them in place of forge's install wizard, so only in an app that installs itself.
 function hasSetupScreens(ir: Ir): boolean {
   return ir.setup !== undefined && ir.app.install !== false;
@@ -207,7 +211,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId, ir.windows && { windows: ir.windows.map((other) => other.name) }, tables)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir), installScreens: hasSetupScreens(ir) && drivesInstall(ir) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],

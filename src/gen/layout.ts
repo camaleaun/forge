@@ -102,6 +102,7 @@ export type LayoutNode = {
   wrap?: boolean;       // white-space: normal
   link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
+  shield?: true;      // a button with the shield of what asks for an administrator
   cancel?: boolean;   // answers Escape
   kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon' | 'table' | 'frame';  // frame: the group box Windows makes for a <group>
   icon?: number;          // <icon>, or a button or row with an icon: which of Ir.icons
@@ -302,6 +303,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.link !== undefined) result.link = node.link;
   if (node.style.whiteSpace === 'normal') result.wrap = true;
   if (node.primary) result.primary = true;
+  if (node.shield) result.shield = true;
   if (node.cancel) result.cancel = true;
   if (node.progress !== undefined) result.progress = node.progress;
   if (node.variants) result.variants = node.variants.map((variant) => ({ query: variant.query, set: changesOf(kind === 'icon' ? followSides(variant.style, style) : variant.style) }));
