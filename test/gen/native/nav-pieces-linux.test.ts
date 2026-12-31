@@ -24,10 +24,11 @@ const app = (body: string, { css = '', window = false, setup = false } = {}): Pr
 const dirs: string[] = [];
 after(() => dirs.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
-function compile(ir: Ir, i18n: false | { menu: boolean } = false): string {
+function compile(ir: Ir, i18n: false | { menu: boolean } = false, patch = (source: string): string => source): string {
   const dir = mkdtempSync(join(tmpdir(), 'forge-nav-pieces-linux-'));
   dirs.push(dir);
   const files = generateProject(ir, 'linux', i18n ? { i18n: helloI18nOptions(i18n) } : {});
+  files.set('ui_linux.cpp', patch(files.get('ui_linux.cpp') as string));
   writeProjectFiles(files, dir);
   const units = [...files.keys()].filter((name) => /^(ui_.*|actions|cli_router)\.cpp$/.test(name)).map((name) => join(dir, name));
   const flags = ['-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-function', '-I', dir, '-I', RUNTIME_DIR];
@@ -95,5 +96,84 @@ describe('given a GTK window with a field of several lines', { skip: SKIP }, () 
   });
   it('when its height follows the window, then the compiler accepts it', async () => {
     compile(await app('<input value={count} lines={3} />', { css: '@media (max-width: 500px) { input { height: 40px; } }' }));
+  });
+});
+
+// The height of what is in the window, printed once it is laid out.
+const printsHeight = (source: string): string => source.replace('  gtk_window_present(GTK_WINDOW(window));', `  g_timeout_add(1500, +[](gpointer shown) -> gboolean {
+    g_print("content=%d\\n", gtk_widget_get_height(gtk_window_get_child(GTK_WINDOW(shown))));
+    fflush(stdout);
+    return G_SOURCE_REMOVE;
+  }, window);
+  gtk_window_present(GTK_WINDOW(window));`);
+
+const EXTRA = `import './App.css';\n${NAVIGATION_STATES}const name = state('', { });\nfunction W() { return (<window title="Second"><text>x</text></window>); }\nexport const windows = { w: W };\n`;
+const extra = (body: string, css = ''): Promise<Ir> => navigationIr(body, { css, states: EXTRA });
+const SECOND = 'echo "second=$(xdotool search --name \'^Second$\' | wc -l)"';
+const bar = (items: string): string => `<menubar><menu title="&File">${items}</menu></menubar>`;
+
+describe('given a GTK window with a menu bar', { skip: SKIP }, () => {
+  const KEYS = bar('<item shortcut="F6" checked={on}>On</item><item shortcut="Delete" checked={auth}>Auth</item><item shortcut="Ctrl+O" onClick={() => openWindow(\'w\')}>Open</item>');
+  const off = 'on=false\nauth=false';
+
+  it('when it opens, then what is in the window keeps the height CSS gives it', async () => {
+    const dir = compile(await extra(`${bar('<item>A</item>')}<text>t</text>`, 'window { width: 300px; height: 200px; }'), false, printsHeight);
+    const { out } = drive(dir, off, 'sleep 2\nheight Main');
+    assert.match(out, /^content=200$/m);
+    assert.ok(Number(/^height=(\d+)$/m.exec(out)![1]) > 200);
+  });
+  it('when a field has the focus, then F keys and Ctrl work and Delete is the field\'s', async () => {
+    for (const field of ['<input value={name} />', '<input value={name} lines={3} />']) {
+      const dir = compile(await extra(`${KEYS}${field}<checkbox checked={on}>On</checkbox>`));
+      const { stored, out } = drive(dir, off, `keys F6 Delete\nsnapshot\n${SECOND}\nkeys Tab Delete\nsnapshot\nkeys ctrl+o\necho "after=$(xdotool search --sync --name '^Second$' | wc -l)"`);
+      assert.match(stored[0], /^on=true$/m);
+      assert.match(stored[0], /^auth=false$/m);
+      assert.match(stored[1], /^auth=true$/m);
+      assert.match(out, /^second=0$/m);
+      assert.match(out, /^after=1$/m);
+    }
+  });
+  it('when an item is disabled, then its shortcut does nothing, also Ctrl+Q', async () => {
+    const dir = compile(await extra(`${bar('<item shortcut="Ctrl+Q" enabled={on} checked={auth}>Q</item>')}<checkbox checked={on}>On</checkbox>`));
+    const { stored } = drive(dir, off, 'keys ctrl+q\nsnapshot\nkill -0 $app\nkeys space ctrl+q\nsnapshot');
+    assert.match(stored[0], /^auth=false$/m);
+    assert.match(stored[1], /^auth=true$/m);
+  });
+  it('when the menu bar is opened with F10, then its items work', async () => {
+    const dir = compile(await extra(`${bar('<item checked={auth}>Auth</item>')}<text>t</text>`));
+    const { stored } = drive(dir, off, 'keys F10\nsleep 1\nkeys Return\nsnapshot');
+    assert.match(stored[0], /^auth=true$/m);
+  });
+  it('when another window has the focus, then a shortcut of the bar does nothing there', async () => {
+    const dir = compile(await extra(`${KEYS}<button onClick={() => openWindow('w')}>Open</button>`));
+    const { stored } = drive(dir, off, 'keys space\nfocus Second\nkeys F6\nsnapshot');
+    assert.match(stored[0], /^on=false$/m);
+  });
+  it('when it is compiled with languages, with the Language menu and without, then the compiler accepts it', async () => {
+    const body = `<menubar><menu title={__('&File')}><item checked={on} shortcut="Delete">{__('&Open')}</item><separator /><menu title="Sub"><item onClick={quit}>Lit_eral</item></menu></menu></menubar><text contextMenu={<menu><item>{__('Copy')}</item></menu>}>t</text>`;
+    for (const menu of [true, false]) compile(await extra(body), { menu });
+    for (const where of [{ window: true }, { setup: true }]) compile(await app('<text contextMenu={<menu><item checked={on}>x</item></menu>}>t</text>', where), { menu: false });
+  });
+});
+
+const OUTER = '<menu><item checked={on}>Outer</item></menu>';
+const INNER = '<menu><item checked={auth}>Inner</item></menu>';
+const NESTED = `<view class="outer" contextMenu={${OUTER}}><view class="inner" contextMenu={${INNER}}></view></view>`;
+const NESTED_CSS = 'window { width: 300px; height: 200px; } .outer { height: 200px; } .inner { height: 60px; }';
+
+describe('given a GTK window with right click menus', { skip: SKIP }, () => {
+  const off = 'on=false\nauth=false';
+  it('when an element inside another is clicked, then only the innermost menu opens', async () => {
+    const dir = compile(await extra(NESTED, NESTED_CSS));
+    const inner = drive(dir, off, 'click Main 100 30 3\nsleep 1\nkeys Return\nsnapshot').stored[0];
+    assert.match(inner, /^auth=true$/m);
+    assert.match(inner, /^on=false$/m);
+    const outer = drive(dir, off, 'click Main 100 150 3\nsleep 1\nkeys Return\nsnapshot').stored[0];
+    assert.match(outer, /^on=true$/m);
+    assert.match(outer, /^auth=false$/m);
+  });
+  it('when the element with the focus has one, then the menu key and Shift+F10 open it', async () => {
+    const dir = compile(await extra(`<checkbox checked={on} contextMenu={${INNER}}>On</checkbox>`));
+    for (const key of ['Menu', 'shift+F10']) assert.match(drive(dir, off, `keys ${key}\nsleep 1\nkeys Return\nsnapshot`).stored[0], /^auth=true$/m);
   });
 });

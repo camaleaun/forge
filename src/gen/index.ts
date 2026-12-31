@@ -30,6 +30,7 @@ import type { I18nGenOptions } from './i18n-options.ts';
 import { LINUX_ICON_SIZES, generateDesktopEntry, generateMetainfo } from './linux-desktop.ts';
 import type { PackageMeta } from './linux-desktop.ts';
 import { generateLinuxUi } from './linux.ts';
+import { takesCtrlQ } from './linux-menus.ts';
 import { generateMacosUi } from './macos.ts';
 import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
@@ -153,7 +154,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   for (const { name, root } of ir.windows ?? []) {
     const view = windowOf(ir, root);
     const members = { ...view, windows: ir.windows };
-    const own = generateLinuxUi(view, appId, i18n && { ...i18n, menu: false });
+    const own = generateLinuxUi(view, appId, i18n && { ...i18n, menu: false }, false, !takesCtrlQ(ir.root));
     files.set(`ui_window_${name}.cpp`, asLinuxWindow(withWindowMembers(own, members, 'linux', name), members, name));
   }
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
