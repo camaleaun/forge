@@ -198,6 +198,10 @@ export class Layout {
     }
     if (node.kind === 'progress') return { w: () => 'S(150)', h: () => 'S(15)' };
     if (node.kind === 'icon') return { w: () => 'S(24)', h: () => 'S(24)' };
+    if (node.lines !== undefined) {
+      const line = once(() => scope.local(`t_${name}`, `measure_text(h[${control}], ${font()}, L" ", DT_NOPREFIX)`, 'SIZE'));
+      return { w: () => 'S(150)', h: () => `${line()}.cy * ${node.lines} + S(8)` };
+    }
     if (node.kind === 'input') return { w: () => 'S(150)', h: () => 'S(23)' };
     const inside = this.boxContent(scope, widget);
     if (!widget.frame) return inside;

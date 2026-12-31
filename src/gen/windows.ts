@@ -11,7 +11,7 @@ import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
-import { flagCode, flagIndex, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
+import { flagCode, flagIndex, isMultiline, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
@@ -176,7 +176,7 @@ class App {
     if (isNumberField(widget)) return String(this.ir.flags![flagIndex(this.ir, widget.node.number!)].number!.initial);
     if (widget.node.kind === 'input') {
       const initial = this.translated ? undefined : this.ir.states.find((state) => state.id === widget.node.value)?.initial;
-      return initial ? textOf(initial) : '';
+      return initial ? textOf(initial).replace(/\r?\n/g, '\r\n') : '';
     }
     if (content === undefined) return '';
     if (content.kind === 'literal') return content.value;
@@ -198,7 +198,8 @@ class App {
 
   // The states the window shows, each with the longest text it ever holds (all are written in the app).
   room(state: string): number {
-    if (this.controls.some((widget) => widget.node.kind === 'input' && widget.node.value === state)) return 256;  // and what is typed
+    const fields = this.controls.filter((widget) => widget.node.kind === 'input' && widget.node.value === state);
+    if (fields.length > 0) return fields.some(isMultiline) ? 4096 : 256;  // and what is typed
     const values = this.ir.states.filter((declared) => declared.id === state).map((declared) => textOf(declared.initial));
     for (const handler of this.ir.handlers) {
       for (const effect of handler.effects) if (effect.op === 'set' && effect.state === state) values.push(textOf(effect.value));
@@ -249,6 +250,7 @@ class App {
       return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
     }
     if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX', 'WS_CLIPSIBLINGS') };
+    if (isMultiline(widget)) return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'ES_MULTILINE', 'ES_AUTOVSCROLL', 'ES_WANTRETURN') };
     if (node.kind === 'input') return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'ES_AUTOHSCROLL') };
     if (node.kind === 'select') return { type: 'L"COMBOBOX"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'CBS_DROPDOWNLIST', 'CBS_HASSTRINGS') };
     if (node.kind === 'progress') return { type: 'PROGRESS_CLASSW', style: styles(node.progress?.indeterminate ? 'PBS_MARQUEE' : '') };
@@ -294,6 +296,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const frames = controls.filter((widget) => widget.node.kind === 'frame');
   const inputs = controls.filter((widget) => widget.node.kind === 'input');
   const typedFields = inputs.filter((widget) => widget.node.number === undefined && !widget.gone);
+  const multilines = inputs.filter(isMultiline);
   const hasPainting = boxes.length > 0;
   const textColored = controls.some((widget) => widget.node.kind !== 'progress' && sometimes(widget.node, 'color') && !app.custom(widget));
   const backed = app.widgets.some((widget) => (widget.node.kind === 'box' || widget.node.kind === 'text') && sometimes(widget.node, 'background'));
@@ -452,7 +455,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   } else {
     const cases = app.states.flatMap((id) => {
       const widgets = stateWidgets(id);
-      const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `put_text(h[${widget.control}], text);`);
+      const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], text);`);
       if (widgets.length === 0) return held.length > 0 ? [{ id, lines: held }] : [];
       globals.push(`wchar_t text_${id}[${app.room(id)}] = ${wide(textOf(ir.states.find((state) => state.id === id)!.initial))};`);
       return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.flatMap(putState(id)), ...held] }];
@@ -478,6 +481,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
         'std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr)), \'\\0\');',
         'WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);',
         'out.pop_back();',
+        ...(multilines.length > 0 ? ["std::erase(out, '\\r');"] : []),
         'return out;',
       ]));
       functions.push(fn('void on_typed(StateId id, HWND field)', [
@@ -565,7 +569,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // The focus alone must not choose a row: Tab, and a window that gets its focus back, leave the choice as it is.
   for (const widget of rows) create.push(`SendMessageW(h[${widget.control}], BM_SETDONTCLICK, TRUE, 0);`);
   for (const widget of [...frames].reverse()) create.push(`frame_group(h[${widget.control}]);`);
-  for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? 255 : 10});`);
+  for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? (isMultiline(widget) ? 4095 : 255) : 10});`);
   if (textControls.length > 0) create.push('update_fonts();');
 
   // --- right to left ---
@@ -579,6 +583,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   if (dark) {
     const lines = ['theme::apply(g_window);'];
+    // The scroll bar of a field of several lines is dark only with the look of Explorer.
+    for (const widget of multilines) lines.push(`SetWindowTheme(h[${widget.control}], theme::dark() ? L"DarkMode_Explorer" : nullptr, nullptr);`);
     if (menu) lines.push(`theme_menu(g_window, GetMenu(g_window), g_menu_brush, ${rtl ? 'g_rtl' : 'false'});`);
     functions.push(fn('void apply_theme()', lines));
   }
@@ -810,7 +816,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     scoped('kKeyMessage', [
       'MSG& key = *reinterpret_cast<MSG*>(lparam);',
       ...(states?.numbers ? ['if (key.message == WM_KEYDOWN && key.wParam == VK_RETURN) take_focused_number();'] : []),
-      `return handle_key${toggles.length > 0 ? '<true>' : ''}(key, window, ${primary === 'nullptr' ? 'nullptr' : primary}, ${cancel}) || IsDialogMessageW(window, &key);`,
+      `return ${multilines.length > 0 ? 'lines_key(key, window) || ' : ''}handle_key${toggles.length > 0 ? '<true>' : ''}(key, window, ${primary === 'nullptr' ? 'nullptr' : primary}, ${cancel}) || IsDialogMessageW(window, &key);`,
     ]);
   } else {
     if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
@@ -881,6 +887,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     );
   } else {
   if (states?.numbers) run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) take_focused_number();');
+  if (multilines.length > 0) run.push('  if (lines_key(message, g_window)) continue;');
   if (ownKeys) {
     run.push(`  if (handle_key${toggles.length > 0 ? '<true>' : ''}(message, g_window, primary_button(), ${cancel})) continue;`);
   } else {
@@ -1042,8 +1049,8 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   }
   for (const widget of controls) {
     if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone) continue;
-    if (tabled) shownBy.push(`{${widget.control}, static_cast<unsigned short>(StateId::${widget.node.value}), kState}`);
-    else lines.push(`changed |= put_text(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
+    if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, static_cast<unsigned short>(StateId::${widget.node.value}), kState}`);
+    else lines.push(`changed |= ${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
   }
   if (shownBy.length > 0) {
     const marks = shownBy.some((line) => line.includes('kMarked'));

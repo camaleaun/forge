@@ -18,6 +18,9 @@ export const isPick = (widget: Widget): boolean => widget.node.options !== undef
 
 export const isRow = (widget: Widget): boolean => widget.node.row === true;
 
+// <input lines>: a field of several lines.
+export const isMultiline = (widget: Widget): boolean => widget.node.lines !== undefined;
+
 export const isNumberField = (widget: Widget): boolean => widget.node.kind === 'input' && widget.node.number !== undefined;
 
 export const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);

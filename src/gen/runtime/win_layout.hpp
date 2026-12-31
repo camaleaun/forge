@@ -127,7 +127,8 @@ FORGE_ONCE SIZE content_size(const Window& window, int i) {
     }
     case kProgress: return {scale(150), scale(15)};
     case kIcon: return {scale(24), scale(24)};
-    case kInput: return {scale(150), scale(23)};
+    case kInput:  // `gap` is its number of lines, of a field of several
+      return {scale(150), node.gap ? measure_text(window.h[node.control], window.fonts[node.font], L" ", DT_NOPREFIX).cy * node.gap + scale(8) : scale(23)};
     default: break;
   }
   const SIZE inside = box_size(window, i, -1);

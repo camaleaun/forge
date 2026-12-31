@@ -119,6 +119,24 @@ inline bool put_text(HWND window, const wchar_t* text) {
 }
 inline bool put_text(HWND window, const char* text) { return put_text(window, Wide(text).c_str()); }
 
+// An edit control of several lines breaks them only at a carriage return and a line feed. Writes `text` so into `out`,
+// which has room for twice its length.
+inline void windows_lines(const char* text, char* out) {
+  for (char last = 0; *text; last = *text++) {
+    if (*text == '\n' && last != '\r') *out++ = '\r';
+    *out++ = *text;
+  }
+  *out = '\0';
+}
+FORGE_ONCE bool put_lines(HWND field, const char* text) {
+  char* const lines = static_cast<char*>(std::malloc(2 * std::strlen(text) + 1));
+  if (!lines) return false;
+  windows_lines(text, lines);
+  const bool changed = put_text(field, lines);
+  std::free(lines);
+  return changed;
+}
+
 // The room a text takes in a font; an empty one has the height of a line and no width.
 FORGE_ONCE SIZE measure_text(HWND control, HFONT font, const wchar_t* text, UINT flags) {
   const HDC dc = GetDC(control);
@@ -312,6 +330,20 @@ inline bool handle_key(const MSG& message, HWND window, HWND primary, HWND cance
   if (message.wParam == VK_RETURN) target = focus && GetParent(focus) == window && is_button(focus) && !(kToggles && is_toggle(focus)) ? focus : primary;
   if (target && !(message.lParam & (1 << 30)) && IsWindowEnabled(target))
     SendMessageW(window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(target), BN_CLICKED), reinterpret_cast<LPARAM>(target));
+  return true;
+}
+
+// A field of several lines has two keys of its own, before handle_key: Enter starts a line there, and Tab leaves it.
+FORGE_ONCE bool lines_key(const MSG& message, HWND window) {
+  if (message.message != WM_KEYDOWN || (message.wParam != VK_RETURN && message.wParam != VK_TAB) || GetKeyState(VK_CONTROL) < 0) return false;
+  const HWND focus = GetFocus();
+  wchar_t type[8] = L"";
+  if (!focus || GetParent(focus) != window || !GetClassNameW(focus, type, 8) || lstrcmpiW(type, L"Edit") != 0 || !(GetWindowLongW(focus, GWL_STYLE) & ES_MULTILINE)) return false;
+  if (message.wParam == VK_TAB) SetFocus(GetNextDlgTabItem(window, focus, GetKeyState(VK_SHIFT) < 0));
+  else {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
   return true;
 }
 

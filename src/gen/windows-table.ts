@@ -51,7 +51,7 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
     for (const child of widget.children) if (!child.gone) visit(child);
     const kind = kindOf(widget);
     const control = widget.frame ? widget.frame.control : widget.control;
-    const textual = control !== undefined && kind !== 'kProgress' && kind !== 'kIcon' && kind !== 'kInput';
+    const textual = control !== undefined && kind !== 'kProgress' && kind !== 'kIcon' && (kind !== 'kInput' || node.lines !== undefined);
     const flags = [
       kind === 'kBox' || kind === 'kGroup' ? (node.horizontal ? 'kHorizontal' : '') : '',
       node.grow ? 'kGrow' : '',
@@ -65,7 +65,7 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
     const pad = entry(paddings, sides(node.padding));
     const padRtl = context.rtl ? entry(paddings, sides(node.paddingRtl ?? node.padding)) : pad;
     const shown = widget.flag === undefined ? 0 : entry(conditions, widget.flag);
-    nodes[at] = `{${nodes.length}, ${control ?? -1}, ${widget.painted ?? -1}, ${length(node.width)}, ${length(node.height)}, ${Math.round(node.gap)}, ${kind}, ${flags}, ${ALIGN.indexOf(node.align)}, ${JUSTIFY.indexOf(node.justify)}, ${shown}, ${textual ? font(widget.frame ?? widget) : 0}, ${pad}, ${padRtl}}`;
+    nodes[at] = `{${nodes.length}, ${control ?? -1}, ${widget.painted ?? -1}, ${length(node.width)}, ${length(node.height)}, ${kind === 'kInput' ? node.lines ?? 0 : Math.round(node.gap)}, ${kind}, ${flags}, ${ALIGN.indexOf(node.align)}, ${JUSTIFY.indexOf(node.justify)}, ${shown}, ${textual ? font(widget.frame ?? widget) : 0}, ${pad}, ${padRtl}}`;
   };
   visit(root);
   if (!fits || paddings.length > 256 || conditions.length > 256 || nodes.length > 0xffff) return undefined;
