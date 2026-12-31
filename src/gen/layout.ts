@@ -37,7 +37,7 @@ export type LayoutNode = {
   link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
-  kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon';
+  kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon' | 'frame';  // frame: the group box Windows makes for a <group>
   icon?: number;          // <icon>, or a button with an icon: which of Ir.icons
   title?: TextValue;      // the window title (root only)
   horizontal: boolean;    // main axis of the box

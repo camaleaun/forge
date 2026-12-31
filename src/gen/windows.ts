@@ -11,7 +11,7 @@ import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
-import { flagCode, flagIndex, isToggle, startsGroup, usesFlags } from './windows-flags.ts';
+import { flagCode, flagIndex, isNumberField, isToggle, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import type { Widget } from './windows-layout.ts';
@@ -89,7 +89,7 @@ class App {
   private visit(node: LayoutNode, parent: Widget | undefined, gone: boolean): Widget {
     const widget: Widget = { node, name: node.id.replace(/\W/g, '_'), parent, children: [], gone: gone || (node.when !== undefined && !this.translated) };
     this.widgets.push(widget);
-    if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress' || node.kind === 'checkbox' || node.kind === 'radio') {
+    if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress' || node.kind === 'checkbox' || node.kind === 'radio' || node.kind === 'input') {
       widget.control = this.controls.length;
       this.controls.push(widget);
     }
@@ -113,6 +113,11 @@ class App {
     }
     if (node.visibleBy !== undefined) also(`g_flags[${flagIndex(this.ir, node.visibleBy)}]`);
     widget.flag = flag;
+    if (node.role === 'group') {
+      // Its group box, made before what is inside it.
+      widget.frame = { node: { ...node, kind: 'frame', role: undefined, content: node.title, visibleBy: undefined, variants: undefined, paint: {}, children: [] }, name: `${widget.name}_frame`, parent, children: [], gone: widget.gone, flag, control: this.controls.length };
+      this.controls.push(widget.frame);
+    }
     widget.children = node.children.map((child) => this.visit(child, widget, widget.gone));
     return widget;
   }
@@ -161,6 +166,11 @@ class App {
   // The text a control is made with: a literal, or the first value of a state; bound texts come from refresh_all().
   initialText(widget: Widget): string {
     const { content } = widget.node;
+    if (isNumberField(widget)) return String(this.ir.flags![flagIndex(this.ir, widget.node.number!)].number!.initial);
+    if (widget.node.kind === 'input') {
+      const initial = this.translated ? undefined : this.ir.states.find((state) => state.id === widget.node.value)?.initial;
+      return initial ? textOf(initial) : '';
+    }
     if (content === undefined) return '';
     if (content.kind === 'literal') return content.value;
     if (this.translated) return '';
@@ -173,6 +183,7 @@ class App {
 
   // The states the window shows, each with the longest text it ever holds (all are written in the app).
   room(state: string): number {
+    if (this.controls.some((widget) => widget.node.kind === 'input' && widget.node.value === state)) return 256;  // and what is typed
     const values = this.ir.states.filter((declared) => declared.id === state).map((declared) => textOf(declared.initial));
     for (const handler of this.ir.handlers) {
       for (const effect of handler.effects) if (effect.op === 'set' && effect.state === state) values.push(textOf(effect.value));
@@ -183,7 +194,7 @@ class App {
   // Without language packs the generator knows the text of a label or a button: a constant, or the buffer of a state.
   knownText(widget: Widget): string | undefined {
     const { content, kind } = widget.node;
-    if (this.translated || (kind !== 'text' && kind !== 'button' && !isToggle(widget))) return undefined;
+    if (this.translated || (kind !== 'text' && kind !== 'button' && kind !== 'frame' && !isToggle(widget))) return undefined;
     return content?.kind === 'state' ? `text_${content.state}` : wide(this.initialText(widget));
   }
 
@@ -222,6 +233,8 @@ class App {
       const align = this.labelAlign(widget);
       return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
     }
+    if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX') };
+    if (node.kind === 'input') return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'ES_AUTOHSCROLL') };
     if (node.kind === 'select') return { type: 'L"COMBOBOX"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'CBS_DROPDOWNLIST', 'CBS_HASSTRINGS') };
     if (node.kind === 'progress') return { type: 'PROGRESS_CLASSW', style: styles(node.progress?.indeterminate ? 'PBS_MARQUEE' : '') };
     const custom = this.custom(widget);
@@ -257,14 +270,17 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const flagged = usesFlags(controls, app.widgets);
   const toggles = controls.filter(isToggle);
   const showing = shows(ir.root);
+  const frames = controls.filter((widget) => widget.node.kind === 'frame');
+  const inputs = controls.filter((widget) => widget.node.kind === 'input');
+  const typedFields = inputs.filter((widget) => widget.node.number === undefined && !widget.gone);
   const hasPainting = boxes.length > 0;
   const textColored = controls.some((widget) => widget.node.kind !== 'progress' && sometimes(widget.node, 'color') && !app.custom(widget));
   const backed = app.widgets.some((widget) => (widget.node.kind === 'box' || widget.node.kind === 'text') && sometimes(widget.node, 'background'));
   // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
   // says what Enter and Escape press.
-  const ownKeys = stepped || toggles.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
+  const ownKeys = stepped || toggles.length > 0 || inputs.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
   const only = !ownKeys && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
-  const redraws = hasPainting || app.variants || translated || stepped || showing;
+  const redraws = hasPainting || app.variants || translated || stepped || showing || frames.length > 0;
 
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
 
@@ -401,9 +417,10 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   } else {
     const cases = app.states.flatMap((id) => {
       const widgets = stateWidgets(id);
-      if (widgets.length === 0) return [];
+      const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `put_text(h[${widget.control}], text);`);
+      if (widgets.length === 0) return held.length > 0 ? [{ id, lines: held }] : [];
       globals.push(`wchar_t text_${id}[${app.room(id)}] = ${wide(textOf(ir.states.find((state) => state.id === id)!.initial))};`);
-      return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `SetWindowTextW(h[${widget.control}], text_${id});`)] }];
+      return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `SetWindowTextW(h[${widget.control}], text_${id});`), ...held] }];
     });
     if (cases.length === 1 && app.states.length === 1) functions.push(fn('void set_state(StateId, const char* text)', [...cases[0].lines, 'layout();']));
     else if (cases.length === 0) functions.push('void set_state(StateId, const char*) {}\n');
@@ -415,6 +432,32 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
         '}',
         'layout();',
       ]));
+    }
+  }
+  // What is typed in a field is its state: everything that shows it follows.
+  if (typedFields.length > 0) {
+    if (translated) {
+      globals.push(`std::string g_typed[${app.states.length}];  // a Text points at what was typed`);
+      functions.push(fn('std::string utf8_of(HWND field)', [
+        'const Text16 text(field);',
+        'std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr)), \'\\0\');',
+        'WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);',
+        'out.pop_back();',
+        'return out;',
+      ]));
+      functions.push(fn('void on_typed(StateId id, HWND field)', [
+        'const std::size_t at = static_cast<std::size_t>(id);',
+        'g_typed[at] = utf8_of(field);',
+        'g_states[at] = Text(g_typed[at].c_str());',
+        'refresh_all();',
+      ]));
+    } else {
+      const followed = [...new Set(typedFields.map((widget) => widget.node.value!))].flatMap((id) => {
+        const widgets = stateWidgets(id);
+        if (widgets.length === 0) return [];
+        return [`  case StateId::${id}:`, `    GetWindowTextW(field, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `    SetWindowTextW(h[${widget.control}], text_${id});`), '    break;'];
+      });
+      functions.push(followed.length === 0 ? 'void on_typed(StateId, HWND) {}\n' : fn('void on_typed(StateId id, HWND field)', ['switch (id) {', ...followed, '  default: return;', '}', 'layout();']));
     }
   }
   surface.push('.set_state = set_state');
@@ -441,7 +484,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- creating the controls ---
   const create: string[] = [];
   const styles = controls.map((widget) => app.controlStyle(widget));
-  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || isToggle(widget) ? app.initialText(widget) : '');
+  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || widget.node.kind === 'input' || isToggle(widget) ? app.initialText(widget) : '');
   if (controls.length > 4) {
     create.push(
       'static const struct { const wchar_t* type; const wchar_t* text; DWORD style; } rows[] = {',
@@ -459,6 +502,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (node.progress?.indeterminate) create.push(`SendMessageW(h[${control}], PBM_SETMARQUEE, TRUE, 30);`);
     else if (node.progress?.source !== 'language-download') create.push(`set_fraction(h[${control}], ${Number(((node.progress?.value ?? 0) / (node.progress?.max ?? 1)).toFixed(4))});`);
   }
+  for (const widget of frames) create.push(`frame_group(h[${widget.control}]);`);
+  for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? 255 : 10});`);
   if (textControls.length > 0) create.push('update_fonts();');
 
   // --- right to left ---
@@ -537,6 +582,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
   }
   handlers.push(...(states?.cases ?? []));
+  handlers.push(...typedFields.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == EN_CHANGE) on_typed(StateId::${widget.node.value}, h[${widget.control}]); break;`));
   const cancel = app.buttonOfScreen('cancel');
   if (only && handlers.length === 1) commands.push(`if (LOWORD(wparam) == ${idOf(only)}) action_${only.node.handler}(g_surface);`);
   else {
@@ -597,6 +643,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (dark && toggles.length > 0) {
     scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
+  if (dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   if (hasPainting) {
     when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
     scoped('WM_PAINT', [
@@ -644,7 +691,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   } else {
     when('WM_ACTIVATE', ['if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();', `else return_focus(window, g_focus, ${primary});`, 'return 0;']);
   }
-  if (asked) when('WM_CLOSE', ['if (!may_leave()) return 0;', 'break;']);
+  const taking = states?.numbers ? ['take_focused_number();'] : [];
+  if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
   when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
     'switch (message) {',
@@ -684,6 +732,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     'MSG message;',
     'while (GetMessageW(&message, nullptr, 0, 0) > 0) {',
   );
+  if (states?.numbers) run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) take_focused_number();');
   if (ownKeys) {
     run.push(`  if (handle_key${toggles.length > 0 ? '<true>' : ''}(message, g_window, primary_button(), ${cancel})) continue;`);
   } else {
@@ -778,7 +827,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   const plain: [Widget, string][] = [];
   for (const widget of controls) {
     const { content } = widget.node;
-    if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && !isToggle(widget))) continue;
+    if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
@@ -797,6 +846,9 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       `  changed |= put_text(h[text.control], ${shown}.c_str());`,
       '}',
     );
+  }
+  for (const widget of controls) {
+    if (widget.node.kind === 'input' && widget.node.value !== undefined && !widget.gone) lines.push(`changed |= put_text(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
   }
   if (steps.some((step) => step.title)) lines.push('retitle();');
   else if (ir.root.title && ir.root.title.kind !== 'literal') lines.push(`put_text(g_window, ${words(ir.root.title)});`);

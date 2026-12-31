@@ -12,11 +12,11 @@ const long g_min[${n}] = {${column((x) => x.min)}}, g_max[${n}] = {${column((x) 
 
 // Digits only, and in the range of this number.
 bool read_number(const char* text, int at, long* out) {
-  long value = 0;
+  long long value = 0;
   int digits = 0;
   for (; *text >= '0' && *text <= '9' && digits <= 10; ++text, ++digits) value = value * 10 + (*text - '0');
   if (*text != '\\0' || digits == 0 || digits > 10 || value < g_min[at] || value > g_max[at]) return false;
-  *out = value;
+  *out = static_cast<long>(value);
   return true;
 }
 

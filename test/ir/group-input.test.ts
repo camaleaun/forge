@@ -36,7 +36,7 @@ describe('given a titled group with a text field', () => {
     assert.match((await build('<group><text>x</text></group>')).errors.join('\n'), /<group> needs a title/);
     assert.match((await build('<input />')).errors.join('\n'), /<input> needs value=\{…\}, a state with a text/);
     assert.match((await build('<input value={on} />')).errors.join('\n'), /<input> needs value=\{…\}, a state with a text/);
-    assert.match((await build(BODY, 'windows')).errors.join('\n'), /<group> and <input> are not available on Windows yet/);
+    assert.deepEqual((await build(BODY, 'windows')).errors, []);
   });
   it('when the preview is rendered, then the group is a fieldset and the field starts with the text', async () => {
     const page = renderPage((await build(BODY)).ir!);

@@ -167,7 +167,7 @@ Handlers (`onClick` functions and command `run` functions) are **executed once a
 
 ## Groups and text fields
 
-`<group title={…}>` is a titled box around its children, laid out like a `<view>`; `enabled={…}` on it turns everything inside off. `<input value={…}>` is a one-line field bound to a text state both ways: what is typed changes the state, and every text that shows it. Windows builds refuse both for now.
+`<group title={…}>` is a titled box around its children, laid out like a `<view>`; `enabled={…}` on it turns everything inside off. `<input value={…}>` is a one-line field bound to a text state both ways: what is typed changes the state, and every text that shows it.
 
 ```tsx
 const folder = state('');

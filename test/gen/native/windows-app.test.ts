@@ -19,6 +19,7 @@ import { everythingIr } from './all-features-ir.ts';
 import { confirmSetupIr, setupIr } from './setup-irs.ts';
 import { followingIr } from './win-irs.ts';
 import { flagsIr } from './flags-ir.ts';
+import { fieldsIr } from './fields-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -110,13 +111,14 @@ describe('given generated Windows apps', { skip }, () => {
   let following = '';
   let asking = '';
   let flags = '';
+  let fields = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -134,6 +136,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('following', followingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('asking', confirmSetupIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('flags', flagsIr()),
+      build('fields', fieldsIr()),
     ]);
   });
   after(() => {
@@ -160,6 +163,47 @@ describe('given generated Windows apps', { skip }, () => {
     await again.drive('shot', file);
     printWindow(file);
     again.stop();
+  });
+
+  it('when numbers and text are typed, then only a good number is taken, the text follows and Enter is the default button', async () => {
+    const shown = (dump: string[]) => dump.slice(1).map((line) => `${line.split(' ')[0]} ${line.split(' ').slice(5).join(' ')}`);
+    const app = open(fields, { FORGE_APPEARANCE: 'light' });
+    assert.deepEqual(shown(await app.drive('wait', '200', 'dump')), ['Button on Network', 'Edit on 8999', 'Edit on folder', 'Static on folder', 'Button on Box', 'Static on Press the button', 'Button on+focus Greet']);
+    const lines = shown(await app.drive('fill', '1', 'abc', 'wait', '100', 'key', 'enter', 'wait', '100', 'dump'));
+    assert.ok(lines.includes('Static on abc'), lines.join('\n'));
+    assert.ok(lines.includes('Static on Hello, world!'), 'Enter presses the default button');
+    const file = join(base, 'fields.bmp');
+    await app.drive('shot', file);
+    printWindow(file);
+    app.stop();
+  });
+
+  it('when a number field is left or Enter is pressed in it, then a good number is kept and a wrong one is not', async () => {
+    const shown = (dump: string[]) => dump.slice(1).map((line) => `${line.split(' ')[0]} ${line.split(' ').slice(5).join(' ')}`);
+    const app = open(fields, { FORGE_APPEARANCE: 'dark' });
+    // From the default button, Tab goes round to the first field.
+    let lines = shown(await app.drive('wait', '200', 'key', 'tab', 'fill', '0', '70000', 'key', 'enter', 'wait', '100', 'dump'));
+    assert.ok(lines.includes('Static on Bad port'), lines.join('\n'));
+    const file = join(base, 'fields.bmp');
+    await app.drive('shot', file);
+    printWindow(file);
+    lines = shown(await app.drive('fill', '0', '51413', 'wait', '100', 'dump'));
+    assert.ok(!lines.includes('Static on Bad port'), 'the message goes as soon as the number is good');
+    await app.drive('key', 'tab', 'wait', '100');
+    app.stop();
+    await app.exit;
+    const again = open(fields);
+    assert.ok(shown(await again.drive('wait', '200', 'dump')).includes('Edit on 51413'));
+    again.stop();
+  });
+
+  it('when Enter is pressed on a check box, then the default button answers and the box stays', async () => {
+    const app = open(fields);
+    // Back to the box from the default button: Tab twice goes to the two fields, once more to the box.
+    const lines = await app.drive('wait', '200', 'key', 'tab', 'key', 'tab', 'key', 'tab', 'key', 'enter', 'wait', '100', 'dump');
+    assert.ok(lines.some((line) => /^Button .* on\+focus Box$/.test(line)), lines.join('\n'));
+    assert.ok(lines.some((line) => line.endsWith('Hello, world!')), lines.join('\n'));
+    app.stop();
   });
 
   describe('and the command line of the hello app', () => {

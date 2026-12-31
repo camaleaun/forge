@@ -419,8 +419,6 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
 
   const later = registeredFlags().some((flag) => flag.unsaved || flag.autostart || flag.associate);
   if (input.target === 'windows' && later) errors.push(`${file}: unsaved(), autostart and associate are not available on Windows yet`);
-  const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
-  if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFields) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
 
   // Each choice has one <radio> for each of its values in a window, one of them the value it starts with.
   const shown = new Set<string>();

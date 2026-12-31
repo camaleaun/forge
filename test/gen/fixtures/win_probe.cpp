@@ -4,6 +4,7 @@
 //   click TEXT      presses the visible button with that text
 //   tick TEXT       clicks the visible check box with that text
 //   type TEXT       replaces the text of the visible edit field
+//   fill N TEXT     replaces the text of the Nth visible edit field (from 0)
 //   key NAME        sends enter, escape or tab to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
@@ -287,6 +288,15 @@ int drive(int argc, char** argv) {
         GetClassNameA(child, type, 64);
         if (command == "tick" && text_of(child) == text) SendMessageW(child, BM_CLICK, 0, 0);
         if (command == "type" && lstrcmpiA(type, "Edit") == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
+      }
+    }
+    else if (command == "fill") {  // fill N TEXT: the text of the Nth visible edit field, counted from the first made
+      int left = std::atoi(argv[++i]);
+      const std::string text = argv[++i];
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (lstrcmpiA(type, "Edit") == 0 && left-- == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
       }
     }
     else if (command == "wait") Sleep(static_cast<DWORD>(std::atoi(argv[++i])));

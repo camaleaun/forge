@@ -15,6 +15,7 @@ export type Widget = {
   gone: boolean;                // never shown (a view for language downloads in an app without language packs)
   flag?: string;                // a C++ condition: shown only while it holds
   painted?: number;             // the index of its rectangle in boxes[], for a background or an icon
+  frame?: Widget;               // a <group>: the group box around it
 };
 
 export type Context = {
@@ -193,7 +194,13 @@ export class Layout {
     }
     if (node.kind === 'progress') return { w: () => 'S(150)', h: () => 'S(15)' };
     if (node.kind === 'icon') return { w: () => 'S(24)', h: () => 'S(24)' };
-    return this.boxContent(scope, widget);
+    if (node.kind === 'input') return { w: () => 'S(150)', h: () => 'S(23)' };
+    const inside = this.boxContent(scope, widget);
+    if (!widget.frame) return inside;
+    // The group box: its title on the line at the top, and its border around the rest.
+    const title = once(() => scope.local(`t_${name}`, `text_size(h[${widget.frame!.control}], ${this.context.font(widget.frame!)}, DT_NOPREFIX)`, 'SIZE'));
+    this.needsLarger = true;
+    return { w: () => `larger(${inside.w()} + S(18), ${title()}.cx + S(24))`, h: () => `${inside.h()} + S(26)` };
   }
 
   // A box: its children one after another, along its axis, and the largest of them across.
@@ -258,7 +265,7 @@ export class Layout {
   // A column that is one table and nothing else: its entries, or nothing.
   private table(widget: Widget, kids: Widget[]): string[] | undefined {
     const { node } = widget;
-    if (node.kind !== 'box' || node.horizontal || varies(node, 'horizontal') || kids.some(wrapsInside)) return undefined;
+    if (node.kind !== 'box' || widget.frame || node.horizontal || varies(node, 'horizontal') || kids.some(wrapsInside)) return undefined;
     const rows = kids.map((child) => this.stacked(child) ?? this.stackedRow(child));
     if (rows.some((row) => row === undefined)) return undefined;
     const entries = rows.flatMap((row) => row!);
@@ -392,6 +399,14 @@ export class Layout {
         scope.add(`MoveWindow(h[${control}], ${across}, ${y}, ${w}, ${h}, TRUE);`);
       }
       return;
+    }
+    if (widget.frame) {
+      scope.add(`MoveWindow(h[${widget.frame.control}], ${across}, ${y}, ${w}, ${h}, TRUE);`);
+      this.needsLarger = true;
+      x = scope.local(`fx_${name}`, sum(x, 'S(9)'));
+      y = scope.local(`fy_${name}`, sum(y, 'S(18)'));
+      w = scope.local(`fw_${name}`, `larger(0, ${w} - S(18))`);
+      h = scope.local(`fh_${name}`, `larger(0, ${h} - S(26))`);
     }
     const kids = this.shown(widget);
     if (kids.length === 0) return;

@@ -331,6 +331,37 @@ inline void keep_value(const wchar_t* key, const wchar_t* name, const wchar_t* v
   RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ, value, static_cast<DWORD>((lstrlenW(value) + 1) * sizeof(wchar_t)));
 }
 
+inline void load_number(const wchar_t* key, const wchar_t* name, long min, long max, long& number) {
+  DWORD kept = 0, size = sizeof(kept);
+  if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &kept, &size) == ERROR_SUCCESS && static_cast<long>(kept) >= min && static_cast<long>(kept) <= max)
+    number = static_cast<long>(kept);
+}
+inline void keep_number(const wchar_t* key, const wchar_t* name, long number) {
+  const DWORD kept = static_cast<DWORD>(number);
+  RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &kept, sizeof(kept));
+}
+
+// --- Fields ---------------------------------------------------------------------------------------
+
+// The sunken edge of a field in a dialog, and how much can be typed in it.
+inline void set_edge(HWND field, int limit) {
+  SetWindowLongPtrW(field, GWL_EXSTYLE, GetWindowLongPtrW(field, GWL_EXSTYLE) | WS_EX_CLIENTEDGE);
+  SetWindowPos(field, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  SendMessageW(field, EM_SETLIMITTEXT, static_cast<WPARAM>(limit), 0);
+}
+// The text of a field that holds only plain characters and fits `size`; false when it does not.
+inline bool ascii_of(HWND field, char* out, int size) {
+  wchar_t text[32];
+  const int length = GetWindowTextLengthW(field);
+  if (length >= size || length >= 32) return false;
+  GetWindowTextW(field, text, 32);
+  for (int i = 0; i <= length; ++i) {
+    if (text[i] > 127) return false;
+    out[i] = static_cast<char>(text[i]);
+  }
+  return true;
+}
+
 // --- Painting -------------------------------------------------------------------------------------
 
 
@@ -355,6 +386,55 @@ inline void fill_round(HDC dc, const RECT& area, COLORREF color, int radius) {
   SelectObject(dc, pen);
   SelectObject(dc, brush);
 }
+
+// A group box. The window leaves what its children cover to them (WS_CLIPCHILDREN), and a group box paints only its
+// frame and title: this one paints its background too, around the controls inside, in the theme's colors.
+FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
+  if (message == WM_ERASEBKGND) return 1;
+  if (message != WM_PAINT) {
+    const LRESULT result = DefSubclassProc(group, message, wparam, lparam);
+    if (message == WM_SETTEXT || message == WM_ENABLE || message == WM_SETFONT) InvalidateRect(group, nullptr, FALSE);
+    return result;
+  }
+  PAINTSTRUCT info;
+  const HDC dc = BeginPaint(group, &info);
+  RECT area;
+  GetClientRect(group, &area);
+  for (HWND other = GetWindow(GetParent(group), GW_CHILD); other; other = GetWindow(other, GW_HWNDNEXT)) {
+    if (other == group || !(GetWindowLongW(other, GWL_STYLE) & WS_VISIBLE)) continue;
+    RECT covered;
+    GetWindowRect(other, &covered);
+    MapWindowPoints(nullptr, group, reinterpret_cast<POINT*>(&covered), 2);
+    // Not a group box around this one.
+    if (covered.left <= area.left && covered.top <= area.top && covered.right >= area.right && covered.bottom >= area.bottom) continue;
+    ExcludeClipRect(dc, covered.left, covered.top, covered.right, covered.bottom);
+  }
+  fill(dc, area, theme::color(COLOR_3DFACE));
+  const HGDIOBJ previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(group, WM_GETFONT, 0, 0)));
+  const Text16 title(group);
+  RECT text = area;
+  DrawTextW(dc, title.c_str(), -1, &text, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+  const RECT frame = {area.left, text.bottom / 2, area.right, area.bottom};
+  const HTHEME look = theme::dark() ? nullptr : OpenThemeData(group, L"Button");
+  if (look) {
+    DrawThemeBackground(look, dc, BP_GROUPBOX, IsWindowEnabled(group) ? GBS_NORMAL : GBS_DISABLED, &frame, nullptr);
+    CloseThemeData(look);
+  } else {
+    SetDCBrushColor(dc, theme::color(COLOR_BTNSHADOW));
+    FrameRect(dc, &frame, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+  }
+  const int indent = text.bottom / 2 + 2;
+  RECT line = {indent, 0, indent + text.right + 4, text.bottom};
+  fill(dc, line, theme::color(COLOR_3DFACE));
+  line.left += 2;
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, theme::color(IsWindowEnabled(group) ? COLOR_BTNTEXT : COLOR_GRAYTEXT));
+  DrawTextW(dc, title.c_str(), -1, &line, DT_SINGLELINE | DT_NOPREFIX);
+  SelectObject(dc, previous);
+  EndPaint(group, &info);
+  return 0;
+}
+inline void frame_group(HWND group) { SetWindowSubclass(group, group_procedure, 1, 0); }
 
 // The dark look of a check box or a radio has black text: this draws the same box with the text in the theme's color.
 FORGE_ONCE LRESULT draw_check(const NMCUSTOMDRAW& draw, UINT dpi) {

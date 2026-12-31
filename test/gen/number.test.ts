@@ -41,7 +41,7 @@ describe('given a field for a number in a range', () => {
     await says('const port = state(2, { min: -5, max: 9 });\n', /whole numbers from 0/);
     await says(TOP, /is a number: show it in an <input value=\{…\}>/, '<text>{port}</text>');
     await says('const port = state("x");\n', /invalid\(\) expects a number state/);
-    assert.match((await build(BODY, 'windows')).errors.join('\n'), /not available on Windows yet/);
+    assert.deepEqual((await build(BODY, 'windows')).errors, []);
   });
   it('when the preview is rendered, then the field has the range and the message starts hidden', async () => {
     const page = renderPage((await build()).ir!);
