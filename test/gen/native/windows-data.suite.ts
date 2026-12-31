@@ -1,3 +1,5 @@
+// Imported by windows-menus.test.ts, not a test file of its own: both open popups and dialogs that take the front from
+// each other, so they run one after the other.
 // The tables, stored texts and file dialogs of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
