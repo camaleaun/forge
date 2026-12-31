@@ -201,8 +201,10 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (icon) files.set('app.ico', buildIco(iconSvg));
-  // What lays out a window written as data: only for an app that has one.
-  if ([...files.values()].some((content) => typeof content === 'string' && content.includes('#include "win_layout.hpp"'))) files.set('win_layout.hpp', readFileSync(join(RUNTIME_DIR, 'win_layout.hpp'), 'utf8'));
+  // What reads a window written as data: only for an app that has one.
+  for (const header of ['win_layout.hpp', 'win_table.hpp']) {
+    if ([...files.values()].some((content) => typeof content === 'string' && content.includes(`#include "${header}"`))) files.set(header, readFileSync(join(RUNTIME_DIR, header), 'utf8'));
+  }
   return files;
 }
 

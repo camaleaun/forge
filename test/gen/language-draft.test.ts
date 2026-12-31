@@ -36,7 +36,7 @@ describe('given such a window on Windows', () => {
   });
   it('when a language is chosen, then it counts as unsaved', () => {
     assert.match(code(), /g_picked = [^\n]+;\n +choose_language\(g_picked\);\n +sync_flags\(\);/);
-    assert.match(code(), /\|\| g_picked != g_before;/);
+    assert.match(code(), /bool differs\(\) \{[^}]*g_base[\s\S]*?return g_picked != g_before;\n\}/);
   });
   it('when it closes without saving, then the old language comes back, and saving keeps the new one', () => {
     assert.match(code(), /void drop_language\(\) \{\n  if \(g_picked == g_before\) return;\n  g_picked = g_before;\n  choose_language\(g_before\);\n\}/);

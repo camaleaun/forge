@@ -10,6 +10,8 @@ import { RUNTIME_DIR, generateProject } from '../../src/gen/index.ts';
 import type { Ir } from '../../src/ir/types.ts';
 import { ROOT, helloIr } from './helpers.ts';
 import { navIr } from './windows-nav-app.ts';
+import { flagsIr } from './native/flags-ir.ts';
+import { fieldsIr } from './native/fields-ir.ts';
 import { tableTrees } from './windows-table-trees.ts';
 
 const compiler = process.platform === 'win32' ? undefined : ['clang++', 'g++'].find((name) => spawnSync(name, ['--version']).status === 0);
@@ -60,5 +62,25 @@ describe('given an app, when its Windows project is generated', () => {
     const text = ir.root.children[0];
     ir.root.children.push(...Array.from({ length: 50 }, (_, i) => ({ ...text, id: `more${i}` })));
     assert.match(String(files(ir).get('ui_windows.cpp')), /lay_out\(window/);
+  });
+});
+
+describe('given a large window, when its Windows source is generated', () => {
+  const source = (ir: Ir, file = 'ui_windows.cpp') => String(generateProject(ir, 'windows', { windowsTables: true }).get(file));
+
+  it('then the controls are made, shown as they are and kept by loops over tables', () => {
+    const code = source(flagsIr());
+    assert.match(code, /make_controls\(window, h, rows, 6, texts, 6, 100\);/);
+    assert.match(code, /for \(const Shows& check : checks\) SendMessageW/);
+    assert.match(code, /load_flags_of\(kValues, L"veryBig\\0" L"kept\\0", kPlain, 2, g_flags\);/);
+    assert.match(code, /load_choices_of\(kValues, L"size\\0" L"small\\0" L"size\\0" L"big\\0", kChosen, 2, choose_flag\);/);
+    assert.match(code, /void toggled\(int id\)/);
+    assert.doesNotMatch(code, /case 100: if \(HIWORD|keep_flag\(kValues, L"/);
+  });
+
+  it('then number fields are one table', () => {
+    const code = source(fieldsIr());
+    assert.match(code, /constexpr Shows kFields\[\] = \{/);
+    assert.match(code, /keep_numbers_of\(kValues, L"port\\0", kNumbered, 1, g_number\);/);
   });
 });

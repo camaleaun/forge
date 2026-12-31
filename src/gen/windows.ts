@@ -287,6 +287,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const stepped = steps.length > 0;
   const second = of?.name;
   const shared = of !== undefined && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  const tabled = tables ?? (screens || second !== undefined || controls.length >= TABLE_AT);
   const toggles = controls.filter(isToggle);
   const rows = controls.filter(isRow);
   const showing = shows(ir.root);
@@ -305,7 +306,6 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
 
   const context = { rtl, font: (widget: Widget) => app.font(widget), flags: (widget: Widget) => app.textFlags(widget), iconOnly: (widget: Widget) => app.iconOnly(widget), words: (widget: Widget) => app.knownText(widget) };
-  const tabled = tables ?? (screens || second !== undefined || controls.length >= TABLE_AT);
   const table = tabled ? tableLayout(app.root, context) : undefined;
   const layout = new Layout(context);
   const body = table ?? layout.window(app.root, 'area.right', 'area.bottom');
@@ -403,7 +403,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
   // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
   const flagged = drafting || usesFlags(controls, app.widgets);
-  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, drafting, shared, idOf }) : undefined;
+  const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
     if (drafting) globals.push('std::string g_before, g_picked;  // the language when the window opened, and the one chosen in it', 'void sync_flags();');
@@ -445,7 +445,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     return [widget.node.content, widget.node.count].flatMap((value, part) => (follows(value, id) ? [`put_row(h[${widget.control}], text_${id}, ${part === 1});`] : []));
   };
   if (translated) {
-    functions.push(...refresh(app, words, drafting));
+    functions.push(...refresh(app, words, drafting, tabled));
     functions.push(app.states.length > 0
       ? fn('void set_state(StateId id, const Text& text)', ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();'])
       : 'void set_state(StateId, const Text&) {}\n');
@@ -535,7 +535,14 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const create: string[] = [];
   const styles = controls.map((widget) => app.controlStyle(widget));
   const firstText = (widget: Widget): string => isRow(widget) ? wide(app.rowText(widget)) : app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || widget.node.kind === 'input' || isToggle(widget) ? app.initialText(widget) : '');
-  if (controls.length > 4) {
+  if (tabled) {
+    const classes: Record<string, string> = { 'L"BUTTON"': 'kButtonClass', 'L"STATIC"': 'kStaticClass', 'L"EDIT"': 'kEditClass', 'L"COMBOBOX"': 'kComboClass', PROGRESS_CLASSW: 'kProgressClass' };
+    const texts = controls.map((widget, i) => [i, firstText(widget)] as const).filter(([, text]) => text !== 'L""');
+    create.push(`static constexpr ControlRow rows[] = {${styles.map(({ type, style }) => `{${style}, ${classes[type]}}`).join(', ')}};`);
+    // A text that a state holds is not a constant.
+    if (texts.length > 0) create.push(`${texts.every(([, text]) => text.startsWith('L"')) ? 'static constexpr' : 'const'} ControlText texts[] = {${texts.map(([i, text]) => `{${i}, ${text}}`).join(', ')}};`);
+    create.push(`make_controls(window, h, rows, ${controls.length}, ${texts.length > 0 ? `texts, ${texts.length}` : 'nullptr, 0'}, ${FIRST_ID});`);
+  } else if (controls.length > 4) {
     create.push(
       'static const struct { const wchar_t* type; const wchar_t* text; DWORD style; } rows[] = {',
       ...controls.map((widget, i) => `  {${styles[i].type}, ${firstText(widget)}, ${styles[i].style}},`),
@@ -579,10 +586,22 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- painting ---
   if (hasPainting) {
     const paint: string[] = [`fill(dc, area, ${WINDOW_COLOR});`];
+    // A run of backgrounds that are always painted is a table: the order stays, as one box covers another.
+    let run: { box: number; color: string; radius: string }[] = [];
+    let runs = 0;
+    const flush = (): void => {
+      if (run.length >= 4) {
+        const colors = [...new Set(run.map((fill) => fill.color))];
+        paint.push(`const COLORREF colors_${runs}[] = {${colors.join(', ')}};`, `static constexpr BoxFill fills_${runs}[] = {${run.map((fill) => `{${fill.box}, ${colors.indexOf(fill.color)}, ${/\d+(?=\)?$)/.exec(fill.radius)![0]}}`).join(', ')}};`, `fill_boxes(dc, boxes, fills_${runs}, ${run.length}, colors_${runs}, S);`);
+        ++runs;
+      } else paint.push(...run.map((fill) => `fill_round(dc, boxes[${fill.box}], ${fill.color}, ${fill.radius});`));
+      run = [];
+    };
     for (const widget of boxes) {
       const { node } = widget;
       const box = `boxes[${widget.painted}]`;
       if (node.kind === 'icon') {
+        flush();
         const under = app.behind(widget.parent);
         const current = sometimes(node, 'color') ? colored(node, 'color', under, TEXT_COLOR) : TEXT_COLOR;
         paint.push(`draw_icon(dc, ${box}, forge_icons::icon_${node.icon}, opaque(${current}));`);
@@ -590,8 +609,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       }
       const call = `fill_round(dc, ${box}, ${app.behind(widget)}, ${radiusOf(node)});`;
       const shows = node.paint.background !== undefined ? 'true' : (node.variants ?? []).filter((variant) => variant.set.background !== undefined).map((variant) => `(${condition(variant.query)})`).join(' || ');
-      paint.push(shows === 'true' ? call : `if (${shows}) ${call}`);
+      if (tabled && shows === 'true') run.push({ box: widget.painted!, color: app.behind(widget), radius: radiusOf(node) });
+      else {
+        flush();
+        paint.push(shows === 'true' ? call : `if (${shows}) ${call}`);
+      }
     }
+    flush();
     functions.push(fn('void paint(HDC dc, const RECT& area)', paint));
   }
 
@@ -661,6 +685,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       commands.push(...inner);
     }
   }
+  commands.unshift(...(states?.commands ?? []));
   if (commands.length > 0) when('WM_COMMAND', [...commands, 'return 0;']);
   // A dropdown keeps the height given to it only from the second layout after its font changes (another scale).
   if (sized || dropdowns > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
@@ -684,13 +709,18 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const texts = controls.some((widget) => widget.node.kind === 'text');
   if (coloredControls.length > 0) {
     colorsOfControls.push(`COLORREF text = ${TEXT_COLOR}, behind = ${WINDOW_COLOR};`, 'switch (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))) {');
+    const alike = new Map<string, string[]>();
     for (const widget of coloredControls) {
       const behind = app.behind(widget);
-      colorsOfControls.push(`  case ${idOf(widget)}:`);
-      if (behind !== WINDOW_COLOR) colorsOfControls.push(`    behind = ${behind};`);
-      if (sometimes(widget.node, 'color')) colorsOfControls.push(`    text = ${colored(widget.node, 'color', 'behind', TEXT_COLOR)};`);
-      colorsOfControls.push('    break;');
+      const body = [
+        ...(behind !== WINDOW_COLOR ? [`    behind = ${behind};`] : []),
+        ...(sometimes(widget.node, 'color') ? [`    text = ${colored(widget.node, 'color', 'behind', TEXT_COLOR)};`] : []),
+        '    break;',
+      ].join('\n');
+      const key = tabled ? body : `${body}\n${widget.control}`;
+      alike.set(key, [...(alike.get(key) ?? []), `  case ${idOf(widget)}:`]);
     }
+    for (const [key, ids] of alike) colorsOfControls.push(...ids, ...key.split('\n').filter((line) => !/^\d+$/.test(line)));
     colorsOfControls.push('}', 'return control_colors(wparam, text, behind);');
     scoped(dark || backed ? 'WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN' : 'WM_CTLCOLORSTATIC', colorsOfControls);
   } else if (dark || hasPainting) {
@@ -809,7 +839,9 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (translated) {
     // A cached language pack is applied before the window shows, so there is no flash of English.
     run.push(...(second ? ['add_refresh_hook(refresh_all);'] : ['set_refresh_hook(refresh_all);', 'start_gui_language();']));
-    for (const state of ir.states) run.push(`g_states[static_cast<std::size_t>(StateId::${state.id})] = ${textExpr(ir, state.initial)};`);
+    if (tabled && ir.states.length > 4 && ir.states.every((state) => state.initial.kind === 'literal')) {
+      run.push(`static constexpr const char* kStates[] = {${ir.states.map((state) => cppString(textOf(state.initial))).join(', ')}};`, `for (int i = 0; i < ${ir.states.length}; ++i) g_states[i] = Text(kStates[i]);`);
+    } else for (const state of ir.states) run.push(`g_states[static_cast<std::size_t>(StateId::${state.id})] = ${textExpr(ir, state.initial)};`);
     run.push('refresh_all();');
   }
   run.push(
@@ -878,7 +910,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
-${table ? '#include "win_layout.hpp"\n' : ''}
+${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 
@@ -927,9 +959,15 @@ export function shownAtTimes(controls: readonly Widget[]): string[] {
 
 // In an app with language packs: refresh_all() renders every text again (before the window shows, when a state changes
 // and when the language changes), and what the dropdown and the menu choose.
-function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false): string[] {
+function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false, tabled = false): string[] {
   const { ir, i18n, controls, menu, rtl, steps } = app;
   const out: string[] = [];
+  const parts = (value: TextValue): { message: string; count: number; args: string[] } | undefined => {
+    if (value.kind === 'literal') return undefined;
+    const found = /^Text::msg\((\d+)(?:, (\d+)(?:, \{(.*)\})?)?\)$/.exec(textExpr(ir, value));
+    const args = (value.kind === 'message' ? value.args ?? [] : []).map((arg) => cppString(String(arg)));
+    return found && args.length <= 2 ? { message: found[1], count: Number(found[2] ?? 0), args } : undefined;
+  };
   const selects = controls.filter((widget) => widget.node.languages !== undefined);
   const choices = languageChoices(i18n);
   const hasOffline = menu || selects.length > 0;
@@ -952,12 +990,29 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   };
   // Many texts that are only a message are a table and one loop.
   const plain: [Widget, string][] = [];
+  // In a large window the rows and the states are in it too: {control, message or state, how it is shown}.
+  const shownBy: string[] = [];
+  // And the messages with arguments, each with up to two.
+  const formatted: string[] = [];
+  const entry = (widget: Widget, value: TextValue, row: boolean, count: boolean): boolean => {
+    if (!tabled || value.kind === 'literal') return false;
+    const state = value.kind === 'state' ? value.state : undefined;
+    const id = state === undefined ? /^Text::msg\((\d+)\)$/.exec(textExpr(ir, value))?.[1] : `static_cast<unsigned short>(StateId::${state})`;
+    if (id === undefined) {
+      const filled = row || value.kind !== 'message' ? undefined : parts(value);
+      if (filled) formatted.push(`{${widget.control}, ${filled.message}, ${app.marks(widget)}, ${filled.count}, {${filled.args.join(', ') || 'nullptr'}}}`);
+      return filled !== undefined;
+    }
+    const how = [!count && app.marks(widget) ? 'kMarked' : '', row ? 'kInRow' : '', count ? 'kCount' : '', state !== undefined ? 'kState' : ''].filter(Boolean).join(' | ') || '0';
+    shownBy.push(`{${widget.control}, ${id}, ${how}}`);
+    return true;
+  };
   for (const widget of controls) {
     const { content, count } = widget.node;
     if (isRow(widget)) {
       // The text and the count are rendered apart, each into its part of the row.
       [content, count].forEach((value, part) => {
-        if (value === undefined || value.kind === 'literal') return;
+        if (value === undefined || value.kind === 'literal' || entry(widget, value, true, part === 1)) return;
         const marked = part === 0 && app.marks(widget);
         const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[static_cast<std::size_t>(StateId::${value.state})]).c_str()` : words(value, marked);
         lines.push(`changed |= put_row(h[${widget.control}], ${text}, ${part === 1});`);
@@ -965,6 +1020,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       continue;
     }
     if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
+    if (entry(widget, content, false, false)) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
@@ -985,13 +1041,76 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
     );
   }
   for (const widget of controls) {
-    if (widget.node.kind === 'input' && widget.node.value !== undefined && !widget.gone) lines.push(`changed |= put_text(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
+    if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone) continue;
+    if (tabled) shownBy.push(`{${widget.control}, static_cast<unsigned short>(StateId::${widget.node.value}), kState}`);
+    else lines.push(`changed |= put_text(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
+  }
+  if (shownBy.length > 0) {
+    const marks = shownBy.some((line) => line.includes('kMarked'));
+    const states = shownBy.some((line) => line.includes('kState'));
+    const rows = shownBy.some((line) => line.includes('kInRow'));
+    const counts = shownBy.some((line) => line.includes('kCount'));
+    lines.push(
+      `enum : unsigned char { ${[marks && 'kMarked = 1', rows && 'kInRow = 2', counts && 'kCount = 4', states && 'kState = 8'].filter(Boolean).join(', ') || 'kPlainText = 0'} };`,
+      `static constexpr struct { unsigned short control, message; unsigned char how; } shown_texts[] = {${shownBy.join(', ')}};`,
+      'for (const auto& item : shown_texts) {',
+      `  const Text message = ${states ? 'item.how & kState ? g_states[item.message] : Text::msg(item.message)' : 'Text::msg(item.message)'};`,
+      `  const auto shown = ${marks ? 'item.how & kMarked ? render_marked(message) : render(message)' : 'render(message)'};`,
+      ...(rows ? [`  if (item.how & kInRow) changed |= put_row(h[item.control], shown.c_str(), ${counts ? '(item.how & kCount) != 0' : 'false'});`, '  else changed |= put_text(h[item.control], shown.c_str());'] : ['  changed |= put_text(h[item.control], shown.c_str());']),
+      '}',
+    );
+  }
+  if (formatted.length > 0) {
+    lines.push(
+      `static constexpr struct { unsigned short control, message; bool marked; long count; const char* args[2]; } filled_texts[] = {${formatted.join(', ')}};`,
+      'for (const auto& item : filled_texts) {',
+      '  const Text message = filled(item.message, item.count, item.args);',
+      '  changed |= put_text(h[item.control], (item.marked ? render_marked(message) : render(message)).c_str());',
+      '}',
+    );
   }
   // The values of a list, in the language in use; then the chosen one again.
-  for (const widget of controls) {
-    const { name, control, node, gone } = widget;
-    if (!node.options || gone) continue;
-    const count = node.options.length;
+  const listed = controls.filter((widget) => widget.node.options !== undefined && !widget.gone);
+  // Of all the lists, one after the other: {message or -1, the text of a literal or the argument of the message, count}.
+  const values: string[] = [];
+  const lists: string[] = [];
+  const written = listed.filter((widget) => {
+    const found = !tabled ? [undefined] : widget.node.options!.map((option) => {
+      if (option.text.kind === 'literal') return `{-1, ${cppString(option.text.value)}, 0}`;
+      const filled = option.text.kind === 'message' ? parts(option.text) : undefined;
+      return filled && filled.args.length <= 1 ? `{${filled.message}, ${filled.args[0] ?? 'nullptr'}, ${filled.count}}` : undefined;
+    });
+    if (found.some((value) => value === undefined)) return true;
+    lists.push(`{${widget.control}, ${widget.node.options!.length}, of_${widget.name}}`);
+    values.push(...(found as string[]));
+    return false;
+  });
+  if (lists.length > 0) {
+    lines.push(
+      `static constexpr struct { short message; const char* text; long count; } values[] = {${values.join(', ')}};`,
+      `static constexpr struct { unsigned short control, count; const unsigned short* of; } lists[] = {${lists.join(', ')}};`,
+      'for (int at = 0; const auto& list : lists) {',
+      '  std::vector<std::string> names;',
+      '  std::vector<const char*> shown;',
+      '  for (int i = 0; i < list.count; ++i, ++at) {',
+      '    const char* const args[2] = {values[at].text, nullptr};',
+      '    names.push_back(values[at].message < 0 ? std::string(values[at].text) : render(filled(values[at].message, values[at].count, args)));',
+      '  }',
+      '  for (const std::string& name : names) shown.push_back(name.c_str());',
+      '  changed |= set_choices(h[list.control], shown.data(), list.count, 0);',
+      '  show_option(h[list.control], g_flags, list.of, list.count);',
+      '}',
+    );
+  }
+  if (lists.length > 0 || formatted.length > 0) out.push(fn('Text filled(int message, long count, const char* const (&args)[2])', [
+    'std::vector<std::string> list;',
+    'for (const char* arg : args)',
+    '  if (arg) list.emplace_back(arg);',
+    'return Text::msg(message, count, list);',
+  ]));
+  for (const widget of written) {
+    const { name, control, node } = widget;
+    const count = node.options!.length;
     lines.push(
       '{',
       `  const std::string names[] = {${node.options.map((option) => (option.text.kind === 'literal' ? cppString(option.text.value) : `render(${textExpr(ir, option.text)})`)).join(', ')}};`,

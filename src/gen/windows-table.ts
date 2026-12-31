@@ -57,7 +57,7 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
       node.grow ? 'kGrow' : '',
       isWrapLeaf(widget) || wrapsInside(widget) ? 'kWraps' : '',
       textual && kind !== 'kGroup' && context.flags(widget) !== 'DT_NOPREFIX' ? 'kMarks' : '',
-      kind === 'kRow' && node.icon !== undefined ? 'kRowIcon' : '',
+      kind === 'kRow' && node.icon !== undefined ? 'kWithIcon' : '',
       // The button that stands for an associate box sits where the box would: as wide as its text.
       node.kind === 'button' && node.handler === 'choose-default' ? 'kKeepWidth' : '',
     ].filter(Boolean).join(' | ') || '0';
@@ -71,11 +71,11 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
   if (!fits || paddings.length > 256 || conditions.length > 256 || nodes.length > 0xffff) return undefined;
   return [
     'using namespace forge::win::nodes;',
-    `static constexpr Node nodes[] = {\n${nodes.map((node) => `    ${node},`).join('\n')}\n  };`,
+    `static constexpr Node tree[] = {\n${nodes.map((node) => `    ${node},`).join('\n')}\n  };`,
     `static constexpr short paddings[][4] = {${paddings.join(', ')}};`,
     `static SIZE kept[${nodes.length}];`,
     `const bool shown[] = {${conditions.join(', ')}};`,
-    `const Window window{nodes, paddings, kept, h, ${fonts ? 'fonts' : 'nullptr'}, ${boxes ? 'boxes' : 'nullptr'}, shown, S, g_dpi, ${context.rtl ? 'g_rtl' : 'false'}, area.right};`,
+    `const Window window{tree, paddings, kept, h, ${fonts ? 'fonts' : 'nullptr'}, ${boxes ? 'boxes' : 'nullptr'}, shown, S, g_dpi, ${context.rtl ? 'g_rtl' : 'false'}, area.right};`,
     `lay_out(window, ${nodes.length}, area.right, area.bottom);`,
   ];
 }

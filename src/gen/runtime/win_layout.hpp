@@ -12,7 +12,7 @@ enum : unsigned char {
   kGrow = 2,        // takes a share of the free space
   kWraps = 4,       // holds a text that wraps, or is one: measured for the width there is
   kMarks = 8,       // its text marks a shortcut letter
-  kRowIcon = 16,    // a row with an icon
+  kWithIcon = 16,    // a row with an icon
   kKeepWidth = 32,  // as wide as it asks in a box that stretches
 };
 constexpr short kUnset = -32768;  // no width or height of its own
@@ -109,7 +109,7 @@ FORGE_ONCE SIZE content_size(const Window& window, int i) {
 #ifdef FORGE_ICONS
     case kIconButton: return icon_button_size(words(window, node), window.dpi);
 #endif
-    case kRow: return row_size(window.h[node.control], window.fonts[node.font], text_flags(node), (node.flags & kRowIcon) != 0, window.dpi);
+    case kRow: return row_size(window.h[node.control], window.fonts[node.font], text_flags(node), (node.flags & kWithIcon) != 0, window.dpi);
     case kToggle: {
       const SIZE text = words(window, node);
       return {text.cx + scale(20), larger(text.cy, scale(17))};

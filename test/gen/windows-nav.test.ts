@@ -62,7 +62,7 @@ describe('given a list of a choice', () => {
 describe('given a list in a window that keeps its changes', () => {
   it('when the choice is saved, then picking another value waits for saving', async () => {
     const code = generateProject(await prefsIr(), 'windows').get('ui_window_prefs.cpp') as string;
-    assert.match(code, /bool differs\(\) \{\n  return [^\n]*g_base/);
+    assert.match(code, /bool differs\(\) \{\n  for \(const unsigned short i : kHeld\)\n    if \(g_flags\[i\] != g_base\[i\]\) return true;/);
     assert.match(code, /CBN_SELCHANGE/);
     assert.match(code, /show_option\(h\[0\], g_flags, of_select_/);
   });
