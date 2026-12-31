@@ -71,6 +71,7 @@ describe('given setup screens for an installation that is already there', () => 
     assert.match(await errorsOf(`${first}<step id="u" for="upgrade"><text>x</text></step>`), /<step> for must be "update", "same", "older" or "remove"/);
     assert.match(await errorsOf(`${first}<step id="u" for="update"><text>x</text></step><step id="v" for="update"><text>x</text></step>`), /only one <step for="update">/);
     assert.match(await errorsOf('<step id="u" for="update"><text>x</text></step>'), /needs a <step> without for/);
+    assert.match(await errorsOf('<step id="u" for="update"><text>x</text></step><step id="w"><text>x</text></step>'), /needs a <step> without for/, 'the first step is where macOS, Linux and a first installation start');
   });
   it('when next or back would go into another of those screens, then the build fails', async () => {
     assert.match(await errorsOf('<step id="a"><button onClick={next}>n</button></step><step id="u" for="update"><text>x</text></step>'), /next\(\) and back\(\) stay among steps with the same for/);

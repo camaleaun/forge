@@ -744,7 +744,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
         if (to && to.for !== step.for) at(step.loc, 'next() and back() stay among steps with the same for: use goTo()');
       }
     }
-    if (steps.length > 0 && steps.every((step) => step.for)) at(screens.loc, 'the setup needs a <step> without for: the one of the first installation');
+    if (steps[0]?.for) at(screens.loc, 'the setup needs a <step> without for first: the one of the first installation');
   }
 
   const barsIn = (node: Node): Node[] => [...(node.kind === 'menubar' ? [node] : []), ...node.children.flatMap(barsIn)];
