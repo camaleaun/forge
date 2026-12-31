@@ -202,6 +202,8 @@ const size = choice('small');
 <checkbox checked={state(false)} enabled={is(size, 'big')}>{__('&Very big')}</checkbox>
 ```
 
+`visible={…}` shows a `<view>`, `<text>`, `<button>`, `<checkbox>`, `<radio>`, `<input>` or `<group>` only while its state is on; hidden, it takes no room. It takes the same states as `enabled`.
+
 ## More windows
 
 `export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out; Windows builds refuse a second window for now. The preview shows one with `?window=preferences`.

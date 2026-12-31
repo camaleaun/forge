@@ -226,12 +226,15 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (props[flag] !== true) at(loc, `${flag} is a bare attribute`);
       else node[flag] = true;
     }
-    for (const name of ['checked', 'enabled'] as const) {
+    for (const name of ['checked', 'enabled', 'visible'] as const) {
       const value = props[name];
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
       else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group') at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>');
+      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind)) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>');
+      else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
+      else if (name === 'visible') node.visibleBy = value.id;
       else if (name === 'checked') node.checked = value.id;
       else node.enabledBy = value.id;
     }
@@ -411,7 +414,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   openFrom(root);
   if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
 
-  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.children.some(usesFlags);
+  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.visibleBy !== undefined || node.children.some(usesFlags);
   if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFlags) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
 
   const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);

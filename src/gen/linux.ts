@@ -1,4 +1,4 @@
-import { choiceTable, hasChoices } from './choices.ts';
+import { choiceTable, hasChoices, shows } from './choices.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 import { mimeTypes } from './opens.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
@@ -221,6 +221,7 @@ class Emitter {
   attach(node: LayoutNode, v: string, parent: LayoutNode, holder: string, first: boolean): void {
     const cross = parent.horizontal ? 'valign' : 'halign';
     const main = parent.horizontal ? 'h' : 'v';
+    if (node.visibleBy !== undefined) this.emit(`g_visible.push_back({${v}, ${flagIndex(this.ir, node.visibleBy)}});`);
     const crossAlign = parent.align === 'stretch' && node.stretchInset === undefined ? 'start' : parent.align;
     this.emit(`gtk_widget_set_${cross}(${v}, ${ALIGN_NAME[crossAlign]});`);
     if (node.width !== undefined || node.height !== undefined) {
@@ -816,12 +817,12 @@ ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating <
 
 `;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
-std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled;
+std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
 
 ${choiceTable(ir)}void sync_flags() {
   for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
-}
+${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}}
 
 ${stored}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags
   const bool active = gtk_check_button_get_active(box);

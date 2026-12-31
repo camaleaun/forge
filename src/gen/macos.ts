@@ -1,4 +1,4 @@
-import { choiceNumber, choiceNumbers, choiceTable } from './choices.ts';
+import { choiceNumber, choiceNumbers, choiceTable, shows } from './choices.ts';
 import type { Ir, Node } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
@@ -280,6 +280,7 @@ class Emitter {
   // Adds `node` to `parent`, then emits the constraints that need the shared hierarchy.
   attach(node: LayoutNode, v: string, parent: LayoutNode, p: string): void {
     const axis = { horizontal: parent.horizontal };
+    if (node.visibleBy !== undefined) this.emit(`g_visible.push_back({${v}, ${flagIndex(this.ir, node.visibleBy)}});`);
     if (distribution(parent) === 'GravityAreas') this.emit(`[${p} addView:${v} inGravity:${gravity(parent)}];`);
     else this.emit(`[${p} addArrangedSubview:${v}];`);
     const side = (i: number) => paddingSide(parent, i, this.rtl);
@@ -530,11 +531,11 @@ function withFlags(source: string, ir: Ir): string {
 bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
-
+${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
 ${choiceTable(ir)}void sync_flags() {
   for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-}
+${shows(ir.root) ? '  for (const auto& view : g_visible) [view.first setHidden:!g_flags[view.second]];\n' : ''}}
 
 }  // namespace
 

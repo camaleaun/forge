@@ -53,6 +53,8 @@ export type Node = {
   checked?: string;
   // enabled={…} on a button or checkbox: usable only while that flag is on.
   enabledBy?: string;
+  // visible={…}: shown only while that flag is on.
+  visibleBy?: string;
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;

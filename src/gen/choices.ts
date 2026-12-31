@@ -1,6 +1,9 @@
 // The <radio> of a choice share one value: which flags belong together, and turning one on alone.
 import type { Ir } from '../ir/types.ts';
 
+// Whether anything in a window is visible={…}.
+export const shows = (node: Ir['root']): boolean => node.visibleBy !== undefined || node.children.some(shows);
+
 export const hasChoices = (ir: Ir): boolean => ir.flags?.some((flag) => flag.choice !== undefined) === true;
 
 const groupsOf = (ir: Ir): string[] => [...new Set((ir.flags ?? []).flatMap((flag) => (flag.choice ? [flag.choice.group] : [])))];

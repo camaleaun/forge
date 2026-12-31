@@ -141,7 +141,7 @@ function enabledBy(ir: Ir, node: Node): string {
 function renderNode(node: Node, page: Page, hiddenStep = false): string {
   const { ir, texts, languages } = page;
   // The preview downloads nothing, so what shows only after a failure stays hidden.
-  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.when ? ` data-${node.when} hidden` : '');
+  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.visibleBy === undefined ? '' : ` data-visible="${esc(node.visibleBy)}"${ir.flags!.find((flag) => flag.id === node.visibleBy)!.initial ? '' : ' hidden'}`) + (node.when ? ` data-${node.when} hidden` : '');
   let text = '';
   let bound = '';
   if (node.content && node.content.kind !== 'state') {
@@ -218,7 +218,7 @@ progress[hidden]{display:none}
 button[data-icon-button]{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 svg{flex-shrink:0}
 button[data-primary]{outline:2px solid #0a84ff;outline-offset:-1px}
-[data-step][hidden]{display:none!important}
+[data-step][hidden]{display:none!important}\n[data-visible][hidden]{display:none!important}
 [data-language-failed][hidden]{display:none!important}
 [data-language-downloading][hidden]{display:none!important}
 #forge-notice{padding:8px 16px;font-size:13px;background:#fff3cd;color:#533f03}
@@ -364,6 +364,8 @@ on('[data-command]','data-handler',true);
 function follow(id,on){
   var enabled=all('[data-enabled="'+id+'"]');
   for(var k=0;k<enabled.length;k++)enabled[k].disabled=!on;
+  var visible=all('[data-visible="'+id+'"]');
+  for(var v=0;v<visible.length;v++)visible[v].hidden=!on;
 }
 // A box changes its state: the other boxes of that state and what it enables follow.
 function flags(){

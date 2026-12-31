@@ -55,6 +55,7 @@ export type LayoutNode = {
   paint: Paint;
   checked?: string;
   enabledBy?: string;
+  visibleBy?: string;
   content?: Binding;      // text and button content
   handler?: string;       // button click handler
   languages?: [string, string][]; // select: [tag, endonym] choices
@@ -200,6 +201,7 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.content !== undefined) result.content = node.content;
   if (node.checked !== undefined) result.checked = node.checked;
   if (node.enabledBy !== undefined) result.enabledBy = node.enabledBy;
+  if (node.visibleBy !== undefined) result.visibleBy = node.visibleBy;
   if (node.icon !== undefined) result.icon = node.icon;
   // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
   if (kind === 'icon') {
