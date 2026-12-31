@@ -697,7 +697,8 @@ describe('given generated Windows apps', { skip }, () => {
           else for (const step of steps) if (step.length) dumps.push(await app.drive(...step, 'wait', '150', 'dump'));
           app.stop();
           await app.exit;
-          return dumps;
+          // Where the keyboard is depends on which window Windows brought to the front.
+          return dumps.map((dump) => dump.map((line) => line.replace('+focus', '')));
         }));
         assert.deepEqual(table, written, `${name} at ${dpi}`);
       }
