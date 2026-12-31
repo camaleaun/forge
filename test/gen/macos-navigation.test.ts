@@ -137,6 +137,14 @@ describe('given rows', () => {
     assert.doesNotMatch(code, /\[_count intrinsicContentSize\]/);
     assert.match(code, /\[\[self cell\] setAccessibilityTitle:/);
   });
+  it('when a row is off, then its drawing is dimmed once, like its title', async () => {
+    const code = await source('ui_window_prefs.mm');
+    const drawing = code.indexOf('[_icon(ink) drawInRect:');
+    assert.ok(drawing > 0 && code.indexOf('CGContextSetAlpha(') > drawing);
+  });
+  it('when the direction of the window changes, then the count changes sides', async () => {
+    assert.match(await source('ui_window_prefs.mm'), /- \(void\)setUserInterfaceLayoutDirection:[\s\S]*?\[self setNeedsLayout:YES\];/);
+  });
   it('when an app has no rows, then it carries nothing for them', async () => {
     const plain = generateProject(await project(`const size = choice('a');
 export default function App() { return (<window title="P"><radio group={size} value="a">A</radio></window>); }

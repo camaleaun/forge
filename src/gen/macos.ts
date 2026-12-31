@@ -109,6 +109,11 @@ const rowClasses = (name: string): string => {
   [_count setAlphaValue:enabled ? 1 : 0.5];
   [self setNeedsDisplay:YES];
 }
+- (void)setUserInterfaceLayoutDirection:(NSUserInterfaceLayoutDirection)direction {
+  [super setUserInterfaceLayoutDirection:direction];
+  [self setNeedsLayout:YES];
+  [self setNeedsDisplay:YES];
+}
 - (void)setCount:(NSTextField*)count {
   _count = count;
   [count setTranslatesAutoresizingMaskIntoConstraints:YES];
@@ -144,7 +149,6 @@ const rowClasses = (name: string): string => {
   NSColor* ink = _ink ?: [NSColor labelColor];
   CGFloat start = 8;
   CGContextSaveGState([[NSGraphicsContext currentContext] CGContext]);
-  CGContextSetAlpha([[NSGraphicsContext currentContext] CGContext], alpha);
   if (_icon) {
     [_icon(ink) drawInRect:NSMakeRect(rtl ? NSWidth(bounds) - start - 16 : start, floor((NSHeight(bounds) - 16) / 2), 16, 16)
                   fromRect:NSZeroRect
@@ -154,6 +158,7 @@ const rowClasses = (name: string): string => {
                      hints:nil];
     start += 22;
   }
+  CGContextSetAlpha([[NSGraphicsContext currentContext] CGContext], alpha);  // the drawing above takes its own
   NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
   [style setLineBreakMode:NSLineBreakByTruncatingTail];
   [style setBaseWritingDirection:rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight];
