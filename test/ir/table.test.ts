@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { layoutOf, TABLE_HEIGHT, TABLE_WIDTH } from '../../src/gen/layout.ts';
 import { tableFlags } from '../../src/gen/choices.ts';
+import { asLinuxWindow, asMacWindow } from '../../src/gen/extra-windows.ts';
 import { app, nodesOf, tryApp } from './menu-app.ts';
 
 const APP = `const torrent = choice('none');
@@ -66,6 +67,15 @@ describe('given a table', () => {
 export default function App() { return (<window title="M"><table group={t}><column width={1}>N</column><row value="b" cells={['x']} /></table></window>); }
 `);
     assert.equal(ir.root.children[0].table!.picked, 'b');
+  });
+
+  it('when a closed window comes back, then its tables are put back as they started', async () => {
+    const ir = await app(APP);
+    const source = 'int forge_app::run_ui(int, char**) {\n  return 0;\n}\n';
+    for (const [make, flavor] of [[asMacWindow, 'mac'], [asLinuxWindow, 'linux']] as const) {
+      assert.match(make(source, ir, 'w'), /reset_tables\(\);\n +sync_flags\(\);/, flavor);
+      assert.doesNotMatch(make(source, { ...ir, root: ir.root.children[3] }, 'w'), /reset_tables/, flavor);
+    }
   });
 
   const COLUMN = '<column width={10}>N</column>';

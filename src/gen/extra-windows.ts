@@ -51,8 +51,9 @@ export function savedTexts(ir: Ir, root: Node): Ir['states'] {
 // Each window keeps its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
 // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
 // Stored texts, for a generator that has 'saved-text': `std::string g_text[K]`, numbered as savedTexts() lists them,
-// holds what each field holds (updated as it is typed, followed by sync_flags()); load_flags() and save_flags() read
-// and write it, and sync_flags() puts it in the fields.
+// holds what each field holds. load_flags() and save_flags() read and write it; sync_flags() puts it in the fields,
+// writing only one whose text differs (or the caret jumps). Typing, set_state and the file dialogs update it and then
+// call exactly "sync_flags();\n  save_flags();", which is rewritten here (and in a second window held until saved).
 function sharingSaved(source: string, ir: Ir, flavor: 'macos' | 'linux', drafting: boolean): string {
   const flags = ir.flags ?? [];
   const n = flags.length;
@@ -155,13 +156,15 @@ export function withWindowMembers(source: string, ir: Ir, flavor: 'macos' | 'lin
       .replace(/^( +)choose_language\((?!g_before\))(.*)\);$/gm, (_, indent: string, value: string) => `${indent}g_picked = ${value};\n${indent}choose_language(g_picked);\n${indent}sync_flags();`)
       .replace(/save_and_tell\(\);(?= \}\n|\n  \})/, 'save_and_tell();\n    g_before = g_picked;');
   }
+  // Another window that stores something calls the hooks, whether or not this one has anything stored.
+  const stored = [...(ir.flags ?? []), ...ir.states].some((made) => made.save !== undefined);
+  if (own === undefined && stored) out = out.replace('int forge_app::run_ui(', `${SAVED_HOOKS}int forge_app::run_ui(`);
   if (!saves(ir)) return out;
   out = sharingSaved(out, ir, flavor, own !== undefined);
   if (checked) {
     const at = out.indexOf('\nvoid save_and_tell() {');
     out = `${out.slice(0, at)}\nbool wrong_number() {\n  for (const auto& field : g_number_fields) {\n    if (g_flags[field.second]) return true;\n  }\n  return false;\n}\n${out.slice(at)}`;
   }
-  if (own === undefined) out = out.replace('int forge_app::run_ui(', `${SAVED_HOOKS}int forge_app::run_ui(`);
   return out;
 }
 
@@ -173,11 +176,13 @@ export function endingWithMain(source: string, ir: Ir, flavor: 'macos' | 'linux'
     : source.replace('  gtk_window_present(GTK_WINDOW(window));\n}', '  g_signal_connect(window, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer) { g_application_quit(g_application_get_default()); }), nullptr);\n  gtk_window_present(GTK_WINDOW(window));\n}');
 }
 
-// What is read again when a window that was closed comes back: the changes it did not save are gone.
+// What is read again when a window that was closed comes back: the changes it did not save are gone. A generator that
+// has 'table' defines reset_tables(), which selects in each table the row of `picked`, or none.
 function reload(ir: Ir, indent: string): string {
   const starts = (ir.flags ?? []).flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]);
   const texts = savedTexts(ir, ir.root).map((state, i) => `g_text[${i}] = ${cppString(textOf(state.initial))};`);
-  return [...starts, ...texts, saves(ir) && 'load_flags();', saves(ir) && 'keep_base();', (ir.flags || texts.length > 0) && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
+  const tables = nodesOf(ir.root).some((node) => node.table?.group !== undefined);
+  return [...starts, ...texts, saves(ir) && 'load_flags();', saves(ir) && 'keep_base();', tables && 'reset_tables();', (ir.flags || texts.length > 0) && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
 }
 
 const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags();\n  save_and_tell();', 'sync_flags();');

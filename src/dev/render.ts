@@ -198,6 +198,7 @@ function renderTable(node: Node, attrs: string, style: string, page: Page): stri
     const value = group === undefined ? '' : ` data-pick="${esc(group)}" data-value="${esc(row.value!)}"`;
     const selected = group !== undefined && row.value === picked;
     const cells = row.cells.map((cell, i) => `<td${msgKey(cell, page.texts)}${align(i)}>${esc(shown(cell))}</td>`).join('');
+    if (group === undefined) return `<tr>${cells}</tr>`;
     return `<tr data-table-row="${esc(node.id)}"${value} aria-selected="${selected}" tabindex="${r === first ? 0 : -1}">${cells}</tr>`;
   }).join('');
   const width = columns.reduce((sum, column) => sum + column.width, 0);
@@ -678,7 +679,6 @@ function tables(){
         other.setAttribute('tabindex',other===chosen?'0':'-1');
       });
       var group=chosen.getAttribute('data-pick');
-      if(group===null)return;
       flagList.forEach(function(f){if(f.choice&&f.choice.group===group)on[f.id]=f.choice.value===chosen.getAttribute('data-value');});
       sync();
     }

@@ -34,6 +34,10 @@ describe('given a table in the preview', () => {
     assert.match(html, /<td>&lt;A&gt;<\/td>/);
     assert.equal(html.match(/<thead>/g)!.length, 1);
   });
+  it('when a table has no group, then nothing in it can be selected', () => {
+    assert.deepEqual(open(html).find('data-table-row', 'log'), []);
+    assert.match(html, /<tr><td>one<\/td><\/tr>/);
+  });
   it('when a row is clicked, then it is the selection, and what follows it follows', () => {
     const { rows, enabled, picked } = load();
     assert.deepEqual(enabled(), [false, false]);

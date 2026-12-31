@@ -276,7 +276,7 @@ const torrent = choice('none');
 
 A cell is data: a string or a number is shown as written, and `__()` translates it. Header texts are translated like any text of a screen.
 
-With `group={choice}` one row can be selected: every `<row>` needs its own `value`, and `is(torrent, 'a')` is on while that row is the selected one. A choice that starts with a value no row has, such as `'none'`, starts with nothing selected, and `is(torrent, 'none')` is on until a row is picked. Only the values the app asks about become states, so a long table costs no more than its data. The table is the only thing that changes its choice: it takes no `save`, no radio, list or menu item shares it, and only the window of the table can ask about it.
+Without `group` nothing in a table can be selected. With `group={choice}` one row can be: every `<row>` needs its own `value`, and `is(torrent, 'a')` is on while that row is the selected one. A choice that starts with a value no row has, such as `'none'`, starts with nothing selected, and `is(torrent, 'none')` is on until a row is picked. Only the values the app asks about become states, so a long table costs no more than its data. The table is the only thing that changes its choice: it takes no `save`, no radio, list or menu item shares it, and only the window of the table can ask about it.
 
 A right click on a row selects it and then shows the `contextMenu`. `visible` works; there is no `enabled`. Its size does not come from its rows: it is 240×120 px until `flex`, `width`, `height` or stretching say otherwise.
 

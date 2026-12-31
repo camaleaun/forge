@@ -110,4 +110,10 @@ describe('given a window of a macOS or Linux app that stores texts', () => {
     assert.match(out, /void save_settings\(\) override \{ save_and_tell\(\); \}/);
     assert.doesNotMatch(out, /\[0\];/);
   });
+  it('when only another window stores a text, then the app still defines what that window calls', async () => {
+    const ir = await app(APP, 'linux');
+    const out = withWindowMembers(`${SOURCE}\nint forge_app::run_ui(int argc, char** argv) {\n}\n`, ir, 'linux');
+    assert.match(out, /void forge_app::add_saved_hook\(void \(\*hook\)\(\)\)/);
+    assert.match(out, /void forge_app::saved_changed\(\)/);
+  });
 });
