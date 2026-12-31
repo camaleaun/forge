@@ -168,7 +168,7 @@ describe('given generated Windows apps', { skip }, () => {
   it('when numbers and text are typed, then only a good number is taken, the text follows and Enter is the default button', async () => {
     const shown = (dump: string[]) => dump.slice(1).map((line) => `${line.split(' ')[0]} ${line.split(' ').slice(5).join(' ')}`);
     const app = open(fields, { FORGE_APPEARANCE: 'light' });
-    assert.deepEqual(shown(await app.drive('wait', '200', 'dump')), ['Button on Network', 'Edit on 8999', 'Edit on folder', 'Static on folder', 'Button on Box', 'Static on Press the button', 'Button on+focus Greet']);
+    assert.deepEqual(shown(await app.drive('wait', '200', 'dump')), ['Edit on 8999', 'Edit on folder', 'Static on folder', 'Button on Box', 'Static on Press the button', 'Button on+focus Greet', 'Button on Network']);
     const lines = shown(await app.drive('fill', '1', 'abc', 'wait', '100', 'key', 'enter', 'wait', '100', 'dump'));
     assert.ok(lines.includes('Static on abc'), lines.join('\n'));
     assert.ok(lines.includes('Static on Hello, world!'), 'Enter presses the default button');
@@ -184,6 +184,13 @@ describe('given generated Windows apps', { skip }, () => {
     // From the default button, Tab goes round to the first field.
     let lines = shown(await app.drive('wait', '200', 'key', 'tab', 'fill', '0', '70000', 'key', 'enter', 'wait', '100', 'dump'));
     assert.ok(lines.includes('Static on Bad port'), lines.join('\n'));
+    // What is inside the group is drawn, not covered by it: the field is dark and shows what was typed.
+    const [x, y, width, height] = (await app.drive('dump')).find((line) => line.startsWith('Edit '))!.split(' ').slice(1, 5).map(Number);
+    const bright = (hex: string) => parseInt(hex.slice(0, 2), 16);
+    const [back] = await app.drive('pixel', String(x + width - 12), String(y + Math.floor(height / 2)));
+    assert.ok(bright(back) < 0x60, `the field of a dark window: ${back}`);
+    const row = await app.drive(...Array.from({ length: 30 }, (_, i) => ['pixel', String(x + 3 + i), String(y + Math.floor(height / 2))]).flat());
+    assert.ok(row.some((hex) => bright(hex) > 0xa0), `no text in the field: ${row.join(' ')}`);
     const file = join(base, 'fields.bmp');
     await app.drive('shot', file);
     printWindow(file);

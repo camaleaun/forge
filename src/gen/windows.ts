@@ -233,7 +233,7 @@ class App {
       const align = this.labelAlign(widget);
       return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
     }
-    if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX') };
+    if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX', 'WS_CLIPSIBLINGS') };
     if (node.kind === 'input') return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'ES_AUTOHSCROLL') };
     if (node.kind === 'select') return { type: 'L"COMBOBOX"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'CBS_DROPDOWNLIST', 'CBS_HASSTRINGS') };
     if (node.kind === 'progress') return { type: 'PROGRESS_CLASSW', style: styles(node.progress?.indeterminate ? 'PBS_MARQUEE' : '') };
@@ -502,7 +502,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (node.progress?.indeterminate) create.push(`SendMessageW(h[${control}], PBM_SETMARQUEE, TRUE, 30);`);
     else if (node.progress?.source !== 'language-download') create.push(`set_fraction(h[${control}], ${Number(((node.progress?.value ?? 0) / (node.progress?.max ?? 1)).toFixed(4))});`);
   }
-  for (const widget of frames) create.push(`frame_group(h[${widget.control}]);`);
+  for (const widget of [...frames].reverse()) create.push(`frame_group(h[${widget.control}]);`);
   for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? 255 : 10});`);
   if (textControls.length > 0) create.push('update_fonts();');
 

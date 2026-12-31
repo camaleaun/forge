@@ -388,7 +388,8 @@ inline void fill_round(HDC dc, const RECT& area, COLORREF color, int radius) {
 }
 
 // A group box. The window leaves what its children cover to them (WS_CLIPCHILDREN), and a group box paints only its
-// frame and title: this one paints its background too, around the controls inside, in the theme's colors.
+// frame and title: this one paints its background too, in the theme's colors. It lies under the controls inside it,
+// which clip it (WS_CLIPSIBLINGS): above them it would keep them from painting.
 FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
   if (message == WM_ERASEBKGND) return 1;
   if (message != WM_PAINT) {
@@ -400,15 +401,6 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   const HDC dc = BeginPaint(group, &info);
   RECT area;
   GetClientRect(group, &area);
-  for (HWND other = GetWindow(GetParent(group), GW_CHILD); other; other = GetWindow(other, GW_HWNDNEXT)) {
-    if (other == group || !(GetWindowLongW(other, GWL_STYLE) & WS_VISIBLE)) continue;
-    RECT covered;
-    GetWindowRect(other, &covered);
-    MapWindowPoints(nullptr, group, reinterpret_cast<POINT*>(&covered), 2);
-    // Not a group box around this one.
-    if (covered.left <= area.left && covered.top <= area.top && covered.right >= area.right && covered.bottom >= area.bottom) continue;
-    ExcludeClipRect(dc, covered.left, covered.top, covered.right, covered.bottom);
-  }
   fill(dc, area, theme::color(COLOR_3DFACE));
   const HGDIOBJ previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(group, WM_GETFONT, 0, 0)));
   const Text16 title(group);
@@ -434,7 +426,10 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   EndPaint(group, &info);
   return 0;
 }
-inline void frame_group(HWND group) { SetWindowSubclass(group, group_procedure, 1, 0); }
+inline void frame_group(HWND group) {
+  SetWindowSubclass(group, group_procedure, 1, 0);
+  SetWindowPos(group, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
 
 // The dark look of a check box or a radio has black text: this draws the same box with the text in the theme's color.
 FORGE_ONCE LRESULT draw_check(const NMCUSTOMDRAW& draw, UINT dpi) {

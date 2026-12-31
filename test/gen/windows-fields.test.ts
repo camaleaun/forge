@@ -15,6 +15,10 @@ describe('given a Windows app with a group and fields', () => {
     assert.match(code, /L"EDIT"/);
     assert.match(code, /MoveWindow\(h\[0\], /);
   });
+  // A group box above what is inside it keeps it from painting: it goes under all, inner groups before outer ones.
+  it('when it is generated, then a group box lies under its controls and is clipped by them', () => {
+    assert.match(window(), /WS_VISIBLE \| BS_GROUPBOX \| WS_CLIPSIBLINGS/);
+  });
   it('when a number is typed, then only one in the range is taken, on leaving the field or on Enter, and kept', () => {
     const code = window();
     assert.match(code, /long g_number\[2\] = \{8999, 0\};/);
