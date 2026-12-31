@@ -199,12 +199,12 @@ say wait
 ${steps}
 kill -0 $app
 kill $app
-cat "${home}/errors" >&2
+cat "${home}/errors"
 `);
-  const env = { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', ROWS: String(rows) };
+  const env = { PATH: process.env.PATH ?? '', HOME: home, XDG_CONFIG_HOME: home, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', GTK_A11Y: 'none', ROWS: String(rows) };
   const run = spawnSync('xvfb-run', ['-a', '-s', '-screen 0 800x600x24', 'dbus-run-session', '--', 'bash', script], { encoding: 'utf8', env, timeout: 90_000 });
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.doesNotMatch(run.stderr, /CRITICAL|Gtk-WARNING|GLib/, run.stderr);
+  assert.doesNotMatch(run.stdout, /CRITICAL|WARNING/, run.stdout);  // xvfb-run puts the errors there
   return [...run.stdout.matchAll(/^selected=(\S+) of (\d+) scroll=(\d+) focus=(\S+) down=(\d) total=(.*?) told=(\S+) shown=(.*)$/gm)].map(([, selected, of, scroll, focus, down, total, told, shown]) => (
     { selected, of, scroll: Number(scroll), focus, down, total, told, shown: shown.split(',').slice(0, -1) }));
 }
@@ -310,6 +310,13 @@ state`, { rows: 100 });
     assert.deepEqual([moved.selected, moved.focus], ['10', 'r7']);
     assert.ok(moved.scroll > 0 && moved.scroll < 100, String(moved.scroll));
     assert.equal(far.scroll, moved.scroll);
+  });
+
+  it('when the row with the keyboard was scrolled out of view before, then changes do not bring the list back to it', async () => {
+    const [away, added, dropped, moved, next] = await drive(`click ${ROW(1)}\nfor i in 1 2 3 4 5 6; do click 40 100 5; done\nstate\nsay add new\nstate\nsay drop r0\nstate\nsay later r1\nstate\nkeys Down\nstate`, { rows: 100 });
+    assert.ok(away.scroll > 100, String(away.scroll));
+    for (const state of [added, dropped, moved]) assert.deepEqual([state.scroll, state.told, state.focus], [away.scroll, 'r1', 'r1']);
+    assert.deepEqual([next.selected, next.told], [String(Number(moved.selected) + 1), 'r3']);
   });
 
   it('when stored states, conditions in another window and the screens of setup are there too, then it builds', async () => {

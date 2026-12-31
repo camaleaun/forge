@@ -142,6 +142,13 @@ GtkWidget* row_widget(const Table* table, guint row) {
   return nullptr;
 }
 
+// GTK leaves a row that is out of view unmapped, or beside what is seen.
+bool in_view(GtkWidget* row) {
+  GtkWidget* list = gtk_widget_get_parent(row);
+  graphene_rect_t box;
+  return gtk_widget_get_mapped(row) && gtk_widget_compute_bounds(row, list, &box) && box.origin.y + box.size.height > 0 && box.origin.y < gtk_widget_get_height(list);
+}
+
 void replace_rows(const Table* table) {
   forge::Listing& listing = *table->listing;
   GtkSingleSelection* one = GTK_SINGLE_SELECTION(table->rows);
@@ -150,6 +157,7 @@ void replace_rows(const Table* table) {
   GtkRoot* root = gtk_widget_get_root(table->view);
   GtkWidget* focus = root ? gtk_root_get_focus(root) : nullptr;
   const bool focused = held && focus && (focus == held || gtk_widget_is_ancestor(focus, held));
+  const bool seen = focused && in_view(held);
   const guint had = g_list_model_get_n_items(G_LIST_MODEL(one));
   const guint has = static_cast<guint>(listing.size());
   const guint kept = MIN(had, has);
@@ -161,6 +169,8 @@ void replace_rows(const Table* table) {
   gtk_single_selection_set_selected(one, now);
   GtkWidget* row = focused && now != before && now != GTK_INVALID_LIST_POSITION ? row_widget(table, now) : nullptr;
   if (row) gtk_widget_grab_focus(row);
+  // The list goes to what has the focus. Hearing of its position again, it stays: the person had scrolled away.
+  if (row && !seen) g_signal_emit_by_name(gtk_scrollable_get_vadjustment(GTK_SCROLLABLE(table->view)), "value-changed");
   listing.busy = false;
 }
 
