@@ -382,9 +382,12 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   if (ownKeys) functions.push(`HWND primary_button() { return ${app.buttonOfScreen('primary')}; }\n`);
   const defaulted = buttons.find((widget) => widget.node.primary);
-  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, shared, idOf }) : undefined;
+  // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
+  const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
+    if (drafting) globals.push('std::string g_before, g_picked;  // the language when the window opened, and the one chosen in it', 'void sync_flags();');
     if (ir.flags!.some((flag) => flag.autostart)) includes.add('#include "win_system.hpp"');
     functions.push(...[states.storage, states.functions].filter(Boolean));
   }
@@ -417,7 +420,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const surface: string[] = [];
   const stateWidgets = (id: string): Widget[] => controls.filter((widget) => widget.node.content?.kind === 'state' && widget.node.content.state === id);
   if (translated) {
-    functions.push(...refresh(app, words));
+    functions.push(...refresh(app, words, drafting));
     functions.push(app.states.length > 0
       ? fn('void set_state(StateId id, const Text& text)', ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();'])
       : 'void set_state(StateId, const Text&) {}\n');
@@ -484,8 +487,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (checked) {
       globals.push('bool g_refused;  // the last saveSettings() found a wrong number');
       const wrong = controls.filter(isNumberField).map((widget) => `g_flags[${flagIndex(ir, widget.node.number!)}]`).join(' || ');
-      surface.push(`.save_settings = [] {\n  take_focused_number();\n  g_refused = ${wrong};\n  if (!g_refused) save_and_tell();\n}`);
-    } else surface.push(`.save_settings = [] { ${second !== undefined && states?.saves ? 'save_and_tell();' : ''} }`);
+      surface.push(`.save_settings = [] {\n  take_focused_number();\n  g_refused = ${wrong};\n  if (!g_refused) ${drafting ? '{\n    save_and_tell();\n    g_before = g_picked;\n  }' : 'save_and_tell();'}\n}`);
+    } else surface.push(`.save_settings = [] { ${second !== undefined && states?.saves ? `save_and_tell();${drafting ? ' g_before = g_picked;' : ''}` : ''} }`);
   }
   const answer = (value: string): string => (screens ? `[] { g_answer = SetupAnswer::${value}; PostMessageW(g_window, WM_CLOSE, 0, 0); }` : '[] {}');
   if (used.finish) surface.push(`.finish = ${answer('Finish')}`);
@@ -724,7 +727,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const taking = states?.numbers ? ['take_focused_number();'] : [];
   if (second !== undefined) {
     // Hidden, not destroyed: it is read again when it is opened. The window it came from gets the keyboard back.
-    when('WM_CLOSE', ['SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
+    when('WM_CLOSE', [...(drafting ? ['drop_language();'] : []), 'SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
     // The keys of this window, which the one loop of the program hands over.
     scoped('kKeyMessage', [
       'MSG& key = *reinterpret_cast<MSG*>(lparam);',
@@ -785,6 +788,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (second) {
     // Built the first time, shown again afterwards.
     run.unshift(
+      ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
       'if (g_window) {',
       '  if (!IsWindowVisible(g_window)) {',
       ...(states?.reload ?? []).map((line) => `    ${line}`),
@@ -875,7 +879,7 @@ function shownAtTimes(controls: readonly Widget[]): string[] {
 
 // In an app with language packs: refresh_all() renders every text again (before the window shows, when a state changes
 // and when the language changes), and what the dropdown and the menu choose.
-function refresh(app: App, words: (value: TextValue, marked?: boolean) => string): string[] {
+function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false): string[] {
   const { ir, i18n, controls, menu, rtl, steps } = app;
   const out: string[] = [];
   const selects = controls.filter((widget) => widget.node.kind === 'select');
@@ -927,6 +931,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   }
   if (steps.some((step) => step.title)) lines.push('retitle();');
   else if (ir.root.title && ir.root.title.kind !== 'literal') lines.push(`put_text(g_window, ${words(ir.root.title)});`);
+  if (drafting) out.push(fn('void drop_language()', ['if (g_picked == g_before) return;', 'g_picked = g_before;', 'choose_language(g_before);']));
   for (const widget of selects) {
     const count = widget.node.languages?.length ?? 0;
     lines.push(
@@ -988,7 +993,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       '// The user picked a language: an offline one goes back to the active one.',
       `if (index < 0 || index >= ${count}) return;`,
       `if (language_offline(values_${widget.name}[index])) refresh_all();`,
-      `else choose_language(values_${widget.name}[index]);`,
+      ...(drafting ? ['else {', `  g_picked = values_${widget.name}[index];`, '  choose_language(g_picked);', '  sync_flags();', '}'] : [`else choose_language(values_${widget.name}[index]);`]),
     ]));
   }
   return out;

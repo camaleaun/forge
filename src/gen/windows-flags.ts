@@ -34,7 +34,7 @@ export type FlagCode = { globals: string; storage: string; functions: string; st
 
 // `primary`: the C++ of the default button. `translated`: a download may also disable a control. `held`: a second
 // window, which stores nothing before saveSettings(). `shared`: the app has windows, which read what another stored.
-export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; held: boolean; shared: boolean; idOf: (widget: Widget) => string }): FlagCode {
+export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; held: boolean; drafting?: boolean; shared: boolean; idOf: (widget: Widget) => string }): FlagCode {
   const flags = ir.flags!;
   const saved = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
   const fields = controls.filter((widget) => isNumberField(widget) && !widget.gone);
@@ -130,7 +130,7 @@ void take_number(int flag, HWND field) {
   // What is stored against what the window has, including a number still being typed.
   const kept = saved.filter(({ flag }) => !flag.number).map(({ i }) => `g_flags[${i}] != g_base[${i}]`);
   const differs = waiting < 0 ? [] : [`bool differs() {
-${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!); return flags[at].save === undefined ? '' : `  {\n    long typed = 0;\n    if ((number_in(h[${widget.control}], ${at}, &typed) ? typed : g_number[${at}]) != g_base_number[${at}]) return true;\n  }\n`; }).join('') : ''}  return ${(shared && kept.join(' || ')) || 'false'};
+${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!); return flags[at].save === undefined ? '' : `  {\n    long typed = 0;\n    if ((number_in(h[${widget.control}], ${at}, &typed) ? typed : g_number[${at}]) != g_base_number[${at}]) return true;\n  }\n`; }).join('') : ''}  return ${(shared && kept.join(' || ')) || 'false'}${options.drafting ? ' || g_picked != g_before' : ''};
 }
 `];
   const changes = toggles.length > 0 || fields.length > 0;

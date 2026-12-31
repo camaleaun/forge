@@ -22,6 +22,7 @@ import { flagsIr } from './flags-ir.ts';
 import { fieldsIr } from './fields-ir.ts';
 import { windowIr } from './window-ir.ts';
 import { systemIr } from './system-ir.ts';
+import { draftIr } from './draft-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -116,13 +117,14 @@ describe('given generated Windows apps', { skip }, () => {
   let fields = '';
   let windows = '';
   let system = '';
+  let draft = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system, draft] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -143,6 +145,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('fields', fieldsIr()),
       build('windows', windowIr()),
       build('system', systemIr()),
+      build('draft', draftIr(), { i18n: optionsFor({ appId: `${APP_ID}.draft`, menu: false, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
     ]);
   });
   after(() => {
@@ -281,6 +284,25 @@ describe('given generated Windows apps', { skip }, () => {
       assert.match(dump.join('\n'), /Start with Windows/, argument);
       app.stop();
     }
+  });
+
+  // A language applies at once; only saving keeps it.
+  it('when a language is chosen in a window that keeps its changes, then Cancel brings the old one back and Apply keeps it', async () => {
+    const app = open(draft, { FORGE_APPEARANCE: 'light', FORGE_LOCALE_PREFERENCE: 'en' });
+    const main = async () => (await app.drive('title', 'Hello, forge', 'dump')).join('\n');
+    const prefs = (...commands: string[]) => app.drive('title', 'Preferences', ...commands);
+    await app.drive('wait', '300', 'click', 'Greet');
+    await prefs('wait', '200', 'select', '1', 'wait', '300');
+    assert.doesNotMatch(await main(), /Greet/, 'chosen: the main window follows');
+    await prefs('click', 'Cancel', 'wait', '300');
+    assert.match(await main(), /Greet/, 'cancelled: the old language is back');
+    app.stop();
+    const again = open(draft, { FORGE_APPEARANCE: 'light', FORGE_LOCALE_PREFERENCE: 'en' });
+    await again.drive('wait', '300', 'click', 'Greet');
+    await again.drive('title', 'Preferences', 'wait', '200', 'select', '1', 'wait', '300', 'click', 'Apply', 'wait', '200', 'close', 'wait', '300');
+    assert.doesNotMatch((await again.drive('title', 'Hello, forge', 'dump')).join('\n'), /Greet/, 'applied: closing keeps it');
+    again.stop();
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}.draft`, '/f']);
   });
 
   describe('and the command line of the hello app', () => {

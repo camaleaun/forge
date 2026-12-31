@@ -49,7 +49,8 @@ void save_and_tell() {
   }
 `
     : '';
-  const differs = `\nbool differs() {\n${typed}  return ${changed};\n}\n`;
+  const language = whole.includes('std::string g_before, g_picked;') ? ' || g_picked != g_before' : '';
+  const differs = `\nbool differs() {\n${typed}  return ${changed}${language};\n}\n`;
   const at = whole.indexOf('\nvoid save_and_tell() {');
   return (whole.slice(0, at) + differs + whole.slice(at)).replace('void sync_flags() {\n', `bool differs();\n\nvoid sync_flags() {\n  g_flags[${waiting}] = differs();\n`);
 }
@@ -91,11 +92,21 @@ export function withWindowMembers(source: string, ir: Ir, flavor: 'macos' | 'lin
     own !== undefined && used.has('close') && (checked ? `  void close_window() override {\n    if (!g_refused) ${end}\n  }\n` : `  void close_window() override { ${end} }\n`),
     saving && save,
   ].filter(Boolean).join('');
-  const before = own === undefined ? '' : `${mac ? 'NSWindow* g_shown = nil;' : 'GtkWidget* g_shown = nullptr;'}\n${saving ? 'void save_and_tell();\n' : ''}${checked ? 'bool g_refused = false;\nbool wrong_number();\n' : ''}\n`;
+  // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
+  const drafting = saving && source.includes('choose_language(');
+  const draft = drafting
+    ? 'std::string g_before, g_picked;  // the language when the window opened, and the one chosen in it\nvoid sync_flags();\nvoid drop_language() {\n  if (g_picked == g_before) return;\n  g_picked = g_before;\n  choose_language(g_before);\n}\n'
+    : '';
+  const before = own === undefined ? '' : `${mac ? 'NSWindow* g_shown = nil;' : 'GtkWidget* g_shown = nullptr;'}\n${saving ? 'void save_and_tell();\n' : ''}${checked ? 'bool g_refused = false;\nbool wrong_number();\n' : ''}${draft}\n`;
   let out = source
     .replace(/\nclass (Cocoa|Gtk)Surface /, (line) => `\n${before}${line}`)
     .replace('\n private:', `${members}\n private:`)
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <cstring>\n');
+  if (drafting) {
+    out = out
+      .replace(/^( +)choose_language\((?!g_before\))(.*)\);$/gm, (_, indent: string, value: string) => `${indent}g_picked = ${value};\n${indent}choose_language(g_picked);\n${indent}sync_flags();`)
+      .replace(/save_and_tell\(\);(?= \}\n|\n  \})/, 'save_and_tell();\n    g_before = g_picked;');
+  }
   if (!saves(ir)) return out;
   out = sharingSaved(out, ir, flavor, own !== undefined);
   if (checked) {
@@ -125,9 +136,9 @@ const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags
 export function asMacWindow(source: string, ir: Ir, name: string): string {
   return heldUntilSaved(source)
     .replace(/int forge_app::run_ui\(int(?: argc)?, char\*\*(?: argv)?\) \{\n(?:  \(void\)argc;\n)?(?:  \(void\)argv;\n)?/,
-      `void forge_app::open_window_${name}() {\n  if (g_shown) {\n    if (![g_shown isVisible]) {\n${hasNumbers(ir) ? '      [g_shown makeFirstResponder:nil];\n' : ''}${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
+      `void forge_app::open_window_${name}() {\n${source.includes('g_picked') ? '  if (!g_shown || ![g_shown isVisible]) g_before = g_picked = stored_language();\n' : ''}  if (g_shown) {\n    if (![g_shown isVisible]) {\n${hasNumbers(ir) ? '      [g_shown makeFirstResponder:nil];\n' : ''}${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
     .replace(/ *NSApplication\* app = \[NSApplication sharedApplication\];\n[\s\S]*?\[app setMainMenu:menubar\];\n/, '    static ForgeTarget* target;  // controls do not keep their target\n    target = [[ForgeTarget alloc] init];\n')
-    .replace('    [window center];\n', '    [window center];\n    [window setReleasedWhenClosed:NO];\n    g_shown = window;\n')
+    .replace('    [window center];\n', `    [window center];\n    [window setReleasedWhenClosed:NO];\n    g_shown = window;\n${source.includes('g_picked') ? '    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:window queue:nil usingBlock:^(NSNotification*) { drop_language(); }];\n' : ''}`)
     .replace('    [app activateIgnoringOtherApps:YES];\n    [app run];\n', '')
     .replace('    start_gui_language();\n', '')
     .replace('set_refresh_hook(', 'add_refresh_hook(')
@@ -143,7 +154,7 @@ export function asLinuxWindow(source: string, ir: Ir, name: string): string {
   const starting = /start_gui_language\(\);\n([\s\S]*?) *GtkApplication\* app/.exec(body)?.[1] ?? '';
   const hook = body.includes('set_refresh_hook(') ? '  add_refresh_hook([] { g_surface.refresh_all(); });\n' : '';
   const open = `void forge_app::open_window_${name}() {
-  if (g_shown) {
+${source.includes('g_picked') ? '  if (!g_shown || !gtk_widget_get_visible(g_shown)) g_before = g_picked = stored_language();\n' : ''}  if (g_shown) {
     if (!gtk_widget_get_visible(g_shown)) {
 ${hasNumbers(ir) ? '      gtk_window_set_focus(GTK_WINDOW(g_shown), nullptr);\n' : ''}${reload(ir, '      ')}    }
     gtk_window_present(GTK_WINDOW(g_shown));
@@ -153,5 +164,5 @@ ${hook}${starting}  activate(GTK_APPLICATION(g_application_get_default()), nullp
 }
 `;
   return heldUntilSaved(source.slice(0, run) + open + body.slice(end))
-    .replace(/(  gtk_window_set_default_size\(GTK_WINDOW\(window\), [^\n]*\n)/, '$1  g_shown = window;\n  gtk_window_set_hide_on_close(GTK_WINDOW(window), TRUE);\n');
+    .replace(/(  gtk_window_set_default_size\(GTK_WINDOW\(window\), [^\n]*\n)/, `$1  g_shown = window;\n  gtk_window_set_hide_on_close(GTK_WINDOW(window), TRUE);\n${source.includes('g_picked') ? '  g_signal_connect(window, "hide", G_CALLBACK(+[](GtkWidget*, gpointer) { drop_language(); }), nullptr);\n' : ''}`);
 }
