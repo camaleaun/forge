@@ -71,10 +71,42 @@ function plant(folder: string): void {
 for (const method of ['lzms', 'xz', 'upx'] as const) {
   describe(`given an app built with "compress": "${method}"`, { skip: skip || (method === 'upx' && !upx && 'needs UPX: set FORGE_UPX') }, () => {
     let app: Built;
+    let host = '';
     before(() => {
       folderOfTests();
       app = build(method, { compress: method });
+      host = compile(base, 'console-host', [join(ROOT, 'test/gen/fixtures/win_console_host.cpp')]);
     });
+
+    // A console and no redirection, as when the command is typed in a terminal: what is on its screen.
+    const onConsole = (program: string, args: string[], redirect: Record<string, string> = {}) => {
+      const screen = join(base, `${method} screen.txt`);
+      rmSync(screen, { force: true });
+      const { status } = run(host, [screen, program, ...args], { env: { ...process.env, ...redirect } });
+      return { status, text: readFileSync(screen, 'utf8') };
+    };
+
+    for (const [which, program] of [['program', () => app.program], ['release file', () => app.release]] as const) {
+      it(`when the ${which} gets an unknown option in a console with nothing redirected, then the error is on it and it exits 2`, () => {
+        const { status, text } = onConsole(program(), ['--no-such']);
+        assert.equal(status, 2, text);
+        assert.match(text, /^unknown option: --no-such \(see --help\)$/m);
+      });
+
+      it(`when the ${which} has only one of the two streams redirected, then each text goes where its stream does`, () => {
+        const file = join(base, `${method} stream.txt`);
+        const out = onConsole(program(), ['--no-such'], { FORGE_HOST_STDOUT: file });
+        assert.deepEqual([out.status, readFileSync(file, 'utf8')], [2, ''], out.text);
+        assert.match(out.text, /unknown option: --no-such/);
+        const error = onConsole(program(), ['--no-such'], { FORGE_HOST_STDERR: file });
+        assert.equal(error.status, 2, error.text);
+        assert.match(readFileSync(file, 'utf8'), /^unknown option: --no-such \(see --help\)\n$/);
+        assert.doesNotMatch(error.text, /unknown option/);
+        const greeting = onConsole(program(), ['--greet'], { FORGE_HOST_STDERR: file });
+        assert.deepEqual([greeting.status, readFileSync(file, 'utf8')], [0, ''], greeting.text);
+        assert.match(greeting.text, /Hello/);
+      });
+    }
 
     it('when it is built, then the release file is smaller than the program and both load DLLs from System32 only', () => {
       console.log(`# ${method}: ${statSync(app.program).size} -> ${statSync(app.release).size}`);
