@@ -59,14 +59,22 @@ function open(binary: string) {
   };
 }
 
+// The list view posts a message of its own to the window: the tray's must not be taken for it.
+const TABLED = `const picked = choice('a');
+export default function App() { return (<window title="M">
+  <table group={picked}><column width={120}>Name</column><row value="a" cells={['One']} /><row value="b" cells={['Two']} /></table>
+  <tray closeToTray><item role="show">Show</item><item onClick={quit}>Quit</item></tray>
+</window>); }`;
+
 describe('given the tray of a Windows app', { skip }, () => {
   let kept = '';
   let left = '';
+  let tabled = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win tray '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
-    [kept, left] = await Promise.all([build('kept', ALWAYS), build('left', ALWAYS.replace('<tray closeToTray>', '<tray>'))]);
+    [kept, left, tabled] = await Promise.all([build('kept', ALWAYS), build('left', ALWAYS.replace('<tray closeToTray>', '<tray>')), build('tabled', TABLED)]);
   });
   after(() => {
     for (const child of running) child.kill();
@@ -87,6 +95,14 @@ describe('given the tray of a Windows app', { skip }, () => {
     }
     assert.deepEqual(await app.drive('syscommand-close', 'wait', '500', 'visible', 'tray-click', 'wait', '500', 'visible'), ['visible 0', 'visible 1']);
     await app.drive('close');  // WM_CLOSE: what Quit posts
+    assert.ok(await app.exited());
+  });
+  it('when its window has a table too, then the icon still brings it back', async () => {
+    const app = open(tabled);
+    const [works] = await app.drive('wait', '500', 'trayworks');
+    if (works === 'trayworks 0') return app.drive('close').then(() => undefined);
+    assert.deepEqual(await app.drive('syscommand-close', 'wait', '500', 'visible', 'tray-click', 'wait', '500', 'visible'), ['visible 0', 'visible 1']);
+    await app.drive('close');
     assert.ok(await app.exited());
   });
   it('when it does not, then the close button ends the app', async () => {
