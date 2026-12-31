@@ -21,6 +21,7 @@ import { followingIr } from './win-irs.ts';
 import { flagsIr } from './flags-ir.ts';
 import { fieldsIr } from './fields-ir.ts';
 import { windowIr } from './window-ir.ts';
+import { systemIr } from './system-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -114,13 +115,14 @@ describe('given generated Windows apps', { skip }, () => {
   let flags = '';
   let fields = '';
   let windows = '';
+  let system = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -140,6 +142,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('flags', flagsIr()),
       build('fields', fieldsIr()),
       build('windows', windowIr()),
+      build('system', systemIr()),
     ]);
   });
   after(() => {
@@ -250,6 +253,25 @@ describe('given generated Windows apps', { skip }, () => {
     await again.drive('title', 'Preferences', 'shot', file);
     printWindow(file);
     again.stop();
+  });
+
+  it('when an app starts with Windows and offers to open files, then the registry says so', async () => {
+    const value = (key: string, name?: string) => spawnSync('reg', ['query', key, ...(name === undefined ? ['/ve'] : ['/v', name])], { encoding: 'utf8' });
+    const run = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+    const app = open(system, { FORGE_APPEARANCE: 'light', FORGE_NO_SETTINGS: '1' });
+    await app.drive('wait', '200', 'tick', 'Start with Windows', 'wait', '100');
+    assert.match(value(run, APP_ID).stdout, /system\.exe"|hello\.exe"/i);
+    await app.drive('tick', 'Start with Windows', 'wait', '100');
+    assert.notEqual(value(run, APP_ID).status, 0, 'gone from the Run key');
+    await app.drive('click', 'Make default', 'wait', '300');
+    assert.match(value('HKCU\\Software\\RegisteredApplications', APP_ID).stdout, /Capabilities/);
+    assert.match(value(`HKCU\\Software\\${APP_ID}\\Capabilities\\URLAssociations`, 'magnet').stdout, new RegExp(`${APP_ID}\\.magnet`));
+    assert.match(value(`HKCU\\Software\\${APP_ID}\\Capabilities\\FileAssociations`, '.torrent').stdout, new RegExp(`${APP_ID}\\.torrent`));
+    assert.match(value(`HKCU\\Software\\Classes\\${APP_ID}.torrent\\shell\\open\\command`).stdout, /\.exe" "%1"/);
+    app.stop();
+    spawnSync('reg', ['delete', 'HKCU\\Software\\RegisteredApplications', '/v', APP_ID, '/f']);
+    for (const entry of ['magnet', 'torrent']) spawnSync('reg', ['delete', `HKCU\\Software\\Classes\\${APP_ID}.${entry}`, '/f']);
+    spawnSync('reg', ['delete', 'HKCU\\Software\\Classes\\.torrent\\OpenWithProgids', '/v', `${APP_ID}.torrent`, '/f']);
   });
 
   describe('and the command line of the hello app', () => {

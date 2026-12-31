@@ -11,14 +11,16 @@ import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
-import { flagCode, flagIndex, isNumberField, isToggle, startsGroup, usesFlags } from './windows-flags.ts';
+import { flagCode, flagIndex, isNumberField, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
+import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import type { Widget } from './windows-layout.ts';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
 const FIRST_ID = 100;  // control ids: above IDOK and IDCANCEL, which the dialog keys send
+const CHOOSE_DEFAULT = 'choose-default';  // the handler of the button that stands for an associate box
 
 const WINDOWS_COLORS: Record<string, string> = { window: 'COLOR_3DFACE', field: 'COLOR_WINDOW', text: 'COLOR_WINDOWTEXT', 'muted-text': 'COLOR_GRAYTEXT', line: 'COLOR_BTNSHADOW' };
 const WINDOW_COLOR = 'theme::color(COLOR_3DFACE)';
@@ -87,6 +89,7 @@ class App {
   }
 
   private visit(node: LayoutNode, parent: Widget | undefined, gone: boolean): Widget {
+    if (offersDefault(this.ir, node)) node = { ...node, kind: 'button', checked: undefined, handler: CHOOSE_DEFAULT };
     const widget: Widget = { node, name: node.id.replace(/\W/g, '_'), parent, children: [], gone: gone || (node.when !== undefined && !this.translated) };
     this.widgets.push(widget);
     if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress' || node.kind === 'checkbox' || node.kind === 'radio' || node.kind === 'input') {
@@ -282,7 +285,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
   // says what Enter and Escape press.
   const ownKeys = stepped || toggles.length > 0 || inputs.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
-  const only = !ownKeys && !of && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
+  const only = !ownKeys && !of && buttons[0]?.node.handler !== CHOOSE_DEFAULT && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
   const redraws = hasPainting || app.variants || translated || stepped || showing || frames.length > 0;
 
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
@@ -382,6 +385,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
+    if (ir.flags!.some((flag) => flag.autostart)) includes.add('#include "win_system.hpp"');
     functions.push(...[states.storage, states.functions].filter(Boolean));
   }
 
@@ -590,13 +594,21 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // The window is already on a monitor, which may have another scale than the main one.
   scoped('WM_CREATE', ['g_window = window;', 'g_dpi = GetDpiForWindow(window);', ...create, ...(dark ? ['apply_theme();'] : []), 'return 0;']);
 
+  // Offers the app for what it opens and opens the Default apps of Windows.
+  const chooses = (): string => {
+    includes.add('#include "win_system.hpp"');
+    const entries = [...schemesOf(ir).map((scheme) => `{${wide(scheme)}, nullptr, true}`), ...filesOf(ir).map((file) => `{${wide(file.extension)}, ${wide(file.name ?? file.extension)}, false}`)];
+    if (!globals.some((line) => line.startsWith('constexpr forge::win::Opens'))) globals.push(`constexpr forge::win::Opens kOpens[] = {${entries.join(', ')}};`);
+    return `choose_default(${wide(appId)}, ${wide(ir.app.displayName ?? ir.app.name)}, kOpens, ${entries.length});`;
+  };
+
   const commands: string[] = [];
   const handlers: string[] = [];
   for (const widget of buttons) {
     const handler = widget.node.handler;
     if (handler === undefined) continue;
     // A button that forge draws also tells of double clicks: only a click runs its action.
-    const action = `${checked ? 'g_refused = false; ' : ''}action_${handler}(g_surface);`;
+    const action = handler === CHOOSE_DEFAULT ? chooses() : `${checked ? 'g_refused = false; ' : ''}action_${handler}(g_surface);`;
     handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
   }
   handlers.push(...(states?.cases ?? []));

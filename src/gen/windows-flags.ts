@@ -8,6 +8,9 @@ import type { Widget } from './windows-layout.ts';
 
 const wide = (text: string): string => `L${cppString(text)}`;
 
+// The box that would make the app the default: Windows leaves that to the person, so it is a button there.
+export const offersDefault = (ir: Ir, node: Widget['node']): boolean => node.kind === 'checkbox' && ir.flags![flagIndex(ir, node.checked!)].associate === true;
+
 export const isToggle = (widget: Widget): boolean => widget.node.kind === 'checkbox' || widget.node.kind === 'radio';
 
 export const isNumberField = (widget: Widget): boolean => widget.node.kind === 'input' && widget.node.number !== undefined;
@@ -50,7 +53,7 @@ void load_flags() {
 ${plain.map(({ i, name }) => `  load_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (kept_value(kValues, ${name}, ${wide(flag.choice!.value)})) choose_flag(${i});\n`).join('')}${numbers.map(({ i, name }) => `  load_number(kValues, ${name}, g_min[${i}], g_max[${i}], g_number[${i}]);\n`).join('')}}
 
 void save_flags() {
-${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}}
+${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}${flags.map((flag, i) => (flag.autostart ? `  set_autostart(${wide(options.appId)}, g_flags[${i}]);\n` : '')).join('')}}
 `;
 
   // Each window has its own copy of the states. Before saving, it takes what is stored now and keeps what it changed

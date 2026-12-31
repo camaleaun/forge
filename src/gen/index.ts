@@ -78,7 +78,9 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   const mirroring = hasRtlPack(i18n) ? RTL_RUNTIME_FILES[target as keyof typeof RTL_RUNTIME_FILES] ?? [] : [];
   const omitted = leftOut(ir);
   const screens = ir?.setup === undefined || (target === 'windows' && !hasSetupScreens(ir)) ? [] : SETUP_SCREENS_RUNTIME_FILES.filter((name) => target !== 'windows' || name.endsWith('.hpp'));
-  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
+  // Starting with Windows and offering to open things: only for apps that do one of them.
+  const system = target === 'windows' && (ir?.app.opens !== undefined || ir?.flags?.some((flag) => flag.autostart)) ? ['win_system.hpp'] : [];
+  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
 }
 // What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
 const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
@@ -181,6 +183,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],
   ]);
+  if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
   // The app's own screens are one more window, without the Language menu.
   if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi(screensOf(ir), i18n && { ...i18n, menu: false }, true, appId));
