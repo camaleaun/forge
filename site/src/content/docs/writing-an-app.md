@@ -204,7 +204,40 @@ const size = choice('small');
 <checkbox checked={state(false)} enabled={is(size, 'big')}>{__('&Very big')}</checkbox>
 ```
 
-`visible={…}` shows a `<view>`, `<text>`, `<button>`, `<checkbox>`, `<radio>`, `<input>` or `<group>` only while its state is on; hidden, it takes no room. It takes the same states as `enabled`.
+`visible={…}` shows a `<view>`, `<text>`, `<button>`, `<checkbox>`, `<radio>`, `<input>`, `<select group>` or `<group>` only while its state is on; hidden, it takes no room, and what is inside stays hidden whatever its own state says. It takes the same states as `enabled`.
+
+`not(state)` is on while the state is off: `enabled={not(is(proxy, 'none'))}`. It cannot be ticked, so it is not for `checked`. A control with `enabled` inside a `<group enabled={…}>`, or in groups inside groups, needs every one of them.
+
+## Rows
+
+> Rows, lists of a choice, `not()` and `enabled` inside an enabled group work in the preview. A native target that does not have one of them yet stops the build, saying where it is used.
+
+`<radio row group={…} value="…">` is a radio drawn as a row, without a circle and filled while it is the picked one, for a sidebar, a list of pages or tabs. `icon={…}`, an imported `.svg`, goes before its text, and `count={…}` (a number, a text or a state with a text) after it. It is still a radio: the arrow keys move among the rows of the choice.
+
+```tsx
+const page = choice('general');
+
+<radio row group={page} value="general" icon={gear}>{__('General')}</radio>
+<radio row group={page} value="network" count={0}>{__('Network')}</radio>
+<view visible={is(page, 'general')}>…</view>
+<view visible={is(page, 'network')}>…</view>
+```
+
+A choice without `save` is not stored and does not turn `unsaved()` on, which is what picking a page should do.
+
+## Lists
+
+`<select group={choice}>` is a drop-down list that picks one value of a choice. It contains `<option value="…">` elements only, each with a text, and one of them has the value the choice starts with. `is()`, `not()`, `save`, `enabled` and `visible` work as with radios. (`<select language>` is the list of languages, and takes no options.)
+
+```tsx
+const proxy = choice('none', { save: 'proxy' });
+
+<select group={proxy}>
+  <option value="none">{__('None')}</option>
+  <option value="http">{raw('HTTP')}</option>
+</select>
+<input value={host} enabled={not(is(proxy, 'none'))} />
+```
 
 ## Number fields
 
@@ -219,7 +252,9 @@ const port = state(8999, { min: 1, max: 65535, save: 'port' });
 
 ## More windows
 
-`export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out. The preview shows one with `?window=preferences`.
+`export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out. Each window carries only the states it uses, so another window adds little to the program.
+
+In the preview, `openWindow` opens the window over the page, in a frame of its own; `closeWindow()` and its × close it, and `saveSettings()` stores what was changed there. `?window=preferences` shows one by itself.
 
 In such a window, `unsaved()` is on while something in it differs from what is stored, for an Apply button: `<button enabled={unsaved()} onClick={saveSettings}>`. A language chosen there does not count yet, since it applies at once.
 

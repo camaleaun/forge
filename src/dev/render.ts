@@ -82,7 +82,7 @@ const QUERY_FEATURES = [['minWidth', 'min-width'], ['maxWidth', 'max-width'], ['
 // they keep their order, so a later variant still wins over an earlier one. A padding that differs in a right-to-left
 // window is a rule for dir=rtl, repeated after each variant that sets padding.
 function mediaCss(node: Node): string {
-  const selector = node.kind === 'select' ? '#forge-lang' : `#${node.id}`;
+  const selector = isLanguage(node) ? '#forge-lang' : `#${node.id}`;
   const mirrored = [node.style, ...(node.variants ?? []).map((variant) => variant.style)].some((style) => style.paddingRtl !== undefined);
   const rtlRule = (style: Style): string =>
     mirrored && style.padding !== undefined ? `${RTL} ${selector}{${declarations(node.kind, { padding: style.paddingRtl ?? style.padding }, '!important').join(';')}}` : '';
@@ -109,8 +109,10 @@ function hasSteps(node: Node): boolean {
   return node.kind === 'steps' || node.children.some(hasSteps);
 }
 
-function hasSelect(node: Node): boolean {
-  return node.kind === 'select' || node.children.some(hasSelect);
+const isLanguage = (node: Node): boolean => node.select !== undefined && 'language' in node.select;
+
+function hasLanguageSelect(node: Node): boolean {
+  return isLanguage(node) || node.children.some(hasLanguageSelect);
 }
 
 /** Collects the message texts the script re-renders; the index in the list is the data-msg-key. */
@@ -170,6 +172,12 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
     case 'text':
       return `<div${attrs}${bound}${style}>${text}</div>`;
     case 'select': {
+      if (node.select && 'group' in node.select) {
+        const flags = node.children.map((option) => ir.flags!.find((flag) => flag.id === option.checked)!);
+        const save = flags[0].save;
+        const options = node.children.map((option, i) => `<option value="${esc(flags[i].choice!.value)}"${msgKey(option.content as TextValue, texts)}${flags[i].initial ? ' selected' : ''}>${esc(shown(option.content as TextValue))}</option>`).join('');
+        return `<select${attrs} data-select="${esc(node.select.group)}"${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${style}>${options}</select>`;
+      }
       // The language dropdown: English plus one option per available pack; the script wires it up by id.
       const options = languageOptions(languages, false);
       return `<select id="forge-lang"${node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : ''}${style}>${options}</select>`;
@@ -196,6 +204,16 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const { initial, save, choice } = ir.flags!.find((flag) => flag.id === node.checked)!;
       const type = choice ? `type="radio" name="${esc(choice.group)}"` : 'type="checkbox"';
       const value = choice ? ` data-value="${esc(choice.value)}"` : '';
+      if (node.row) {
+        // Still a radio, for the keyboard and for who reads the screen: only the circle is not drawn.
+        const drawing = node.icon === undefined ? '' : iconSvg(ir.icons![node.icon], '', [BUTTON_ICON_SIZE, BUTTON_ICON_SIZE], page.gradients);
+        let count = '';
+        if (node.count?.kind === 'state') {
+          const id = node.count.state;
+          count = `<span data-count data-state="${esc(id)}">${esc(shown(ir.states.find((s) => s.id === id)!.initial))}</span>`;
+        } else if (node.count) count = `<span data-count${msgKey(node.count, texts)}>${esc(shown(node.count))}</span>`;
+        return `<label${attrs} data-row${style}><input ${type} data-flag="${esc(node.checked!)}"${value}${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${initial ? ' checked' : ''}> ${drawing}<span${bound}>${text}</span>${count}</label>`;
+      }
       return `<label${attrs}${style}><input ${type} data-flag="${esc(node.checked!)}"${value}${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
     }
     case 'button': {
@@ -232,6 +250,20 @@ h1.forge-errors{color:light-dark(#b00020,#ff6b81)}
 #forge-cli{max-width:480px}
 #forge-cli button{margin:0 8px 8px 0}
 #forge-cli-out{white-space:pre-wrap;font-family:ui-monospace,monospace;background:light-dark(#111,#000);color:light-dark(#8f8,#9f9);padding:8px;min-height:1em}`;
+
+// Only in the pages that have them.
+const ROW_CSS = `
+[data-row]{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:4px;position:relative}
+[data-row] input{position:absolute;opacity:0;width:1px;height:1px;margin:0}
+[data-row]:has(input:checked){background:#0a64d8;color:#fff}
+[data-row]:has(input:focus-visible){outline:2px solid #0a84ff;outline-offset:1px}
+[data-row]:has(input:disabled){opacity:.5}
+[data-row] [data-count]{margin-inline-start:auto;opacity:.65}`;
+const WINDOW_CSS = `
+.forge-window{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0006}
+.forge-window-box{display:flex;flex-direction:column;max-width:96vw;max-height:96vh;overflow:hidden;border-radius:8px;box-shadow:0 12px 40px #0008;background:light-dark(#f0f0f0,#202020)}
+.forge-window-bar{display:flex;justify-content:space-between;align-items:center;padding:4px 6px 4px 12px;font-size:13px}
+.forge-window iframe{border:0;max-width:100%;min-height:0;flex:0 1 auto}`;
 
 const APP_SCRIPT = `(function(){
 ${CLIENT_SOURCE}
@@ -325,7 +357,7 @@ function showStep(to){
 }
 // Enter fires the primary button and Escape the cancel button of the visible step (a disabled button does nothing).
 function pressKey(name){
-  var found=all('['+name+']').filter(function(b){return !b.disabled&&!(b.closest&&b.closest('[data-step][hidden]'));})[0];
+  var found=Array.prototype.slice.call(all('['+name+']')).filter(function(b){return !b.disabled&&!(b.closest&&b.closest('[data-step][hidden]'));})[0];
   if(found)found.click();
   return !!found;
 }
@@ -341,10 +373,14 @@ function run(id){
   var h=handlers[id];
   if(!h)return printed;
   notice(false);
+  refused=false;
   h.effects.forEach(function(e){
     if(e.op==='go'){showStep(e.to);return;}
     if(e.op==='quit'){showStep(0);notice(true);return;}
     if(e.op==='language')return;
+    if(e.op==='window'){openWindow(e.name);return;}
+    if(e.op==='save'){save();return;}
+    if(e.op==='close'){if(!refused)closeWindow();return;}
     if(e.op!=='set')return;
     values[e.state]=e.value;
     renderState(e.state);
@@ -365,57 +401,186 @@ function on(selector,attr,show){
 }
 on('[data-click]','data-click',false);
 on('[data-command]','data-handler',true);
-function follow(id,on){
-  var enabled=all('[data-enabled="'+id+'"]');
-  for(var k=0;k<enabled.length;k++)enabled[k].disabled=!on;
-  var visible=all('[data-visible="'+id+'"]');
-  for(var v=0;v<visible.length;v++)visible[v].hidden=!on;
+// What is on or off. A window of export const windows stores only when it is told to (data.held).
+var flagList=data.flags||[];
+var flags={},on={},base={},baseNumber={};
+var held=!!data.held,refused=false;
+flagList.forEach(function(f){flags[f.id]=f;on[f.id]=f.initial;base[f.id]=f.initial;});
+function read(name){try{return localStorage.getItem('forge-save-'+name);}catch(e){return null;}}
+function write(name,value){try{localStorage.setItem('forge-save-'+name,value);}catch(e){}}
+var kept=function(f){return f.save!==undefined&&!f.number;};
+// A choice turns one of its values on and the others off.
+function choose(id){
+  var group=flags[id].choice.group;
+  flagList.forEach(function(f){if(f.choice&&f.choice.group===group)on[f.id]=f.id===id;});
 }
-// A box changes its state: the other boxes of that state and what it enables follow.
-function flags(){
-  var boxes=all('[data-flag]');
-  for(var i=0;i<boxes.length;i++)(function(box){
-    var save=box.getAttribute('data-save');
-    var value=box.getAttribute('data-value');
-    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept&&value&&!all('input[name="'+box.name+'"][data-value="'+kept+'"]').length)kept=null;if(kept)box.checked=kept===(value||'true');}catch(e){}
-    if(save)follow(box.getAttribute('data-flag'),box.checked);
+function flagOf(group,value){return flagList.filter(function(f){return f.choice&&f.choice.group===group&&f.choice.value===value;})[0];}
+// What storage holds; a value that no control of the choice has is ignored.
+function stored(f){
+  var value=read(f.save);
+  if(value===null)return f.initial;
+  if(!f.choice)return value==='true';
+  return flagOf(f.choice.group,value)?value===f.choice.value:f.initial;
+}
+function follow(id,state){
+  var enabled=all('[data-enabled="'+id+'"]');
+  for(var k=0;k<enabled.length;k++)enabled[k].disabled=!state;
+  var visible=all('[data-visible="'+id+'"]');
+  for(var v=0;v<visible.length;v++)visible[v].hidden=!state;
+}
+var numberFields=Array.prototype.slice.call(all('[data-number]'));
+function good(field){var text=field.value;return /^[0-9]{1,10}$/.test(text)&&+text>=+field.getAttribute('data-min')&&+text<=+field.getAttribute('data-max');}
+// unsaved(): something here is not what is stored.
+function differs(){
+  return flagList.some(function(f){return kept(f)&&on[f.id]!==base[f.id];})||
+    numberFields.some(function(field){var id=field.getAttribute('data-number');return field.getAttribute('data-save')!==null&&good(field)&&field.value!==baseNumber[id];})||
+    languageChanged();
+}
+// Every control shows what is on, and what depends on it follows.
+function sync(){
+  flagList.forEach(function(f){if(f.unsaved&&held)on[f.id]=differs();});
+  flagList.forEach(function(f){
+    if(!f.derived)return;
+    on[f.id]=f.derived.op==='not'?!on[f.derived.of]:f.derived.of.every(function(id){return on[id];});
+  });
+  flagList.forEach(function(f){
+    var boxes=all('[data-flag="'+f.id+'"]');
+    for(var i=0;i<boxes.length;i++)boxes[i].checked=on[f.id];
+    follow(f.id,on[f.id]);
+  });
+  var lists=all('[data-select]');
+  for(var j=0;j<lists.length;j++){
+    var list=lists[j];
+    flagList.forEach(function(f){if(f.choice&&f.choice.group===list.getAttribute('data-select')&&on[f.id])list.value=f.choice.value;});
+  }
+}
+function changed(id){
+  var f=flags[id];
+  if(!held&&kept(f)){
+    if(!f.choice)write(f.save,String(on[id]));
+    else if(on[id])write(f.save,f.choice.value);
+  }
+  sync();
+}
+function boxes(){
+  var found=all('[data-flag]');
+  for(var i=0;i<found.length;i++)(function(box){
     box.addEventListener('change',function(){
       var id=box.getAttribute('data-flag');
-      try{if(save)localStorage.setItem('forge-save-'+save,value||String(box.checked));}catch(e){}
-      var same=all('[data-flag="'+id+'"]');
-      for(var j=0;j<same.length;j++)same[j].checked=box.checked;
-      follow(id,box.checked);
-      // The radio that was on gets no event of its own: what depends on it follows here.
-      if(value){var others=all('input[name="'+box.name+'"]');for(var k=0;k<others.length;k++)follow(others[k].getAttribute('data-flag'),others[k].checked);}
+      if(flags[id].choice){if(!box.checked)return;choose(id);}
+      else on[id]=box.checked;
+      changed(id);
     });
-  })(boxes[i]);
+  })(found[i]);
+  var lists=all('[data-select]');
+  for(var j=0;j<lists.length;j++)(function(list){
+    list.addEventListener('change',function(){
+      var picked=flagOf(list.getAttribute('data-select'),list.value);
+      choose(picked.id);
+      changed(picked.id);
+    });
+  })(lists[j]);
 }
-flags();
 // A number is kept while it is in its range; leaving its field with anything else shows what depends on that.
 function numbers(){
-  var fields=all('[data-number]');
-  for(var i=0;i<fields.length;i++)(function(field){
+  numberFields.forEach(function(field){
     var id=field.getAttribute('data-number');
-    var save=field.getAttribute('data-save');
-    var good=function(){var text=field.value;return /^[0-9]{1,10}$/.test(text)&&+text>=+field.getAttribute('data-min')&&+text<=+field.getAttribute('data-max');};
-    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept){var was=field.value;field.value=kept;if(!good())field.value=was;}}catch(e){}
-    field.addEventListener('input',function(){if(good())follow(id,false);});
+    var name=field.getAttribute('data-save');
+    var value=name&&read(name);
+    if(value){var was=field.value;field.value=value;if(!good(field))field.value=was;}
+    baseNumber[id]=field.value;
+    field.addEventListener('input',function(){if(good(field))on[id]=false;sync();});
     field.addEventListener('change',function(){
-      try{if(save&&good())localStorage.setItem('forge-save-'+save,field.value);}catch(e){}
-      follow(id,!good());
+      if(!held&&name&&good(field))write(name,field.value);
+      on[id]=!good(field);
+      sync();
     });
-  })(fields[i]);
+  });
 }
+// saveSettings: stores what was changed here and nothing else, so that what another window stored stays.
+function save(){
+  numberFields.forEach(function(field){on[field.getAttribute('data-number')]=!good(field);});
+  refused=numberFields.some(function(field){return !good(field);});
+  if(!refused){
+    flagList.forEach(function(f){
+      if(!kept(f)||on[f.id]===base[f.id])return;
+      if(!f.choice)write(f.save,String(on[f.id]));
+      else if(on[f.id])write(f.save,f.choice.value);
+    });
+    numberFields.forEach(function(field){
+      var name=field.getAttribute('data-save'),id=field.getAttribute('data-number');
+      if(name!==null&&field.value!==baseNumber[id])write(name,field.value);
+      baseNumber[id]=field.value;
+    });
+    flagList.forEach(function(f){base[f.id]=on[f.id];});
+    saveLanguage();
+  }
+  sync();
+}
+// What another window stored is read again; what was changed here and not saved yet stays.
+function reload(){
+  var mine=flagList.filter(function(f){return held&&kept(f)&&on[f.id]!==base[f.id];}).map(function(f){return [f.id,on[f.id]];});
+  flagList.forEach(function(f){if(kept(f))on[f.id]=base[f.id]=stored(f);});
+  mine.forEach(function(change){
+    if(!flags[change[0]].choice)on[change[0]]=change[1];
+    else if(change[1])choose(change[0]);
+  });
+  numberFields.forEach(function(field){
+    var id=field.getAttribute('data-number'),name=field.getAttribute('data-save');
+    var value=name&&read(name);
+    if(!value||(held&&field.value!==baseNumber[id]))return;
+    field.value=baseNumber[id]=value;
+  });
+  sync();
+}
+flagList.forEach(function(f){if(kept(f))on[f.id]=base[f.id]=stored(f);});
+boxes();
 numbers();
-// The page stores at once, so anything changed in a window is what an Apply button waits for.
-function waiting(){
-  var mark=all('[data-unsaved]')[0];
-  if(!mark)return;
-  var changed=function(){follow(mark.getAttribute('data-unsaved'),true);};
-  document.addEventListener('change',changed);
-  document.addEventListener('input',changed);
+// The windows of export const windows open over the page, each in a frame of its own: what it does not save is gone
+// with the frame.
+var layers={};
+function address(name){
+  var search=typeof location!=='undefined'&&location.search?location.search.slice(1):'';
+  return '?'+search.split('&').filter(function(p){return p&&!/^(window|setup|all)(=|$)/.test(p);}).concat('window='+name).join('&');
 }
-waiting();
+function drop(name){if(layers[name]){layers[name].layer.remove();delete layers[name];}}
+function make(tag,kind){var el=document.createElement(tag);if(kind)el.setAttribute('class',kind);return el;}
+function openWindow(name){
+  var found=(data.windows||[]).filter(function(w){return w.name===name;})[0];
+  if(!found||layers[name])return;
+  var layer=make('div','forge-window'),box=make('div','forge-window-box'),bar=make('div','forge-window-bar');
+  var title=make('span'),shut=make('button'),frame=make('iframe');
+  var caption=found.root.title?tr(found.root.title):name;
+  title.textContent=caption;
+  shut.textContent='\u00d7';
+  shut.setAttribute('type','button');
+  shut.setAttribute('aria-label','Close');
+  shut.addEventListener('click',function(){drop(name);});
+  frame.setAttribute('src',address(name));
+  frame.setAttribute('title',caption);
+  frame.style.width=(found.root.style.width||480)+'px';
+  frame.style.height=(found.root.style.height||360)+'px';
+  frame.addEventListener('load',function(){frame.focus();});
+  bar.appendChild(title);bar.appendChild(shut);
+  box.appendChild(bar);box.appendChild(frame);
+  layer.appendChild(box);
+  document.body.appendChild(layer);
+  layers[name]={layer:layer,frame:frame};
+}
+function closeWindow(){
+  if(typeof window!=='undefined'&&window.parent&&window.parent!==window)window.parent.postMessage({forge:'close'},'*');
+  else location.search='';
+}
+if(typeof addEventListener==='function'){
+  addEventListener('storage',function(e){
+    if(e.key==='forge-lang')languageStored();
+    else reload();
+  });
+  addEventListener('message',function(e){
+    if(!e.data||e.data.forge!=='close')return;
+    Object.keys(layers).forEach(function(name){if(layers[name].frame.contentWindow===e.source)drop(name);});
+  });
+}
 // Typing in a field changes its state.
 function fields(){
   var inputs=all('[data-field]');
@@ -429,7 +594,7 @@ function fields(){
 }
 fields();
 showAll();
-function stored(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
+function storedLanguage(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
   var m=/[?&]lang=([^&]*)/.exec(typeof location!=='undefined'&&location.search?location.search:'');
   if(!m)return null;
@@ -494,14 +659,31 @@ function apply(choice){
   });
 }
 var select=document.getElementById('forge-lang');
-var initial=queryLang()||stored()||'auto';
+var initial=queryLang()||storedLanguage()||'auto';
+var keptLanguage;
+function showLanguage(choice){if(select)select.value=select.getAttribute('data-auto')?choice:resolve(choice);}
+function storeLanguage(){try{localStorage.setItem('forge-lang',select.value);}catch(e){}}
+// In a window that keeps its changes, the language applies at once and is stored with the rest.
+function languageChanged(){return held&&!!select&&select.value!==keptLanguage;}
+function saveLanguage(){if(languageChanged()){keptLanguage=select.value;storeLanguage();}}
+function languageStored(){
+  var choice=storedLanguage()||'auto';
+  if(languageChanged())return;
+  showLanguage(choice);
+  if(select)keptLanguage=select.value;
+  if(languages.length)apply(choice);
+  sync();
+}
+showLanguage(initial);
 if(select){
-  select.value=select.getAttribute('data-auto')?initial:resolve(initial);
+  keptLanguage=select.value;
   select.addEventListener('change',function(){
-    try{localStorage.setItem('forge-lang',select.value);}catch(e){}
+    if(!held)storeLanguage();
     apply(select.value);
+    sync();
   });
 }
+sync();
 if(languages.length)apply(initial);
 ${RELOAD}
 })();`;
@@ -516,11 +698,11 @@ function shown(value: TextValue): string {
   return textOf({ ...value, text: plainText(value.text), ...(value.plural === undefined ? {} : { plural: plainText(value.plural) }) });
 }
 
-function document_(title: string, body: string, script: string, extra = ''): string {
+function document_(title: string, body: string, script: string, css = ''): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>${esc(title)}</title><style>${CSS}</style></head>
-<body>${body}${extra}<script>${script}</script></body></html>
+<title>${esc(title)}</title><style>${CSS}${css}</style></head>
+<body>${body}<script>${script}</script></body></html>
 `;
 }
 
@@ -532,6 +714,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const texts: Texts = [];
   const card = renderNode(ir.root, { ir, texts, languages, gradients: { next: 0 } });
   const apply = own ? ir.flags?.find((flag) => flag.unsaved) : undefined;
+  const held = own ? { held: true } : {};
   const mark = apply ? `<span hidden data-unsaved="${esc(apply.id)}"></span>` : '';
   const cli = ir.commands.length
     ? `<section id="forge-cli"><strong>CLI</strong><p>${ir.commands
@@ -542,7 +725,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
         .join('')}</p><div id="forge-cli-out"></div></section>`
     : '';
   const select =
-    languages.length && !hasSelect(ir.root)
+    languages.length && !hasLanguageSelect(ir.root)
       ? `<p><select id="forge-lang" data-auto="1" aria-label="Language">${languageOptions(languages, true)}</select></p>`
       : '';
   // The app is the page; the language picker and the CLI panel sit below it and never shrink it.
@@ -550,9 +733,11 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
   const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${mark}${notice}${tools}`;
-  const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, icons: undefined, languages, texts })}</script>`;
+  const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, ...held, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
-  return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT);
+  const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
+  const css = (hasRows(ir.root) ? ROW_CSS : '') + (ir.windows ? WINDOW_CSS : '');
+  return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT, css);
 }
 
 export function renderErrorPage(errors: string[]): string {

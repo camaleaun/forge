@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { buildProjectIr } from '../../src/project/build.ts';
 import { renderPage } from '../../src/dev/render.ts';
 import { generateProject } from '../../src/gen/index.ts';
+import { browser, open } from '../dev/preview-dom.ts';
 
 const fixture = fileURLToPath(new URL('../fixtures/hello-app', import.meta.url));
 const TOP = `const size = choice('small', { save: 'size' });\nconst tone = choice('dark');\n`;
@@ -61,7 +62,10 @@ describe('given radios of two choices', () => {
     assert.match(page, /<input type="radio" name="c1" data-flag="f3" data-value="dark" checked>/);
   });
   it('when the preview has a stored value no radio has, then it is ignored', async () => {
-    assert.match(renderPage((await build()).ir!), /kept&&value&&!all\('input\[name="'\+box\.name\+'"\]\[data-value="'\+kept\+'"\]'\)\.length\)kept=null/);
+    const shared = browser();
+    shared.storage.set('forge-save-size', 'huge');
+    const page = open(renderPage((await build()).ir!), shared);
+    assert.deepEqual(page.find('data-save', 'size').map((radio) => radio.checked), [true, false]);
   });
   it('when the macOS project is generated, then a click turns the others of the choice off and the value is kept', async () => {
     const code = await source('macos', 'ui_macos.mm');
