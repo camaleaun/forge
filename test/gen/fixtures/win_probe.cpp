@@ -41,6 +41,8 @@
 //   check           ticks its check box
 //   shot FILE       saves it as a .bmp
 #include <windows.h>
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
 
 #include <commctrl.h>
 
@@ -51,6 +53,22 @@
 #include <cstring>
 #include <string>
 #include <vector>
+
+// Whether an icon can be put in the notification area here at all, from a window of the probe's own.
+bool tray_works() {
+  NOTIFYICONDATAW data = {};
+  data.cbSize = sizeof(data);
+  data.hWnd = CreateWindowExW(0, L"Static", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, nullptr, nullptr);
+  data.uID = 1;
+  data.uFlags = NIF_ICON;
+  data.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+  const bool added = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+  if (added) Shell_NotifyIconW(NIM_DELETE, &data);
+  DestroyWindow(data.hWnd);
+  return added;
+}
+
+// The arguments as UTF-8, whatever the code page of the machine: texts are compared in it.
 
 namespace {
 
@@ -526,7 +544,7 @@ int drive(int argc, char** argv) {
     else if (command == "syscommand-close") PostMessageW(g_window, WM_SYSCOMMAND, SC_CLOSE, 0);
     else if (command == "tray-click") PostMessageW(g_window, WM_APP + 2, 0, WM_USER);  // NIN_SELECT
     else if (command == "visible") std::printf(IsWindow(g_window) ? "visible %d\n" : "gone\n", IsWindowVisible(g_window) ? 1 : 0);
-    else if (command == "taskbar") std::printf("taskbar %d\n", FindWindowW(L"Shell_TrayWnd", nullptr) ? 1 : 0);
+    else if (command == "trayworks") std::printf("trayworks %d\n", tray_works() ? 1 : 0);
     else return std::printf("unknown command: %s\n", command.c_str()), 2;
     std::fflush(stdout);
   }
@@ -535,7 +553,6 @@ int drive(int argc, char** argv) {
 
 }  // namespace
 
-// The arguments as UTF-8, whatever the code page of the machine: texts are compared in it.
 int wmain(int argc, wchar_t** wide) {
   if (argc > 3 && std::wcscmp(wide[2], L"limited") == 0) return run_limited(argc - 3, wide + 3);
   std::vector<std::string> values;

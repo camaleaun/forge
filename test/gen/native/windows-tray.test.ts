@@ -76,11 +76,11 @@ describe('given the tray of a Windows app', { skip }, () => {
 
   it('when closing keeps it in the tray, then the window hides, the icon brings it back and Quit ends it', async () => {
     const app = open(kept);
-    const [shown, bar] = await app.drive('wait', '500', 'visible', 'taskbar');
+    const [shown, works] = await app.drive('wait', '500', 'visible', 'trayworks');
     assert.equal(shown, 'visible 1');
-    console.log(`Windows ${process.arch}: ${bar}`);
-    // Without a taskbar there is no icon, and a window hidden there could not be brought back: closing quits.
-    if (bar === 'taskbar 0') {
+    console.log(`Windows ${process.arch}: ${works}`);
+    // Where no program can add an icon, a window hidden there could not be brought back: closing quits.
+    if (works === 'trayworks 0') {
       await app.drive('syscommand-close');
       assert.ok(await app.exited());
       return;
