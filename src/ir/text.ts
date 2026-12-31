@@ -2,7 +2,7 @@ import { formatPrintf } from '../i18n/format.ts';
 import { plainText } from '../i18n/mnemonic.ts';
 import { Raw } from '../i18n/message.ts';
 import type { Message } from '../i18n/message.ts';
-import type { Binding, Ir, MessageText, Node, TextValue } from './types.ts';
+import type { Binding, Ir, MessageText, Node, TextValue, Words } from './types.ts';
 
 export function toTextValue(value: string | Message | Raw): TextValue {
   if (typeof value === 'string') return { kind: 'literal', value };
@@ -31,13 +31,13 @@ function textValuesOf(ir: Ir): TextValue[] {
     if (content && content.kind !== 'state') values.push(content);
     if (node.count && node.count.kind !== 'state') values.push(node.count);
     if (node.choose?.filter) values.push(node.choose.filter.name);
-    if (node.table) values.push(...node.table.columns.map((column) => column.title), ...node.table.rows.flatMap((row) => row.cells));
+    if (node.table) values.push(...node.table.columns.map((column) => column.title), ...node.table.columns.flatMap((column) => Object.values(column.texts ?? {})), ...node.table.rows.flatMap((row) => row.cells));
     node.children.forEach(visit);
   };
   visit(ir.root);
   if (ir.setup) visit(ir.setup);
   for (const window of ir.windows ?? []) visit(window.root);
-  for (const state of ir.states) values.push(state.initial);
+  for (const state of ir.states) values.push(state.initial, ...Object.values(state.program?.texts ?? {}));
   for (const handler of ir.handlers) for (const effect of handler.effects) if (effect.op === 'set') values.push(effect.value);
   for (const command of ir.commands) values.push(command.description);
   return values;
@@ -84,13 +84,15 @@ export function englishIr(ir: Ir): Ir {
     const plain = { ...value, text: plainText(value.text), ...(value.plural === undefined ? {} : { plural: plainText(value.plural) }) };
     return { kind: 'literal', value: textOf(plain) };
   };
+  // These stay patterns: the program gives the arguments.
+  const words = (texts: Words): Words => Object.fromEntries(Object.entries(texts).map(([key, value]) => [key, value.kind === 'literal' ? value : { ...value, text: plainText(value.text) }]));
   const node = (n: Node): Node => ({
     ...n,
     ...(n.title ? { title: literal(n.title) } : {}),
     ...(n.content && n.content.kind !== 'state' ? { content: literal(n.content) } : {}),
     ...(n.count && n.count.kind !== 'state' ? { count: literal(n.count) } : {}),
     ...(n.choose?.filter ? { choose: { ...n.choose, filter: { ...n.choose.filter, name: literal(n.choose.filter.name) } } } : {}),
-    ...(n.table ? { table: { ...n.table, columns: n.table.columns.map((column) => ({ ...column, title: literal(column.title) })), rows: n.table.rows.map((row) => ({ ...row, cells: row.cells.map(literal) })) } } : {}),
+    ...(n.table ? { table: { ...n.table, columns: n.table.columns.map((column) => ({ ...column, title: literal(column.title), ...(column.texts ? { texts: words(column.texts) } : {}) })), rows: n.table.rows.map((row) => ({ ...row, cells: row.cells.map(literal) })) } } : {}),
     children: n.children.map(node),
   });
   return {
@@ -98,7 +100,7 @@ export function englishIr(ir: Ir): Ir {
     root: node(ir.root),
     ...(ir.setup ? { setup: node(ir.setup) } : {}),
     ...(ir.windows ? { windows: ir.windows.map((window) => ({ name: window.name, root: node(window.root) })) } : {}),
-    states: ir.states.map((s) => ({ ...s, initial: literal(s.initial) })),
+    states: ir.states.map((s) => ({ ...s, initial: literal(s.initial), ...(s.program?.texts ? { program: { ...s.program, texts: words(s.program.texts) } } : {}) })),
     handlers: ir.handlers.map((h) => ({ id: h.id, effects: h.effects.map((e) => (e.op === 'set' ? { ...e, value: literal(e.value) } : e)) })),
     commands: ir.commands.map((c) => ({ ...c, description: literal(c.description) })),
   };

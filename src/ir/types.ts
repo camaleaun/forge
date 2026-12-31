@@ -11,7 +11,10 @@ export type MessageText = {
 export type TextValue = { kind: 'literal'; value: string } | MessageText;
 // Navigation between the <step>s of a window: next, back or a named step; quit closes the app.
 export type GoTarget = 'next' | 'back' | { step: string };
-export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'install' } | { op: 'uninstall' } | { op: 'language'; action: 'retry' | 'english' };
+// What the program is asked, by name, is a `call`. An action with a condition is flat, so that whoever looks for an
+// effect sees every one: { op: 'when' }, what is done while the flag is on, { op: 'else' } and what is done while it is
+// off (or neither), { op: 'end' }. One can be inside another.
+export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'install' } | { op: 'uninstall' } | { op: 'language'; action: 'retry' | 'english' } | { op: 'call'; name: string } | { op: 'when'; flag: string } | { op: 'else' } | { op: 'end' };
 
 // A state computed from others: not(a), or all of them (enabled inside a <group> that is enabled too). What it is made
 // of always comes before it in Ir.flags.
@@ -32,14 +35,21 @@ export type Shortcut = { ctrl?: true; alt?: true; shift?: true; key: string };
 // An <item> that macOS moves to the application menu.
 export type Role = 'about' | 'preferences' | 'quit' | 'show';  // show: of a <tray>, brings the window back
 
+// The texts of the values a program gives by a key ("paused"): a message is a pattern, filled with the arguments of the
+// value. A value that is not one of the keys is shown as it is.
+export type Words = Record<string, TextValue>;
+
 // A <table>: fixed columns and rows, all data. Cells are shown as written; __() translates one. With `group`, the
 // selected row is a value of that choice: `picked` is the one it starts with (no row may have it: nothing is selected).
 // Only the values the app asks about with is() are flags: picking a row turns on the flag of its value, if there is
 // one, and every other flag of the group off.
+// With `program`, the rows are the ones of programRows(name): `rows` has only those of the preview, there is no `group`,
+// and one row can always be selected, which the program hears of. `texts` is only in the columns of such a table.
 export type Table = {
+  program?: string;
   group?: string;
   picked?: string;
-  columns: { title: TextValue; width: number; align?: 'center' | 'end' }[];
+  columns: { title: TextValue; width: number; align?: 'center' | 'end'; texts?: Words }[];
   rows: { value?: string; cells: TextValue[] }[];
 };
 
@@ -125,9 +135,13 @@ export type Ir = {
   // export const windows: the windows the app opens with openWindow(name). Absent when it opens none.
   windows?: { name: string; root: Node }[];
   // `save`: the name a text is stored under.
-  states: { id: string; initial: TextValue; save?: string; install?: 'folder' | 'error' | 'installedVersion' }[];
-  // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; install?: 'startMenu' | 'desktop' | 'quickLaunch' | 'firewall' | 'deleteSettings' | 'status'; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived }[];
+  // `program`: a text that only the program gives (programText).
+  states: { id: string; initial: TextValue; save?: string; program?: { name: string; texts?: Words }; install?: 'folder' | 'error' | 'installedVersion' }[];
+  // The states that are on or off; `program` is the name of one that only the program changes (programFlag). Absent when the app has none.
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived; program?: string; install?: 'startMenu' | 'desktop' | 'quickLaunch' | 'firewall' | 'deleteSettings' | 'status' }[];
+  // The names that the C++ of the app defines besides those of its flags and states (see gen/program.ts). Absent when
+  // the app has nothing of the kind.
+  program?: { rows: { name: string; onPick?: string }[]; calls: string[] };
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

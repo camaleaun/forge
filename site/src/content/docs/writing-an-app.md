@@ -166,9 +166,9 @@ carry the drawing code (Core Graphics on macOS, Cairo on Linux, Direct2D on Wind
 
 Handlers (`onClick` functions and command `run` functions) are **executed once at build time** and the effects they perform are recorded. The generated program replays those effects; it carries no JavaScript. That has consequences:
 
-- Handlers can only do what forge can record: today, calling `set` on a state with a string value, and the navigation of [steps](#screens-steps) (`next`, `back`, `goTo`, `quit`).
+- Handlers can only do what forge can record: calling `set` on a state with a string value, the navigation of [steps](#screens-steps) (`next`, `back`, `goTo`, `quit`), opening and closing windows, and `call` and `when` (see [The program behind the screens](#the-program-behind-the-screens)).
 - Reading a state's value is an error, and so are async handlers, exceptions and non-string values.
-- A handler cannot depend on runtime data, such as the current time or user input.
+- A handler cannot read runtime data, such as the current time or user input. `when` picks between two actions by a state, and the rest is for the C++ of the app.
 
 ## Groups and text fields
 
@@ -281,6 +281,8 @@ A cell is data: a string or a number is shown as written, and `__()` translates 
 Without `group` nothing in a table can be selected. With `group={choice}` one row can be: every `<row>` needs its own `value`, and `is(torrent, 'a')` is on while that row is the selected one. A choice that starts with a value no row has, such as `'none'`, starts with nothing selected, and `is(torrent, 'none')` is on until a row is picked. Only the values the app asks about become states, so a long table costs no more than its data. The table is the only thing that changes its choice: it takes no `save`, no radio, list or menu item shares it, and only the window of the table can ask about it.
 
 A right click on a row selects it and then shows the `contextMenu`. `visible` works; there is no `enabled`. Its size does not come from its rows: it is 240×120 px until `flex`, `width`, `height` or stretching say otherwise.
+
+A table whose rows change while the app runs has `rows={…}` instead: see [The program behind the screens](#the-program-behind-the-screens).
 
 ## Stored texts and file dialogs
 
@@ -559,6 +561,81 @@ button   { width: 85px; height: 24px; }
 
 - The divider is a view with `height: 1px` and a translucent gray `background`; the space between the line and the buttons is the footer's top padding.
 - A header band is the same idea: `<view class="header">` as the first child with `flex-direction: row` and `justify-content: space-between` (text on the left, an `<image>` later). A light header band needs its own text colour pair for dark mode, because text colours do not adapt to a fixed background.
+
+## The program behind the screens
+
+> All of it works on macOS, Windows and Linux, and in the preview.
+
+What an app does besides showing windows is C++ of its own. `package.json` lists the files:
+
+```json
+"forge": { "native": ["native/engine.cpp", "native/engine.hpp", { "file": "native/simulation.cpp", "only": "prerelease" }] }
+```
+
+The paths are relative to the folder of `package.json` and may start with `../`. The `.cpp` files are compiled with the app; the headers (`.hpp`, `.h`) are copied, and the files keep their places beside each other. The app is built without exceptions and RTTI. An entry with `"only": "prerelease"` is left out of a version without a suffix such as `-rc.1`.
+
+The screens name what they need, and the C++ defines a function for each name:
+
+| In the screens | What it is | The C++ defines |
+|---|---|---|
+| `programRows('torrents', { onPick: 'pickTorrent' })` | The rows of a `<table rows={…}>` | `std::vector<forge::Row> torrents()` and `void pickTorrent(const std::string& id)` |
+| `programFlag('canStart')` | A state that is on or off, for `enabled`, `visible`, `not()` and `when()` | `bool canStart()` |
+| `programText('seeds')` | A text, shown like a state: `<text>{seeds}</text>`, `count={seeds}` | `forge::Value seeds()` |
+| `call('start')` | An action: `onClick={call('start')}` | `void start()` |
+
+```tsx
+const torrents = programRows('torrents', { onPick: 'pickTorrent', preview: [{ id: 'a', cells: ['Sample.bin', 'paused', ['left', 8, 40]] }] });
+const canStart = programFlag('canStart', { preview: true });
+const seeds = programText('seeds', { texts: { known: __('%s connected, %s known') }, preview: ['known', 36, 796] });
+
+<table rows={torrents}>
+  <column width={200}>{__('Name')}</column>
+  <column width={90} texts={{ paused: __('Paused'), done: __('Finished') }}>{__('Status')}</column>
+  <column width={90} texts={{ left: _x('%dm %ds', 'time left') }}>{__('Time left')}</column>
+</table>
+<button enabled={canStart} onClick={call('start')}>{__('Start')}</button>
+<text>{seeds}</text>
+```
+
+```cpp
+#include "forge_program.hpp"  // generated: declares the functions, and includes rows.hpp
+
+namespace forge_program {
+
+std::vector<forge::Row> torrents() {
+  return {{"a", {"Sample.bin", "paused", {"left", {"8", "40"}}}}};
+}
+void pickTorrent(const std::string& id) { picked = id; }  // "" when no row is selected
+bool canStart() { return picked == "a"; }
+forge::Value seeds() { return {"known", {"36", "796"}}; }
+void start() { /* … */ }
+
+}  // namespace forge_program
+```
+
+- **The words stay in the screens.** The program gives a state (`"paused"`), and `texts` has its text, which can be translated. A value can carry the arguments of its text: `{"left", {"8", "40"}}`. A value that is not in `texts` is shown as it is, and `texts: { '': '0' }` says something for an empty one. These texts have no plural yet.
+- **Rows.** Each one has an `id` that is unique and never shown. One row can be selected, and the selection follows the `id` when rows move. When that row goes away nothing is selected, and `onPick` hears of it with an empty id. `onPick` is optional. A table with `rows` has no `group`, and each `programRows` is shown by one table.
+- **When it is read.** forge calls these functions on the main thread: before a window shows, and after each `call()`, each selection and each `forge::changed()`. The program calls `forge::changed()` when something changes by itself. It works from any thread, and many calls make one refresh. Do not call it while holding a lock that these functions take.
+- **A name that is missing in the C++ does not link.** An app or a version without any `.cpp` file gets an empty program: no rows, everything off, actions that do nothing.
+- **The preview runs no C++.** It shows what `preview` says, and an action shows a note. Nothing of `preview` goes into the app.
+
+The program does not run in the first-run screens or in `commands`.
+
+### Actions with a condition
+
+`when(state, action, otherAction)` does one thing while a state is on and another, or nothing, while it is off. The state is any that is on or off, such as a stored one or `is(…)`.
+
+```tsx
+const ask = state(true, { save: 'askBeforeRemoving' });
+
+<button onClick={when(ask, () => openWindow('confirm'), call('remove'))}>{__('Remove')}</button>
+```
+
+`call()` and `when()` are also steps of a handler, done in order; a `when(programFlag(…))` after a `call()` still sees the value from before it. To ask about what was selected when a window opened, tell the program first:
+
+```tsx
+const askRemove = () => { call('askRemove'); openWindow('confirm'); };
+```
 
 ## Commands (the CLI in the binary)
 

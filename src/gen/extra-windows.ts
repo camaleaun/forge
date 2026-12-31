@@ -6,6 +6,7 @@ import { textOf } from '../ir/text.ts';
 import { cppString } from './escape.ts';
 import { hasChoices } from './choices.ts';
 import { hasNumbers } from './numbers.ts';
+import { conditions } from './program.ts';
 
 const nodesOf = (node: Node): Node[] => [node, ...node.children.flatMap(nodesOf)];
 
@@ -25,6 +26,8 @@ export function windowFlags(ir: Ir, root: Node): Ir['flags'] {
   };
   const nodes = nodesOf(root);
   for (const node of nodes) [node.checked, node.enabledBy, node.visibleBy, node.number].forEach(use);
+  const clicked = new Set(nodes.map((node) => node.on?.click));
+  conditions(ir, ir.handlers.filter((handler) => clicked.has(handler.id))).forEach(use);
   // The selection of a table turns the flags of its choice on and off, wherever they are used from.
   for (const node of nodes) if (node.table?.group !== undefined) flags.filter((flag) => flag.choice?.group === node.table!.group).forEach((flag) => use(flag.id));
   // A language chosen in a window that saves is put back when the window is left without saving. That is written

@@ -14,6 +14,10 @@
 //                   dump counts in that scale from then on
 //   wait MS         waits
 //   until TEXT MS   waits until a visible control or the title has that text
+//   list N          the Nth visible list view (from 0): how many rows it has and which one is selected (-1: none)
+//   rows N COUNT    its first visible row, the one the keys start from, and the texts of COUNT rows from the first
+//   showrow N ROW   scrolls it until that row can be seen
+//   letter C        types a letter into the focused control
 //   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
 //   choose INDEX    picks an item of that menu
 //   bar             the titles of the menu bar
@@ -254,6 +258,38 @@ void print_list(int index) {
   const HWND list = list_at(index);
   if (!list) return static_cast<void>(std::puts("no list"));
   std::printf("list %d %d\n", static_cast<int>(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), static_cast<int>(SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED)));
+}
+// Its first visible row and the one the arrow keys start from, and the texts of its rows from the first visible one on:
+// they are read in the memory of the program, as a list view asks.
+void print_rows(int index, int wanted) {
+  const HWND list = list_at(index);
+  if (!list) return static_cast<void>(std::puts("no list"));
+  const int top = static_cast<int>(SendMessageW(list, LVM_GETTOPINDEX, 0, 0));
+  std::printf("top %d focused %d\n", top, static_cast<int>(SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_FOCUSED)));
+  const HANDLE program = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, g_pid);
+  struct Asked {
+    LVITEMW item;
+    wchar_t text[256];
+  };
+  Asked* const theirs = static_cast<Asked*>(VirtualAllocEx(program, nullptr, sizeof(Asked), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+  const int count = static_cast<int>(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0));
+  const int columns = static_cast<int>(SendMessageW(reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0)), HDM_GETITEMCOUNT, 0, 0));
+  for (int row = top; row < count && row < top + wanted; ++row) {
+    std::printf("row");
+    for (int column = 0; column < columns; ++column) {
+      Asked ours = {};
+      ours.item.iSubItem = column;
+      ours.item.pszText = theirs->text;
+      ours.item.cchTextMax = 256;
+      WriteProcessMemory(program, theirs, &ours, sizeof(ours), nullptr);
+      SendMessageW(list, LVM_GETITEMTEXTW, static_cast<WPARAM>(row), reinterpret_cast<LPARAM>(&theirs->item));
+      ReadProcessMemory(program, theirs, &ours, sizeof(ours), nullptr);
+      std::printf("|%s", utf8(ours.text).c_str());
+    }
+    std::puts("");
+  }
+  VirtualFreeEx(program, theirs, 0, MEM_RELEASE);
+  CloseHandle(program);
 }
 // A press on row `row` of it (past the last one: on no row), with the left or the right button.
 void press_row(int index, int row, bool right) {
@@ -663,6 +699,13 @@ int drive(int argc, char** argv) {
     else if (command == "accept") answer_dialog(argv[++i], IDOK);
     else if (command == "leave") answer_dialog("", IDCANCEL);
     else if (command == "list") print_list(std::atoi(argv[++i]));
+    else if (command == "rows") {
+      const int index = std::atoi(argv[++i]);
+      print_rows(index, std::atoi(argv[++i]));
+    } else if (command == "showrow") {
+      const int index = std::atoi(argv[++i]);
+      SendMessageW(list_at(index), LVM_ENSUREVISIBLE, static_cast<WPARAM>(std::atoi(argv[++i])), FALSE);
+    } else if (command == "letter") PostMessageW(focus() ? focus() : g_window, WM_CHAR, static_cast<WPARAM>(argv[++i][0]), 1), Sleep(150);
     else if (command == "row" || command == "rightrow") {
       const int index = std::atoi(argv[++i]);
       press_row(index, std::atoi(argv[++i]), command == "rightrow");

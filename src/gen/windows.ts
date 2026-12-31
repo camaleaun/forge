@@ -11,7 +11,7 @@ import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
-import { flagCode, flagIndex, isMultiline, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
+import { asked as askedBy, flagCode, flagIndex, isMultiline, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
 import { savedTexts } from './extra-windows.ts';
 import { drivesInstall } from './install.ts';
@@ -22,6 +22,7 @@ import { tableLayout } from './windows-table.ts';
 import { menuRow, menusOf } from './windows-menu.ts';
 import { trayHook } from './windows-tray.ts';
 import { listsOf } from './windows-list.ts';
+import { isOnBody, programFlagLines, programTexts } from './program.ts';
 import type { Widget } from './windows-layout.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -81,6 +82,7 @@ class App {
   readonly states: string[];
   private readonly installs: boolean;  // the screens drive the installation: an associate box stays a box
   readonly saved: string[];  // the stored texts of the window, as g_text numbers them
+  readonly given: string[];  // the texts of the program that the window shows
   readonly variants: boolean;
   readonly titles: number;  // the menus of the menu bar
   readonly views: number[][] = [];  // of each view that scrolls: {bar, first, count, box, boxes, parent}
@@ -99,6 +101,7 @@ class App {
     this.size = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
     this.states = ir.states.map((state) => state.id);
     this.saved = savedTexts(ir, ir.root).map((state) => state.id);
+    this.given = programTexts(ir, ir.root);
     this.titles = layout.menubar?.length ?? 0;
     this.root = this.visit(layout, undefined, false);
     if (this.widgets.some((widget) => widget.node.languages !== undefined) && !this.translated) throw new Error('<select language> needs at least one language pack');
@@ -201,15 +204,19 @@ class App {
     return node.icon !== undefined && node.content?.kind === 'literal' && node.content.value === '';
   }
 
-  isSaved(value: LayoutNode['content']): boolean {
-    return value?.kind === 'state' && this.saved.includes(value.state);
+  // A stored text and one of the program have their own way into what shows them.
+  apart(state: string): boolean {
+    return this.saved.includes(state) || this.given.includes(state);
+  }
+  isApart(value: LayoutNode['content']): boolean {
+    return value?.kind === 'state' && this.apart(value.state);
   }
 
   // The text a control is made with: a literal, or the first value of a state; bound texts come from refresh_all().
   initialText(widget: Widget): string {
     const { content } = widget.node;
     if (isNumberField(widget)) return String(this.ir.flags![flagIndex(this.ir, widget.node.number!)].number!.initial);
-    if (this.isSaved(content) || (widget.node.kind === 'input' && this.saved.includes(widget.node.value!))) return '';
+    if (this.isApart(content) || (widget.node.kind === 'input' && this.saved.includes(widget.node.value!))) return '';
     if (widget.node.kind === 'input') {
       const initial = this.translated ? undefined : this.ir.states.find((state) => state.id === widget.node.value)?.initial;
       return initial ? textOf(initial).replace(/\r?\n/g, '\r\n') : '';
@@ -249,7 +256,7 @@ class App {
   // Without language packs the generator knows the text of a label or a button: a constant, or the buffer of a state.
   knownText(widget: Widget): string | undefined {
     const { content, kind } = widget.node;
-    if (this.translated || this.isSaved(content) || (kind !== 'text' && kind !== 'button' && kind !== 'frame' && !isToggle(widget))) return undefined;
+    if (this.translated || this.isApart(content) || (kind !== 'text' && kind !== 'button' && kind !== 'frame' && !isToggle(widget))) return undefined;
     return content?.kind === 'state' ? `text_${content.state}` : wide(this.initialText(widget));
   }
 
@@ -291,7 +298,7 @@ class App {
     if (widget.bar) return { type: 'L"SCROLLBAR"', style: 'SBS_VERT' };
     if (node.kind === 'table') {
       const untitled = node.table!.columns.every((column) => column.title.kind === 'literal' && column.title.value === '');
-      return { type: 'WC_LISTVIEWW', style: styles('WS_TABSTOP', 'WS_BORDER', 'LVS_REPORT', 'LVS_SINGLESEL', 'LVS_SHOWSELALWAYS', 'LVS_NOSORTHEADER', untitled ? 'LVS_NOCOLUMNHEADER' : '') };
+      return { type: 'WC_LISTVIEWW', style: styles('WS_TABSTOP', 'WS_BORDER', 'LVS_REPORT', 'LVS_SINGLESEL', 'LVS_SHOWSELALWAYS', 'LVS_NOSORTHEADER', untitled ? 'LVS_NOCOLUMNHEADER' : '', node.table!.program === undefined ? '' : 'LVS_OWNERDATA') };
     }
     if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX', 'WS_CLIPSIBLINGS') };
     if (isMultiline(widget)) return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'ES_MULTILINE', 'ES_AUTOVSCROLL', 'ES_WANTRETURN') };
@@ -472,7 +479,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && (app.saved.length > 0 || ir.flags?.some((flag) => flag.save !== undefined) === true);
   // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
-  const flagged = drafting || menuFlags.any || followed || app.saved.length > 0 || usesFlags(controls, app.widgets) || typeof app.root.node.tray?.closeToTray === 'string' || (drives && ir.flags !== undefined);
+  const flagged = drafting || menuFlags.any || followed || app.saved.length > 0 || usesFlags(ir, controls, app.widgets) || typeof app.root.node.tray?.closeToTray === 'string' || (drives && ir.flags !== undefined);
   const states = flagged ? flagCode(ir, controls, { tabled, appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, menu: menuFlags, held: second !== undefined || drives, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
@@ -486,6 +493,27 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // Picking a row only changes what is on: nothing of a table is stored.
   if (followed) functions.push(fn('void table_picked()', ['sync_flags();', ...(showing ? ['layout();'] : [])]));
   if (translated && lists.length > 0) globals.push('std::string g_table_language = "\\n";  // the language of the tables: none yet');
+
+  // --- the program ---
+  const fed = lists.filter((list) => list.rows !== undefined);
+  const said = controls.filter((widget) => !widget.gone).flatMap((widget) => {
+    const { content, count } = widget.node;
+    const shown = (value: LayoutNode['content'], how: string): string[] => (value?.kind === 'state' && app.given.includes(value.state) ? [`{${widget.control}, StateId::${value.state}, ${how}}`] : []);
+    return [...shown(content, isRow(widget) ? 'kProgramRow' : 'kProgramLabel'), ...shown(count, 'kProgramCount')];
+  });
+  const told = states !== undefined && programFlagLines(ir).length > 0;
+  const hooked = fed.length > 0 || said.length > 0 || told;
+  if (hooked) {
+    if (said.length > 0) globals.push(`constexpr ProgramText kProgramTexts[] = {${said.join(', ')}};`);
+    const texts = `show_program_texts(h, kProgramTexts, ${said.length})`;
+    // It runs at every change of the program: the window is laid out only for one that can move something.
+    const moves = told && showing;
+    functions.push(fn('void program_changed()', [
+      ...fed.map((list) => `show_rows(h[${list.control}], ${list.rows});`),
+      ...(said.length === 0 ? [] : [moves ? `const bool changed = ${texts};` : `if (${texts}) layout();`]),
+      ...(!told ? [] : moves ? [`bool before[${ir.flags!.length}];`, 'memcpy(before, g_flags, sizeof(before));', 'sync_flags();', `if (${said.length > 0 ? 'changed || ' : ''}memcmp(before, g_flags, sizeof(before)) != 0) layout();`] : ['sync_flags();']),
+    ]));
+  }
 
   // --- texts ---
   const words = (value: TextValue, marked = false): string =>
@@ -533,7 +561,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       ...(room === 0 ? [] : held ? [`static constexpr StateId kHeld[] = {${held.map((id) => `StateId::${id}`).join(', ')}};`, `for (int i = 0; i < ${room}; ++i)`, '  if (kHeld[i] == id) g_states[i] = text;', 'refresh_all();'] : ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();']),
     ]));
   } else {
-    const cases = app.states.filter((id) => !app.saved.includes(id)).flatMap((id) => {
+    const cases = app.states.filter((id) => !app.apart(id)).flatMap((id) => {
       const widgets = stateWidgets(id);
       const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], text);`);
       if (widgets.length === 0) return held.length > 0 ? [{ id, lines: held }] : [];
@@ -581,6 +609,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     }
   }
   surface.push('.set_state = set_state');
+  if (askedBy(ir).size > 0) surface.push(`.is_on = [](FlagId id) { ${isOnBody(ir)} }`);
   if (used.next) surface.push(`.go_next = ${stepped ? '[] { show_step(g_step + 1); }' : '[] {}'}`);
   if (used.back) surface.push(`.go_back = ${stepped ? '[] { if (g_step > 0) show_step(g_step - 1); }' : '[] {}'}`);
   if (used.step) surface.push(`.go_step = ${stepped ? '[](StepId id) { show_step(static_cast<std::size_t>(id)); }' : '[](StepId) {}'}`);
@@ -1134,6 +1163,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   run.push(
     ...(states?.starts ?? []),
     ...(drives ? installStart(ir, controls, setText) : []),
+    ...(hooked ? ['forge::add_hook(program_changed);'] : []),
     'layout();',
     ...(second ? ['ShowWindow(g_window, SW_SHOW);'] : [...(of ? ['g_main_window = g_window;'] : []), 'ShowWindow(g_window, SW_SHOWDEFAULT);', '', 'MSG message;', 'while (GetMessageW(&message, nullptr, 0, 0) > 0) {']),
   );
@@ -1150,7 +1180,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     );
   }
   if (shared_open) {
-    const reload = [...lists.map((list) => `select_row(h[${list.control}], ${list.name});`), ...(states?.reload ?? [])];
+    const reload = [...lists.filter((list) => !list.rows).map((list) => `select_row(h[${list.control}], ${list.name});`), ...(states?.reload ?? [])];
     run.unshift(
       ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
       ...(reload.length > 0 ? ['if (shown_again(kParts, [] {', ...reload.map((line) => `  ${line}`), '})) return;'] : ['if (shown_again(kParts, nullptr)) return;']),
@@ -1161,7 +1191,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
       'if (g_window) {',
       '  if (!IsWindowVisible(g_window)) {',
-      ...[...lists.map((list) => `select_row(h[${list.control}], ${list.name});`), ...(states?.reload ?? [])].map((line) => `    ${line}`),
+      ...[...lists.filter((list) => !list.rows).map((list) => `select_row(h[${list.control}], ${list.name});`), ...(states?.reload ?? [])].map((line) => `    ${line}`),
       '    layout();',
       '    ShowWindow(g_window, SW_SHOW);',
       '  }',
@@ -1204,7 +1234,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n' : ''}${translated || choosers.length > 0 ? '#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}${drives ? '#include "win_install.hpp"\n' : ''}#include "win_kit.hpp"
-${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${menus?.tray ? '#include "win_tray.hpp"\n' : ''}${lists.length > 0 ? '#include "win_list.hpp"\n' : ''}${texted ? '#include "win_texts.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
+${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${menus?.tray ? '#include "win_tray.hpp"\n' : ''}${lists.length > 0 ? '#include "win_list.hpp"\n' : ''}${texted ? '#include "win_texts.hpp"\n' : ''}${said.length > 0 ? '#include "win_program.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 ${named !== undefined && (tabled || naming) ? '\nnamespace forge_app {\nvoid open_named_window(const char* name);\n}\n' : ''}
@@ -1263,7 +1293,7 @@ function shownStates(app: App): string[] {
     for (const one of values) if (one?.kind === 'state') read.add(one.state);
     if (kind === 'input' && value !== undefined && languages === undefined && !widget.gone) read.add(value);
   }
-  return app.states.filter((id) => read.has(id) && !app.saved.includes(id));
+  return app.states.filter((id) => read.has(id) && !app.apart(id));
 }
 // Where a window keeps a state: under its id, or in its place among those the window holds.
 const placeOf = (held: string[] | undefined, id: string): string => (held ? String(held.indexOf(id)) : `static_cast<std::size_t>(StateId::${id})`);
@@ -1322,7 +1352,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
     if (isRow(widget)) {
       // The text and the count are rendered apart, each into its part of the row.
       [content, count].forEach((value, part) => {
-        if (value === undefined || value.kind === 'literal' || app.isSaved(value) || entry(widget, value, true, part === 1)) return;
+        if (value === undefined || value.kind === 'literal' || app.isApart(value) || entry(widget, value, true, part === 1)) return;
         const marked = part === 0 && app.marks(widget);
         const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[${placeOf(held, value.state)}]).c_str()` : words(value, marked);
         lines.push(`changed |= put_row(h[${widget.control}], ${text}, ${part === 1});`);
@@ -1330,7 +1360,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       continue;
     }
     if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
-    if (app.isSaved(content) || entry(widget, content, false, false)) continue;
+    if (app.isApart(content) || entry(widget, content, false, false)) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[${placeOf(held, content.state)}]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
