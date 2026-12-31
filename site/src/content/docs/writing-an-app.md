@@ -250,6 +250,60 @@ const port = state(8999, { min: 1, max: 65535, save: 'port' });
 <text visible={invalid(port)}>{__('Type a whole number from 1 to 65535.')}</text>
 ```
 
+## Menus
+
+> Menus work in the preview. A native target that does not have them yet stops the build, saying where they are used.
+
+`<menubar>`, a direct child of the app's `<window>`, is the menu bar. It holds `<menu title={…}>` elements; a menu holds `<item>`, `<separator />` and more menus (submenus). The other windows, the setup screens and a window with `<steps>` cannot have one.
+
+```tsx
+const statusBar = state(true, { save: 'statusBar' });
+const shutdown = choice('none');
+
+<menubar>
+  <menu title={__('&File')}>
+    <item shortcut="Ctrl+O" onClick={() => openWindow('add')}>{__('&Add Torrent...')}</item>
+    <separator />
+    <item role="quit" onClick={quit}>{__('E&xit')}</item>
+  </menu>
+  <menu title={__('&Options')}>
+    <item role="preferences" shortcut="Ctrl+P" onClick={() => openWindow('preferences')}>{__('&Preferences')}</item>
+    <item shortcut="F6" checked={statusBar}>{__('Show &Status Bar')}</item>
+    <menu title={__('Auto Shutdown')}>
+      <item checked={is(shutdown, 'none')}>{__('Disabled')}</item>
+      <item checked={is(shutdown, 'quit')}>{__('Quit when Downloads Complete')}</item>
+    </menu>
+  </menu>
+  <menu title={__('&Help')}>
+    <item href="https://example.com/">{__('&Webpage')}</item>
+    <item role="about" onClick={() => openWindow('about')}>{__('&About')}</item>
+  </menu>
+</menubar>
+```
+
+An `<item>` has a text and at most one of:
+
+| Attribute | The item |
+|---|---|
+| `onClick={…}` | runs the handler, like a button. |
+| `checked={state}` | has a check mark, and using it turns the state on or off. |
+| `checked={is(choice, 'x')}` | has a round mark, and using it picks that value. It counts as a control of the value, like a `<radio>`. |
+| `href="https://…"` | opens the address in the browser. It is always enabled. |
+
+`enabled={…}` works as on a button. There is no `visible` on items; `<only>` and `<except>` work anywhere in a menu. A separator that would be first, last or next to another, and a menu left empty, are not shown.
+
+`shortcut="Ctrl+Shift+O"` is for items of the menubar only: `Ctrl`, `Alt` and `Shift` with a letter, a digit, `F1` to `F12`, `Delete`, `Insert`, `Enter`, `,` or `.`. `Ctrl` is Command on macOS. All but the F keys, `Delete` and `Insert` need `Ctrl`, and no two items may share one. A disabled item's shortcut does nothing.
+
+`role="about"`, `"preferences"` or `"quit"` marks the items that macOS keeps in the application menu: they move there, Preferences gets Command+comma and Quit gets Command+Q, whatever `shortcut` says. The other systems ignore `role`, and it does not give the item an action.
+
+Where forge adds its Language menu, it goes after the app's menus.
+
+`contextMenu={<menu>…</menu>}` on a `<view>`, `<group>`, `<text>`, `<button>`, `<checkbox>` or `<radio>` is the menu of a right click on it (or of the menu key while it has the focus). The innermost element with one wins. Its `<menu>` needs no title, has no shortcuts, and can come from a component: `contextMenu={<TorrentMenu />}`.
+
+```tsx
+<view contextMenu={<menu><item checked={statusBar}>{__('Show &Status Bar')}</item></menu>}>…</view>
+```
+
 ## More windows
 
 `export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out. Each window carries only the states it uses, so another window adds little to the program.

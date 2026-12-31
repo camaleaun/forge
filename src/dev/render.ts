@@ -3,7 +3,8 @@ import { textOf } from '../ir/text.ts';
 import { plainText } from '../i18n/mnemonic.ts';
 import type { Ir, Node, Style, TextValue, MessageText } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
-import { BUTTON_ICON_SIZE, ICON_SIZE, followSides } from '../gen/layout.ts';
+import { BUTTON_ICON_SIZE, ICON_SIZE, followSides, menuEntries } from '../gen/layout.ts';
+import type { MenuEntry, MenuItem } from '../gen/layout.ts';
 import { CLIENT_SOURCE, forgeMarkText } from './i18n-client.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 
@@ -41,7 +42,7 @@ function cssValue(key: string, value: string | number | number[]): string | unde
 // the root fills the whole page, so @media and the layout follow the real viewport.
 const WINDOW_IGNORED = new Set(['width', 'height', 'flex']);
 
-function styleAttr(kind: Node['kind'], style: Style): string {
+function styleAttr(kind: Node['kind'], style: Style, fill = 'min-height:100vh'): string {
   const decls: string[] = [];
   if (kind === 'window' || kind === 'view' || kind === 'step' || kind === 'group') {
     decls.push('display:flex');
@@ -49,7 +50,7 @@ function styleAttr(kind: Node['kind'], style: Style): string {
   }
   if (kind === 'step') decls.push('flex:1 1 auto');
   decls.push(...declarations(kind, style));
-  if (kind === 'window') decls.push('width:100%', 'min-height:100vh', 'box-sizing:border-box');
+  if (kind === 'window') decls.push('width:100%', fill, 'box-sizing:border-box');
   return decls.length ? ` style="${esc(decls.join(';'))}"` : '';
 }
 
@@ -131,7 +132,43 @@ function msgKey(value: TextValue, texts: Texts): string {
   return ` data-msg-key="${texts.length - 1}"`;
 }
 
-type Page = { ir: Ir; texts: Texts; languages: string[]; gradients: { next: number } };
+// `popups` are the context menus, rendered after the window: nothing around their element may hide or click them.
+type Page = { ir: Ir; texts: Texts; languages: string[]; gradients: { next: number }; popups: string[]; fill?: string };
+
+const MENUBAR_HEIGHT = 28;
+
+// The text of a menu or an item, with its shortcut letter underlined.
+function menuLabel(value: TextValue, texts: Texts): string {
+  if (value.kind !== 'message') return `<span>${esc(value.value)}</span>`;
+  return `<span${msgKey(value, texts)} data-mnemonic>${esc(markedText(value)).replace(/\u0001(.+?)\u0002/u, '<u>$1</u>')}</span>`;
+}
+
+function menuItem(item: MenuItem, page: Page): string {
+  const { ir, texts } = page;
+  const flag = item.checked === undefined ? undefined : ir.flags!.find((other) => other.id === item.checked)!;
+  const role = flag ? (item.radio ? 'menuitemradio' : 'menuitemcheckbox') : 'menuitem';
+  const mark = flag ? ` data-mark="${esc(flag.id)}" aria-checked="${flag.initial}"` : '';
+  const { ctrl, alt, shift, key } = item.shortcut ?? {};
+  const keys = item.shortcut ? [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', key].filter(Boolean).join('+') : '';
+  const inside = `<span data-tick></span>${menuLabel(item.text, texts)}${keys && `<span data-keys>${esc(keys)}</span>`}`;
+  const attrs = ` id="${esc(item.id)}" data-menu-item role="${role}"`;
+  const off = item.enabledBy !== undefined && !ir.flags!.find((other) => other.id === item.enabledBy)!.initial;
+  if (item.link !== undefined) return `<a${attrs} href="${esc(item.link)}" target="_blank" rel="noopener noreferrer">${inside}</a>`;
+  const click = item.handler === undefined ? '' : ` data-click="${esc(item.handler)}"`;
+  const enabled = item.enabledBy === undefined ? '' : ` data-enabled="${esc(item.enabledBy)}"${off ? ' disabled' : ''}`;
+  return `<button type="button"${attrs}${click}${mark}${keys && ` data-shortcut="${esc(keys)}"`}${enabled}>${inside}</button>`;
+}
+
+// `path` lists the menus around the entries: they stay open when one of these opens.
+function menuList(entries: MenuEntry[], page: Page, path: string[]): string {
+  return entries.map((entry) => {
+    if (entry.kind === 'separator') return '<hr>';
+    if (entry.kind === 'item') return menuItem(entry, page);
+    const id = esc(entry.id);
+    const own = [...path, id];
+    return `<div data-menu><button type="button" id="${id}" data-menu-title="${id}" aria-haspopup="true">${menuLabel(entry.title, page.texts)}</button><div data-menu-list="${id}" data-path="${own.join(' ')}" role="menu" hidden>${menuList(entry.items, page, own)}</div></div>`;
+  }).join('');
+}
 
 // enabled={…}: the flag a control depends on, disabled from the start when it is off.
 function enabledBy(ir: Ir, node: Node): string {
@@ -140,10 +177,19 @@ function enabledBy(ir: Ir, node: Node): string {
   return ` data-enabled="${esc(node.enabledBy)}"${on ? '' : ' disabled'}`;
 }
 
+// The attribute that ties an element to its context menu, which is kept for the end of the page.
+function contextMenu(node: Node, page: Page): string {
+  const menu = node.kind === 'menu' || node.kind === 'menubar' ? undefined : node.children.find((child) => child.kind === 'menu');
+  const entries = menu ? menuEntries(menu) : [];
+  if (entries.length === 0) return '';
+  page.popups.push(`<div data-context="${esc(node.id)}" role="menu" hidden>${menuList(entries, page, [])}</div>`);
+  return ` data-contextmenu="${esc(node.id)}"`;
+}
+
 function renderNode(node: Node, page: Page, hiddenStep = false): string {
   const { ir, texts, languages } = page;
   // The preview downloads nothing, so what shows only after a failure stays hidden.
-  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.visibleBy === undefined ? '' : ` data-visible="${esc(node.visibleBy)}"${ir.flags!.find((flag) => flag.id === node.visibleBy)!.initial ? '' : ' hidden'}`) + (node.when ? ` data-${node.when} hidden` : '');
+  const attrs = ` id="${esc(node.id)}"` + (node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : '') + (node.visibleBy === undefined ? '' : ` data-visible="${esc(node.visibleBy)}"${ir.flags!.find((flag) => flag.id === node.visibleBy)!.initial ? '' : ' hidden'}`) + (node.when ? ` data-${node.when} hidden` : '') + contextMenu(node, page);
   let text = '';
   let bound = '';
   if (node.content && node.content.kind !== 'state') {
@@ -160,8 +206,8 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
     const initial = ir.states.find((s) => s.id === stateId)?.initial;
     text = esc(initial ? shown(initial) : '');
   }
-  const style = styleAttr(node.kind, node.style);
-  const children = node.children.map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
+  const style = styleAttr(node.kind, node.style, page.fill);
+  const children = node.children.filter((child) => child.kind !== 'menu' && child.kind !== 'menubar').map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
   switch (node.kind) {
     case 'icon':
       return iconSvg(ir.icons![node.icon!], attrs + style, iconSize(node.style), page.gradients);
@@ -259,6 +305,22 @@ const ROW_CSS = `
 [data-row]:has(input:focus-visible){outline:2px solid #0a84ff;outline-offset:1px}
 [data-row]:has(input:disabled){opacity:.5}
 [data-row] [data-count]{margin-inline-start:auto;opacity:.65}`;
+const MENU_CSS = `
+[data-menubar]{display:flex;align-items:stretch;height:${MENUBAR_HEIGHT}px;box-sizing:border-box;padding:0 4px;font-size:13px;background:light-dark(#f8f8f8,#2b2b2b);border-bottom:1px solid #8884}
+[data-menu]{position:relative;display:flex;flex-direction:column}
+[data-menu-title],[data-menu-item]{display:flex;align-items:center;gap:6px;padding:4px 8px;border:0;border-radius:4px;background:none;color:inherit;font:inherit;font-size:13px;text-align:start;text-decoration:none;white-space:nowrap}
+[data-menu-title]:hover,[data-menu-item]:hover:not(:disabled){background:#0a64d8;color:#fff}
+[data-menu-item]:disabled{opacity:.5;pointer-events:none}
+[data-menu-list],[data-context]{position:absolute;z-index:20;display:flex;flex-direction:column;min-width:220px;padding:4px;border:1px solid #8886;border-radius:6px;box-shadow:0 6px 20px #0005;background:light-dark(#fff,#2b2b2b);color:light-dark(#222,#f2f2f7)}
+[data-menu-list]{top:100%;inset-inline-start:0}
+[data-menu-list] [data-menu-list],[data-context] [data-menu-list]{top:-5px;inset-inline-start:100%}
+[data-context]{position:fixed}
+[data-menu-list][hidden],[data-context][hidden]{display:none}
+[data-menu-list] hr,[data-context] hr{width:100%;border:0;border-top:1px solid #8886;margin:4px 0}
+[data-tick]{width:14px;flex-shrink:0}
+[role=menuitemcheckbox][aria-checked=true] [data-tick]::before{content:"\\2713"}
+[role=menuitemradio][aria-checked=true] [data-tick]::before{content:"\\25CF"}
+[data-keys]{margin-inline-start:auto;padding-inline-start:24px;opacity:.65}`;
 const WINDOW_CSS = `
 .forge-window{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0006}
 .forge-window-box{display:flex;flex-direction:column;max-width:96vw;max-height:96vh;overflow:hidden;border-radius:8px;box-shadow:0 12px 40px #0008;background:light-dark(#f0f0f0,#202020)}
@@ -363,7 +425,9 @@ function pressKey(name){
 }
 if(document.addEventListener)document.addEventListener('keydown',function(e){
   var tag=e.target&&e.target.tagName;
-  if(tag==='TEXTAREA'||tag==='SELECT'||e.defaultPrevented)return;
+  if(e.defaultPrevented)return;
+  if((e.key==='Escape'&&closeMenus())||shortcut(e)){e.preventDefault();return;}
+  if(tag==='TEXTAREA'||tag==='SELECT')return;
   if(e.key==='Enter'&&tag!=='BUTTON'&&pressKey('data-primary'))e.preventDefault();
   else if(e.key==='Escape'&&pressKey('data-cancel'))e.preventDefault();
 });
@@ -444,6 +508,8 @@ function sync(){
     on[f.id]=f.derived.op==='not'?!on[f.derived.of]:f.derived.of.every(function(id){return on[id];});
   });
   flagList.forEach(function(f){
+    var marks=all('[data-mark="'+f.id+'"]');
+    for(var m=0;m<marks.length;m++)marks[m].setAttribute('aria-checked',String(!!on[f.id]));
     var boxes=all('[data-flag="'+f.id+'"]');
     for(var i=0;i<boxes.length;i++)boxes[i].checked=on[f.id];
     follow(f.id,on[f.id]);
@@ -534,6 +600,68 @@ function reload(){
   sync();
 }
 flagList.forEach(function(f){if(kept(f))on[f.id]=base[f.id]=stored(f);});
+// Menus: one open at a time (with those around it), closed by an item, Escape or a click elsewhere.
+function closeMenus(keep){
+  var closed=false;
+  var lists=Array.prototype.slice.call(all('[data-menu-list]'));
+  lists.forEach(function(list){
+    if(!list.hidden&&(!keep||keep.indexOf(list.getAttribute('data-menu-list'))<0)){list.hidden=true;closed=true;}
+  });
+  if(!keep)Array.prototype.slice.call(all('[data-context]')).forEach(function(popup){if(!popup.hidden){popup.hidden=true;closed=true;}});
+  return closed;
+}
+function each(selector,act){var els=all(selector);for(var i=0;i<els.length;i++)act(els[i]);}
+function menus(){
+  each('[data-menu-title]',function(title){
+    title.addEventListener('click',function(){
+      var list=all('[data-menu-list="'+title.getAttribute('data-menu-title')+'"]')[0];
+      var path=list.getAttribute('data-path').split(' ');
+      var open=list.hidden;
+      closeMenus(path);
+      list.hidden=!open;
+    });
+  });
+  each('[data-menu-item]',function(item){
+    item.addEventListener('click',function(){
+      var id=item.getAttribute('data-mark');
+      if(id!==null){
+        if(flags[id].choice)choose(id);
+        else on[id]=!on[id];
+        changed(id);
+      }
+      closeMenus();
+    });
+  });
+  each('[data-contextmenu]',function(el){
+    el.addEventListener('contextmenu',function(e){
+      // The innermost element with a menu wins.
+      e.preventDefault();e.stopPropagation();
+      closeMenus();
+      var popup=all('[data-context="'+el.getAttribute('data-contextmenu')+'"]')[0];
+      popup.hidden=false;
+      popup.style.left=e.clientX+'px';
+      popup.style.top=e.clientY+'px';
+    });
+  });
+  if(document.addEventListener)document.addEventListener('click',function(e){
+    if(!(e.target&&e.target.closest&&e.target.closest('[data-menu],[data-context]')))closeMenus();
+  });
+}
+// The shortcut of a menubar item, with Command for Ctrl on a Mac; in a text field only Ctrl and F keys are.
+function shortcut(e){
+  var tag=e.target&&e.target.tagName;
+  var ctrl=!!(e.ctrlKey||e.metaKey);
+  var key=e.key&&e.key.length===1?e.key.toUpperCase():e.key;
+  if(!ctrl&&(tag==='INPUT'||tag==='TEXTAREA')&&!/^F\d/.test(key))return false;
+  var found=Array.prototype.slice.call(all('[data-shortcut]')).filter(function(item){
+    var parts=item.getAttribute('data-shortcut').split('+');
+    return parts.pop()===key&&(parts.indexOf('Ctrl')>=0)===ctrl&&(parts.indexOf('Alt')>=0)===!!e.altKey&&(parts.indexOf('Shift')>=0)===!!e.shiftKey;
+  })[0];
+  if(!found||found.disabled)return false;
+  found.click();
+  return true;
+}
+menus();
 boxes();
 numbers();
 // The windows of export const windows open over the page, each in a frame of its own: what it does not save is gone
@@ -715,7 +843,12 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const ir: Ir = own ? { ...app, root: own, setup: undefined } : options.setup && app.setup ? { ...app, root: app.setup, setup: undefined } : app;
   const languages = options.languages ?? [];
   const texts: Texts = [];
-  const card = renderNode(ir.root, { ir, texts, languages, gradients: { next: 0 } });
+  const bar = ir.root.children.find((child) => child.kind === 'menubar');
+  const menus = bar ? menuEntries(bar) : [];
+  const fill = `min-height:${menus.length > 0 ? `calc(100vh - ${MENUBAR_HEIGHT}px)` : '100vh'}`;
+  const page: Page = { ir, texts, languages, gradients: { next: 0 }, popups: [], fill };
+  const top = menus.length > 0 ? `<nav id="${esc(bar!.id)}" data-menubar role="menubar">${menuList(menus, page, [])}</nav>` : '';
+  const card = top + renderNode(ir.root, page);
   const apply = own ? ir.flags?.find((flag) => flag.unsaved) : undefined;
   const held = own ? { held: true } : {};
   const mark = apply ? `<span hidden data-unsaved="${esc(apply.id)}"></span>` : '';
@@ -735,11 +868,11 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const tools = select || cli ? `<div id="forge-tools">${select}${cli}</div>` : '';
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
-  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${mark}${notice}${tools}`;
+  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${page.popups.join('')}${mark}${notice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, ...held, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
-  const css = (hasRows(ir.root) ? ROW_CSS : '') + (ir.windows ? WINDOW_CSS : '');
+  const css = (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 ? MENU_CSS : '') + (ir.windows ? WINDOW_CSS : '');
   return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT, css);
 }
 

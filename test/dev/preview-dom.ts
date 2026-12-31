@@ -36,7 +36,13 @@ export class El {
   appendChild(child: El): El { child.parent = this; this.children.push(child); return child; }
   remove(): void { if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this); }
   addEventListener(type: string, listener: Listener): void { (this.listeners[type] ??= []).push(listener); }
-  fire(type: string): void { for (const listener of this.listeners[type] ?? []) listener({ target: this }); }
+  fire(type: string, event: Record<string, unknown> = {}): void { for (const listener of this.listeners[type] ?? []) listener({ target: this, ...event }); }
+  // Selectors made of [attr] and [attr="v"] parts, separated by commas.
+  closest(selector: string): El | null {
+    const found = selector.split(',').some((part) =>
+      [...part.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)].every(([, name, value]) => (value === undefined ? name in this.attrs : this.attrs[name] === value)));
+    return found ? this : this.parent?.closest(selector) ?? null;
+  }
   click(): void { this.fire('click'); }
   focus(): void {}
   all(): El[] { return this.children.flatMap((child) => [child, ...child.all()]); }
@@ -44,7 +50,7 @@ export class El {
   get shown(): boolean { return !this.hidden && (this.parent?.shown ?? true); }
 }
 
-const VOID = ['input', 'meta', 'br'];
+const VOID = ['input', 'meta', 'br', 'hr'];
 
 function parse(html: string): El {
   const body = new El('body');

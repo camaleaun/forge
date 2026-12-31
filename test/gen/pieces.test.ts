@@ -17,7 +17,9 @@ const PIECE_BODIES = {
   'radio-row': ['<radio row group={page} value="a">A</radio>', /App\.tsx:\d+:\d+: <radio row> is not available on \w+ yet/],
   'select-group': ['<select group={page}><option value="a">A</option></select>', /App\.tsx:\d+:\d+: <select group> is not available on \w+ yet/],
   'derived-state': ['<checkbox checked={on}>x</checkbox><button enabled={not(on)}>y</button>', /App\.tsx:\d+:\d+: not\(…\) and enabled inside an enabled <group> are not available on \w+ yet/],
+  'context-menu': ['<text contextMenu={<menu><item>x</item></menu>}>t</text>', /App\.tsx:\d+:\d+: contextMenu=\{…\} is not available on \w+ yet/],
 } as const;
+const MENUBAR = /App\.tsx:\d+:\d+: <menubar> is not available on \w+ yet/;
 
 async function build(body: string, where: 'root' | 'window') {
   const dir = mkdtempSync(join(tmpdir(), 'forge-pieces-'));
@@ -49,6 +51,14 @@ describe('given a piece that a generator may not have', () => {
       }
     });
   }
+  it('when the app has a menubar and the target lacks it, then the error says where and what', async () => {
+    const ir = await build('<menubar><menu title="F"><item>x</item></menu></menubar>', 'root');
+    for (const target of TARGETS) {
+      assert.throws(() => checkPieces(ir, target, []), MENUBAR);
+      assert.doesNotThrow(() => checkPieces(ir, target, ['menubar']));
+      if (!PIECES[target].includes('menubar')) assert.throws(() => generateProject(ir, target), MENUBAR);
+    }
+  });
   it('when the app uses none of them, then every target takes it', async () => {
     const ir = await build('<text>x</text>', 'window');
     for (const target of TARGETS) assert.doesNotThrow(() => checkPieces(ir, target, []));
