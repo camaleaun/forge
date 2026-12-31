@@ -848,7 +848,7 @@ inline void put_menu_item(HMENU menu, UINT position, const char* text, UINT mask
 }
 
 // The title of the menu goes to the right end of the bar, and it and its items read from right to left.
-inline void mirror_menu([[maybe_unused]] HMENU bar, [[maybe_unused]] bool rtl) {
+inline void mirror_menu([[maybe_unused]] HMENU bar, [[maybe_unused]] bool rtl, [[maybe_unused]] UINT at = 0) {
 #ifdef FORGE_RTL
   const auto set = [rtl](HMENU menu, UINT position, UINT flags) {
     MENUITEMINFOW item = {};
@@ -858,19 +858,19 @@ inline void mirror_menu([[maybe_unused]] HMENU bar, [[maybe_unused]] bool rtl) {
     item.fType = rtl ? item.fType | flags : item.fType & ~flags;
     SetMenuItemInfoW(menu, position, TRUE, &item);
   };
-  set(bar, 0, MFT_RIGHTJUSTIFY | MFT_RIGHTORDER);
-  const HMENU menu = GetSubMenu(bar, 0);
+  set(bar, at, at == 0 ? MFT_RIGHTJUSTIFY | MFT_RIGHTORDER : MFT_RIGHTORDER);
+  const HMENU menu = GetSubMenu(bar, static_cast<int>(at));
   for (int i = 0; i < GetMenuItemCount(menu); ++i) set(menu, static_cast<UINT>(i), MFT_RIGHTORDER);
 #endif
 }
 
-// Writes the title and the items; `first` is the command id of the first item.
-inline void set_menu(HWND window, HMENU bar, const char* title, const MenuEntry* entries, int count, UINT first, [[maybe_unused]] bool rtl) {
+// Writes the title and the items; `first` is the command id of the first item, `at` its place in the bar.
+inline void set_menu(HWND window, HMENU bar, const char* title, const MenuEntry* entries, int count, UINT first, [[maybe_unused]] bool rtl, UINT at = 0) {
   wchar_t was[128] = L"", is[128] = L"";
-  GetMenuStringW(bar, 0, was, 128, MF_BYPOSITION);
-  put_menu_item(bar, 0, title, 0, 0);
-  GetMenuStringW(bar, 0, is, 128, MF_BYPOSITION);
-  const HMENU menu = GetSubMenu(bar, 0);
+  GetMenuStringW(bar, at, was, 128, MF_BYPOSITION);
+  put_menu_item(bar, at, title, 0, 0);
+  GetMenuStringW(bar, at, is, 128, MF_BYPOSITION);
+  const HMENU menu = GetSubMenu(bar, static_cast<int>(at));
   for (int i = 0; i < count; ++i) {
     if (i >= GetMenuItemCount(menu)) AppendMenuW(menu, MF_STRING, first + static_cast<UINT>(i), L"");
     put_menu_item(menu, static_cast<UINT>(i), entries[i].text, MIIM_STATE, static_cast<UINT>((entries[i].checked ? MFS_CHECKED : 0) | (entries[i].enabled ? 0 : MFS_DISABLED)));
@@ -880,16 +880,16 @@ inline void set_menu(HWND window, HMENU bar, const char* title, const MenuEntry*
     wchar_t title_text[128] = L"";
     MENUITEMINFOW item = {};
     item.cbSize = sizeof(item);
-    item.fMask = MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU;
+    item.fMask = MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU | MIIM_DATA;
     item.dwTypeData = title_text;
     item.cch = 128;
-    GetMenuItemInfoW(bar, 0, TRUE, &item);
+    GetMenuItemInfoW(bar, at, TRUE, &item);
     if (item.fType & MFT_OWNERDRAW) {
-      RemoveMenu(bar, 0, MF_BYPOSITION);  // the submenu lives on
-      InsertMenuItemW(bar, 0, TRUE, &item);
+      RemoveMenu(bar, at, MF_BYPOSITION);  // the submenu lives on
+      InsertMenuItemW(bar, at, TRUE, &item);
     }
   }
-  mirror_menu(bar, rtl);  // new items have no direction yet
+  mirror_menu(bar, rtl, at);  // new items have no direction yet
   if (lstrcmpW(was, is) != 0) DrawMenuBar(window);
 }
 

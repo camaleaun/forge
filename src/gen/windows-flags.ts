@@ -47,7 +47,7 @@ const indices = (name: string, list: { i: number }[]): string => (list.length > 
 
 // `primary`: the C++ of the default button. `translated`: a download may also disable a control. `held`: a second
 // window, which stores nothing before saveSettings(). `shared`: the app has windows, which read what another stored.
-export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; held: boolean; drafting?: boolean; shared: boolean; tabled?: boolean; idOf: (widget: Widget) => string }): FlagCode {
+export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; menu?: { checks: boolean; radios: boolean }; held: boolean; drafting?: boolean; shared: boolean; tabled?: boolean; idOf: (widget: Widget) => string }): FlagCode {
   const flags = ir.flags!;
   const tabled = options.tabled === true;
   const saved = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
@@ -61,7 +61,7 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
   const tables = picks.map(({ name, node }) => `constexpr unsigned short of_${name}[] = {${node.options!.map((option) => flagIndex(ir, option.flag)).join(', ')}};\n`).join('');
   const list = ({ name, control, node }: Widget): string => `h[${control}], of_${name}, ${node.options!.length}`;
   const radios = controls.some((widget) => widget.node.kind === 'radio');
-  const chooses = radios || picks.length > 0 || chosen.length > 0;
+  const chooses = radios || options.menu?.radios === true || picks.length > 0 || chosen.length > 0;
   const shared = options.shared && saved.length > 0;
   // unsaved() is off where changes are stored at once.
   const waiting = options.held ? flags.findIndex((flag) => flag.unsaved) : -1;
@@ -192,7 +192,7 @@ void take_number(int flag, HWND field) {
 ${typed}${compared}  return ${answer};
 }
 `];
-  const changes = toggles.length > 0 || picks.length > 0 || fields.length > 0;
+  const changes = toggles.length > 0 || picks.length > 0 || fields.length > 0 || options.menu?.checks === true;
   const byTable = tabled && toggles.length > 0;
   const toggled = !byTable ? [] : [fn('void toggled(int id)', [
     `static constexpr struct { unsigned short id, flag;${radios ? ' bool radio;' : ''} } toggles[] = {${toggles.map((widget) => `{${options.idOf(widget)}, ${flagIndex(ir, widget.node.checked!)}${radios ? `, ${widget.node.kind === 'radio'}` : ''}}`).join(', ')}};`,
