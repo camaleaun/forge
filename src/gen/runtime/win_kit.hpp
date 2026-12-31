@@ -391,6 +391,11 @@ inline void fill_round(HDC dc, const RECT& area, COLORREF color, int radius) {
   SelectObject(dc, brush);
 }
 
+// The brush of what a control lies on, which its window says as for a label.
+inline HBRUSH behind_brush(HWND control, HDC dc) {
+  return reinterpret_cast<HBRUSH>(SendMessageW(GetParent(control), WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(control)));
+}
+
 // A group box. The window leaves what its children cover to them (WS_CLIPCHILDREN), and a group box paints only its
 // frame and title: this one paints its background too, in the theme's colors. It lies under the controls inside it,
 // which clip it (WS_CLIPSIBLINGS): above them it would keep them from painting.
@@ -405,7 +410,8 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   const HDC dc = BeginPaint(group, &info);
   RECT area;
   GetClientRect(group, &area);
-  fill(dc, area, theme::color(COLOR_3DFACE));
+  const HBRUSH behind = behind_brush(group, dc);
+  FillRect(dc, &area, behind);
   const HGDIOBJ previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(group, WM_GETFONT, 0, 0)));
   const Text16 title(group);
   RECT text = area;
@@ -421,7 +427,7 @@ FORGE_ONCE LRESULT CALLBACK group_procedure(HWND group, UINT message, WPARAM wpa
   }
   const int indent = text.bottom / 2 + 2;
   RECT line = {indent, 0, indent + text.right + 4, text.bottom};
-  fill(dc, line, theme::color(COLOR_3DFACE));
+  FillRect(dc, &line, behind);
   line.left += 2;
   SetBkMode(dc, TRANSPARENT);
   SetTextColor(dc, theme::color(IsWindowEnabled(group) ? COLOR_BTNTEXT : COLOR_GRAYTEXT));
@@ -446,7 +452,7 @@ FORGE_ONCE LRESULT draw_check(const NMCUSTOMDRAW& draw, UINT dpi) {
   const int state = (SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED ? 5 : 1) +
                     (disabled ? 3 : draw.uItemState & CDIS_SELECTED ? 2 : draw.uItemState & CDIS_HOT ? 1 : 0);
   RECT area = draw.rc;
-  fill(draw.hdc, area, theme::color(COLOR_3DFACE));
+  FillRect(draw.hdc, &area, behind_brush(control, draw.hdc));
   const HTHEME look = OpenThemeData(control, L"Button");
   SIZE box = {MulDiv(13, static_cast<int>(dpi), 96), MulDiv(13, static_cast<int>(dpi), 96)};
   if (look) {
