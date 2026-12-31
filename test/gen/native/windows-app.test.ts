@@ -24,6 +24,7 @@ import { windowIr } from './window-ir.ts';
 import { systemIr } from './system-ir.ts';
 import { draftIr } from './draft-ir.ts';
 import { iconIr } from '../icon-ir.ts';
+import { navIr, prefsIr } from '../windows-nav-app.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
 const hasCmake = spawnSync('cmake', ['--version']).status === 0;
@@ -118,13 +119,16 @@ describe('given generated Windows apps', { skip }, () => {
   let windows = '';
   let system = '';
   let draft = '';
+  let nav = '';
+  let prefs = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system, draft] = await Promise.all([
+    const [navigation, preferences] = [await navIr(), await prefsIr()];
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system, draft, nav, prefs] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -146,6 +150,8 @@ describe('given generated Windows apps', { skip }, () => {
       build('windows', windowIr()),
       build('system', systemIr()),
       build('draft', draftIr(), { i18n: optionsFor({ appId: `${APP_ID}.draft`, menu: false, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
+      build('nav', navigation),
+      build('prefs', preferences),
     ]);
   });
   after(() => {
@@ -256,6 +262,121 @@ describe('given generated Windows apps', { skip }, () => {
     await again.drive('title', 'Preferences', 'shot', file);
     printWindow(file);
     again.stop();
+  });
+
+  // What a row, a list and the states computed from them look like to who uses them.
+  const state = (dump: string[], text: string): string | undefined => dump.map((line) => line.split(' ')).find((part) => part.slice(6).join(' ') === text)?.[5];
+  const chosen = (dump: string[], text: string): boolean => state(dump, text)?.includes('+checked') === true;
+  const focused = (dump: string[], text: string): boolean => state(dump, text)?.includes('+focus') === true;
+  // Tab until the control with that text has the keyboard.
+  async function tabTo(app: App, text: string, title = 'Navigation'): Promise<void> {
+    for (let i = 0; i < 12; ++i) if (focused(await app.drive('title', title, 'key', 'tab', 'dump'), text)) return;
+    assert.fail(`Tab never reaches ${text}`);
+  }
+
+  it('when a row is clicked, then it alone is filled and its page shows, in light and in dark', async () => {
+    for (const appearance of ['light', 'dark']) {
+      const app = open(nav, { FORGE_APPEARANCE: appearance });
+      const dump = await app.drive('wait', '200', 'dump');
+      // A pixel of each row where it has neither icon, text nor count.
+      const at = (text: string): string[] => {
+        const [x, y, width] = dump.find((line) => line.endsWith(` ${text}`))!.split(' ').slice(1, 5).map(Number);
+        return ['pixel', String(x + Math.floor(width * 0.7)), String(y + 4)];
+      };
+      const [general, network] = await app.drive(...at('General'), ...at('Network\t3'));
+      assert.notEqual(general, network, `${appearance}: the chosen row is filled`);
+      if (appearance === 'dark') assert.deepEqual([general, network], ['4a4a4a', '2b2b2b'], 'the line color on the field color');
+      else assert.equal(network, 'ffffff', 'a row lies on what is behind it');
+      const after = await app.drive('tick', 'Network\t3', 'wait', '100', 'dump');
+      assert.ok(chosen(after, 'Network\t3') && !chosen(after, 'General'), after.join('\n'));
+      assert.ok(state(after, 'Network page') && !state(after, 'General page'), after.join('\n'));
+      assert.deepEqual(await app.drive(...at('General'), ...at('Network\t3')), [network, general], `${appearance}: the fill moved`);
+      const file = join(base, 'rows.bmp');
+      await app.drive('shot', file);
+      printWindow(file);
+      app.stop();
+      await app.exit;
+    }
+  });
+
+  it('when the window opens and Tab goes round it, then the chosen row stays, and arrows choose another', async () => {
+    const app = open(nav, { FORGE_APPEARANCE: 'light' });
+    let dump = await app.drive('wait', '200', 'dump');
+    assert.ok(chosen(dump, 'General'), dump.join('\n'));
+    for (let i = 0; i < 10; ++i) {
+      dump = await app.drive('key', 'tab', 'dump');
+      assert.ok(chosen(dump, 'General') && !chosen(dump, 'Network\t3'), dump.join('\n'));
+    }
+    await tabTo(app, 'General');
+    const file = join(base, 'rows.bmp');
+    await app.drive('shot', file);  // the focus of the keyboard on a row
+    printWindow(file);
+    dump = await app.drive('key', 'down', 'wait', '100', 'dump');
+    assert.ok(chosen(dump, 'Network\t3') && focused(dump, 'Network\t3'), dump.join('\n'));
+    assert.ok(state(dump, 'Network page'), dump.join('\n'));
+    dump = await app.drive('key', 'up', 'wait', '100', 'dump');
+    assert.ok(chosen(dump, 'General'), dump.join('\n'));
+    app.stop();
+  });
+
+  it('when a list is picked from, then what follows its choice is enabled, inside groups too, and it is kept', async () => {
+    const app = open(nav, { FORGE_APPEARANCE: 'light' });
+    let dump = await app.drive('wait', '200', 'dump');
+    assert.deepEqual(['No proxy', 'Login', 'Check'].map((text) => state(dump, text)?.split('+')[0]), ['on', 'off', 'off'], dump.join('\n'));
+    dump = await app.drive('select', '1', 'wait', '100', 'dump');
+    assert.deepEqual(['HTTP', 'Login', 'Check'].map((text) => state(dump, text)?.split('+')[0]), ['on', 'on', 'on'], dump.join('\n'));
+    dump = await app.drive('click', 'Check', 'wait', '100', 'dump');
+    assert.ok(state(dump, 'Network\t12'), dump.join('\n'));
+    dump = await app.drive('tick', 'Login', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Check'), 'off', dump.join('\n'));
+    dump = await app.drive('tick', 'Login', 'select', '0', 'wait', '100', 'dump');
+    assert.deepEqual(['No proxy', 'Login', 'Check'].map((text) => state(dump, text)?.split('+')[0]), ['on', 'off', 'off'], dump.join('\n'));
+    await app.drive('select', '1', 'wait', '100');
+    app.stop();
+    await app.exit;
+    const again = open(nav, { FORGE_APPEARANCE: 'dark' });
+    dump = await again.drive('wait', '200', 'dump');
+    assert.equal(state(dump, 'HTTP'), 'on', dump.join('\n'));
+    const file = join(base, 'list.bmp');
+    await again.drive('shot', file);
+    printWindow(file);
+    again.stop();
+  });
+
+  it('when a window comes back with the focus on a row that is no longer chosen, then the choice stays', async () => {
+    const app = open(nav, { FORGE_APPEARANCE: 'light' });
+    await app.drive('wait', '200', 'click', 'Tabs', 'title', 'Tabs', 'wait', '200');
+    await tabTo(app, 'First', 'Tabs');
+    let dump = await app.drive('title', 'Tabs', 'key', 'down', 'wait', '100', 'dump');
+    assert.ok(chosen(dump, 'Second') && focused(dump, 'Second'), dump.join('\n'));
+    await app.drive('title', 'Tabs', 'click', 'Cancel', 'wait', '200');
+    dump = await app.drive('click', 'Tabs', 'title', 'Tabs', 'wait', '300', 'dump');
+    assert.ok(focused(dump, 'Second'), dump.join('\n'));  // the focus is back on it, and that alone chooses nothing
+    assert.ok(chosen(dump, 'First') && !chosen(dump, 'Second'), dump.join('\n'));
+    assert.ok(state(dump, 'First tab'), dump.join('\n'));
+    app.stop();
+  });
+
+  it('when a list of a window that keeps its changes is picked from, then Apply waits for it, Cancel drops it and Apply keeps it', async () => {
+    const app = open(prefs, { FORGE_APPEARANCE: 'light' });
+    const inside = (...commands: string[]) => app.drive('title', 'Preferences', ...commands);
+    const reopen = () => app.drive('click', 'Preferences', 'title', 'Preferences', 'wait', '200', 'dump');
+    await app.drive('wait', '200');
+    let dump = await reopen();
+    assert.equal(state(dump, 'Apply'), 'off', dump.join('\n'));
+    dump = await inside('select', '1', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'on', dump.join('\n'));
+    dump = await inside('select', '0', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'off', 'changed back');
+    await inside('select', '1', 'click', 'Cancel', 'wait', '200');
+    dump = await reopen();
+    assert.ok(state(dump, 'No proxy'), dump.join('\n'));
+    dump = await inside('select', '1', 'click', 'Apply', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'off', dump.join('\n'));
+    await inside('click', 'Cancel', 'wait', '200');
+    dump = await reopen();
+    assert.ok(state(dump, 'HTTP'), dump.join('\n'));
+    app.stop();
   });
 
   it('when an app starts with Windows and offers to open files, then the registry says so', async () => {

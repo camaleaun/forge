@@ -6,7 +6,7 @@
 //   type TEXT       replaces the text of the visible edit field
 //   fill N TEXT     replaces the text of the Nth visible edit field (from 0)
 //   title TEXT      the commands that follow go to the window with that title
-//   key NAME        sends enter, escape or tab to the focused control
+//   key NAME        sends enter, escape, tab, up or down to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
 //   dpi N           tells the window that it is now on a monitor of N dots per inch, keeping the size it has in DIPs;
@@ -380,7 +380,7 @@ int drive(int argc, char** argv) {
       // Another window has the front: this one gets its focus back the way Windows gives it when the user returns.
       if (!focus()) SendMessageW(g_window, WM_ACTIVATE, WA_ACTIVE, 0);
       const HWND target = focus() ? focus() : g_window;
-      const WPARAM key = name == "enter" ? VK_RETURN : name == "escape" ? VK_ESCAPE : VK_TAB;
+      const WPARAM key = name == "enter" ? VK_RETURN : name == "escape" ? VK_ESCAPE : name == "up" ? VK_UP : name == "down" ? VK_DOWN : VK_TAB;
       PostMessageW(target, WM_KEYDOWN, key, 1);
       PostMessageW(target, WM_KEYUP, key, static_cast<LPARAM>(0xC0000001));
       Sleep(150);

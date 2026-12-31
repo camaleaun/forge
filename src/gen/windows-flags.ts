@@ -13,6 +13,11 @@ export const offersDefault = (ir: Ir, node: Widget['node']): boolean => node.kin
 
 export const isToggle = (widget: Widget): boolean => widget.node.kind === 'checkbox' || widget.node.kind === 'radio';
 
+// A <select group={choice}>: a dropdown of its values (<select language> has no options of its own).
+export const isPick = (widget: Widget): boolean => widget.node.options !== undefined;
+
+export const isRow = (widget: Widget): boolean => widget.node.row === true;
+
 export const isNumberField = (widget: Widget): boolean => widget.node.kind === 'input' && widget.node.number !== undefined;
 
 export const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);
@@ -26,7 +31,7 @@ export const startsGroup = (ir: Ir, controls: readonly Widget[], widget: Widget)
   widget.control! > 0 && choiceOf(ir, widget) !== choiceOf(ir, controls[widget.control! - 1]);
 
 export function usesFlags(controls: readonly Widget[], widgets: readonly Widget[]): boolean {
-  return controls.some((widget) => isToggle(widget) || isNumberField(widget)) || widgets.some((widget) => widget.node.enabledBy !== undefined || widget.node.visibleBy !== undefined);
+  return controls.some((widget) => isToggle(widget) || isPick(widget) || isNumberField(widget)) || widgets.some((widget) => widget.node.enabledBy !== undefined || widget.node.visibleBy !== undefined);
 }
 
 // `numbers`: the window has number fields.
@@ -42,7 +47,12 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
   const plain = saved.filter(({ flag }) => !flag.choice && !flag.number);
   // A window without the field neither reads nor changes its number.
   const numbers = fields.length > 0 ? saved.filter(({ flag }) => flag.number) : [];
+  const picks = controls.filter((widget) => isPick(widget) && !widget.gone);
+  // The flag of each option of a list, in the order it shows them.
+  const tables = picks.map(({ name, node }) => `constexpr unsigned short of_${name}[] = {${node.options!.map((option) => flagIndex(ir, option.flag)).join(', ')}};\n`).join('');
+  const list = ({ name, control, node }: Widget): string => `h[${control}], of_${name}, ${node.options!.length}`;
   const radios = controls.some((widget) => widget.node.kind === 'radio');
+  const chooses = radios || picks.length > 0 || chosen.length > 0;
   const shared = options.shared && saved.length > 0;
   // unsaved() is off where changes are stored at once.
   const waiting = options.held ? flags.findIndex((flag) => flag.unsaved) : -1;
@@ -70,7 +80,7 @@ void refresh_saved() {
   bool mine[${n}], before[${n}];
 ${counted ? `  long typed[${n}], old[${n}];\n` : ''}${each(['mine[i] = g_flags[i];', 'g_flags[i] = before[i] = g_base[i];', ...(counted ? ['typed[i] = g_number[i];', 'g_number[i] = old[i] = g_base_number[i];'] : [])])}  load_flags();
   keep_base();
-${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (typed[i] != old[i]) g_number[i] = typed[i];'] : [])])}${radios || chosen.length > 0 ? each(['if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);']) : ''}}
+${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (typed[i] != old[i]) g_number[i] = typed[i];'] : [])])}${chooses ? each(['if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);']) : ''}}
 
 void save_and_tell() {
   refresh_saved();
@@ -82,10 +92,17 @@ void save_and_tell() {
 
   const lines: string[] = [];
   if (waiting >= 0) lines.push(`g_flags[${waiting}] = differs();`);
+  // Computed states, in the order they have: what each is made of comes before it.
+  flags.forEach(({ derived }, i) => {
+    if (!derived) return;
+    const value = derived.op === 'not' ? `!g_flags[${flagIndex(ir, derived.of)}]` : derived.of.map((id) => `g_flags[${flagIndex(ir, id)}]`).join(' && ');
+    lines.push(`g_flags[${i}] = ${value};`);
+  });
   for (const widget of controls) {
     const { node, control, gone } = widget;
     if (gone) continue;
     if (isToggle(widget)) lines.push(`SendMessageW(h[${control}], BM_SETCHECK, g_flags[${flagIndex(ir, node.checked!)}], 0);`);
+    if (isPick(widget)) lines.push(`show_option(h[${control}], g_flags, of_${widget.name}, ${node.options!.length});`);
     if (node.enabledBy !== undefined) {
       const waits = options.translated && node.disabledDuringDownload ? ' && !download_active()' : '';
       lines.push(`set_enabled(g_window, h[${control}], g_flags[${flagIndex(ir, node.enabledBy)}]${waits}, ${options.primary});`);
@@ -133,7 +150,7 @@ void take_number(int flag, HWND field) {
 ${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!); return flags[at].save === undefined ? '' : `  {\n    long typed = 0;\n    if ((number_in(h[${widget.control}], ${at}, &typed) ? typed : g_number[${at}]) != g_base_number[${at}]) return true;\n  }\n`; }).join('') : ''}  return ${(shared && kept.join(' || ')) || 'false'}${options.drafting ? ' || g_picked != g_before' : ''};
 }
 `];
-  const changes = toggles.length > 0 || fields.length > 0;
+  const changes = toggles.length > 0 || picks.length > 0 || fields.length > 0;
   const functions = [...shown, ...differs, fn('void sync_flags()', lines), ...(changes ? [fn('void flags_changed()', after)] : []), ...taking].join('\n');
 
   const cases = toggles.map((widget) => {
@@ -141,6 +158,9 @@ ${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!
     const take = widget.node.kind === 'radio' ? `choose_flag(${index});` : `g_flags[${index}] = IsDlgButtonChecked(window, ${options.idOf(widget)}) == BST_CHECKED;`;
     return `    case ${options.idOf(widget)}: if (HIWORD(wparam) == BN_CLICKED) { ${take} flags_changed(); } break;`;
   });
+
+  // Also when the list closes: what it then shows is what was picked, whatever it passed over before.
+  cases.push(...picks.map((widget) => `    case ${options.idOf(widget)}: if (HIWORD(wparam) == CBN_SELCHANGE || HIWORD(wparam) == CBN_CLOSEUP) { const int flag = picked_flag(${list(widget)}); if (flag >= 0 && !g_flags[flag]) { choose_flag(flag); flags_changed(); } } break;`));
 
   cases.push(...fields.map((widget) => {
     const index = flagIndex(ir, widget.node.number!);
@@ -155,7 +175,7 @@ ${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!
     reload: [...flags.flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(fields.length > 0 && flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]), ...(saved.length > 0 ? ['load_flags();'] : []), ...(shared ? ['keep_base();'] : []), 'sync_flags();'],
     globals: `bool g_flags[${flags.length}] = {${flags.map((flag) => flag.initial).join(', ')}};`,
     // choose_flag() only where something calls it: the compiler warns about a function that nothing does.
-    storage: (fields.length > 0 ? numberTables(ir) : '') + (radios || chosen.length > 0 ? choiceTable(ir) : '') + storage + sharing,
+    storage: (fields.length > 0 ? numberTables(ir) : '') + (chooses ? choiceTable(ir) : '') + tables + storage + sharing,
     functions,
     starts: [
       ...(saved.length > 0 ? ['load_flags();'] : []),

@@ -11,7 +11,7 @@ import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
 import { appIdFor } from '../project/app-id.ts';
-import { flagCode, flagIndex, isNumberField, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
+import { flagCode, flagIndex, isNumberField, isPick, isRow, isToggle, offersDefault, startsGroup, usesFlags } from './windows-flags.ts';
 import { shows } from './choices.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
@@ -83,7 +83,7 @@ class App {
     this.size = [layout.width ?? DEFAULT_WIDTH, layout.height ?? DEFAULT_HEIGHT];
     this.states = ir.states.map((state) => state.id);
     this.root = this.visit(layout, undefined, false);
-    if (this.widgets.some((widget) => widget.node.kind === 'select') && !this.translated) throw new Error('<select language> needs at least one language pack');
+    if (this.widgets.some((widget) => widget.node.languages !== undefined) && !this.translated) throw new Error('<select language> needs at least one language pack');
     checkProgressSources(ir.root, this.translated);
     this.variants = this.widgets.some((widget) => (widget.node.variants ?? []).length > 0);
   }
@@ -184,6 +184,14 @@ class App {
     return textOf(content);
   }
 
+  // The text a row is made with: its label and, after a tab, its count.
+  rowText(widget: Widget): string {
+    const { count } = widget.node;
+    const label = this.initialText(widget);
+    const counted = count === undefined ? '' : this.initialText({ ...widget, node: { ...widget.node, content: count } });
+    return counted === '' ? label : `${label}\t${counted}`;
+  }
+
   // The states the window shows, each with the longest text it ever holds (all are written in the app).
   room(state: string): number {
     if (this.controls.some((widget) => widget.node.kind === 'input' && widget.node.value === state)) return 256;  // and what is typed
@@ -266,15 +274,17 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const asked = screens ? ir.root.confirmClose : undefined;
 
   const buttons = controls.filter((widget) => widget.node.kind === 'button');
-  const selects = controls.filter((widget) => widget.node.kind === 'select');
+  const selects = controls.filter((widget) => widget.node.languages !== undefined);
+  const picks = controls.filter(isPick);
+  const dropdowns = selects.length + picks.length;
   const bars = controls.filter((widget) => widget.node.kind === 'progress');
   const icons = buttons.filter((widget) => widget.node.icon !== undefined && !app.custom(widget));
   const customs = buttons.filter((widget) => app.custom(widget));
   const stepped = steps.length > 0;
   const second = of?.name;
   const shared = of !== undefined && ir.flags?.some((flag) => flag.save !== undefined) === true;
-  const flagged = usesFlags(controls, app.widgets);
   const toggles = controls.filter(isToggle);
+  const rows = controls.filter(isRow);
   const showing = shows(ir.root);
   const frames = controls.filter((widget) => widget.node.kind === 'frame');
   const inputs = controls.filter((widget) => widget.node.kind === 'input');
@@ -284,7 +294,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const backed = app.widgets.some((widget) => (widget.node.kind === 'box' || widget.node.kind === 'text') && sometimes(widget.node, 'background'));
   // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
   // says what Enter and Escape press.
-  const ownKeys = stepped || toggles.length > 0 || inputs.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
+  const ownKeys = stepped || toggles.length > 0 || inputs.length > 0 || buttons.length > 1 || dropdowns > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
   const only = !ownKeys && !of && buttons[0]?.node.handler !== CHOOSE_DEFAULT && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
   const redraws = hasPainting || app.variants || translated || stepped || showing || frames.length > 0;
 
@@ -384,6 +394,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const defaulted = buttons.find((widget) => widget.node.primary);
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
+  const flagged = drafting || usesFlags(controls, app.widgets);
   const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
@@ -418,7 +430,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   // --- what the actions call ---
   const surface: string[] = [];
-  const stateWidgets = (id: string): Widget[] => controls.filter((widget) => widget.node.content?.kind === 'state' && widget.node.content.state === id);
+  const follows = (value: LayoutNode['content'], id: string): boolean => value?.kind === 'state' && value.state === id;
+  const stateWidgets = (id: string): Widget[] => controls.filter((widget) => follows(widget.node.content, id) || follows(widget.node.count, id));
+  // What a state's new text does to a control that shows it.
+  const putState = (id: string) => (widget: Widget): string[] => {
+    if (!isRow(widget)) return [`SetWindowTextW(h[${widget.control}], text_${id});`];
+    return [widget.node.content, widget.node.count].flatMap((value, part) => (follows(value, id) ? [`put_row(h[${widget.control}], text_${id}, ${part === 1});`] : []));
+  };
   if (translated) {
     functions.push(...refresh(app, words, drafting));
     functions.push(app.states.length > 0
@@ -430,7 +448,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       const held = typedFields.filter((widget) => widget.node.value === id).map((widget) => `put_text(h[${widget.control}], text);`);
       if (widgets.length === 0) return held.length > 0 ? [{ id, lines: held }] : [];
       globals.push(`wchar_t text_${id}[${app.room(id)}] = ${wide(textOf(ir.states.find((state) => state.id === id)!.initial))};`);
-      return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `SetWindowTextW(h[${widget.control}], text_${id});`), ...held] }];
+      return [{ id, lines: [`MultiByteToWideChar(CP_UTF8, 0, text, -1, text_${id}, ${app.room(id)});`, ...widgets.flatMap(putState(id)), ...held] }];
     });
     if (cases.length === 1 && app.states.length === 1) functions.push(fn('void set_state(StateId, const char* text)', [...cases[0].lines, 'layout();']));
     else if (cases.length === 0) functions.push('void set_state(StateId, const char*) {}\n');
@@ -465,7 +483,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       const followed = [...new Set(typedFields.map((widget) => widget.node.value!))].flatMap((id) => {
         const widgets = stateWidgets(id);
         if (widgets.length === 0) return [];
-        return [`  case StateId::${id}:`, `    GetWindowTextW(field, text_${id}, ${app.room(id)});`, ...widgets.map((widget) => `    SetWindowTextW(h[${widget.control}], text_${id});`), '    break;'];
+        return [`  case StateId::${id}:`, `    GetWindowTextW(field, text_${id}, ${app.room(id)});`, ...widgets.flatMap(putState(id)).map((line) => `    ${line}`), '    break;'];
       });
       functions.push(followed.length === 0 ? 'void on_typed(StateId, HWND) {}\n' : fn('void on_typed(StateId id, HWND field)', ['switch (id) {', ...followed, '  default: return;', '}', 'layout();']));
     }
@@ -509,7 +527,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- creating the controls ---
   const create: string[] = [];
   const styles = controls.map((widget) => app.controlStyle(widget));
-  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || widget.node.kind === 'input' || isToggle(widget) ? app.initialText(widget) : '');
+  const firstText = (widget: Widget): string => isRow(widget) ? wide(app.rowText(widget)) : app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || widget.node.kind === 'input' || isToggle(widget) ? app.initialText(widget) : '');
   if (controls.length > 4) {
     create.push(
       'static const struct { const wchar_t* type; const wchar_t* text; DWORD style; } rows[] = {',
@@ -520,6 +538,9 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   } else {
     controls.forEach((widget, i) => create.push(`h[${i}] = make_control(window, ${styles[i].type}, ${firstText(widget)}, ${styles[i].style}, ${idOf(widget)});`));
   }
+  if (!translated) {
+    for (const { name, control, node } of picks) create.push(`static constexpr const wchar_t* names_${name}[] = {${node.options!.map((option) => wide(textOf(option.text))).join(', ')}};`, `add_options(h[${control}], names_${name}, ${node.options!.length});`);
+  }
   for (const widget of bars) {
     const { node, control } = widget;
     if (node.paint.color !== undefined) create.push(`set_bar_color(h[${control}], ${painted(node.paint.color, WINDOW_COLOR)});`);
@@ -527,6 +548,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (node.progress?.indeterminate) create.push(`SendMessageW(h[${control}], PBM_SETMARQUEE, TRUE, 30);`);
     else if (node.progress?.source !== 'language-download') create.push(`set_fraction(h[${control}], ${Number(((node.progress?.value ?? 0) / (node.progress?.max ?? 1)).toFixed(4))});`);
   }
+  // The focus alone must not choose a row: Tab, and a window that gets its focus back, leave the choice as it is.
+  for (const widget of rows) create.push(`SendMessageW(h[${widget.control}], BM_SETDONTCLICK, TRUE, 0);`);
   for (const widget of [...frames].reverse()) create.push(`frame_group(h[${widget.control}]);`);
   for (const widget of inputs) create.push(`set_edge(h[${widget.control}], ${widget.node.value !== undefined ? 255 : 10});`);
   if (textControls.length > 0) create.push('update_fonts();');
@@ -534,7 +557,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- right to left ---
   if (rtl) {
     const lines = ['if (g_rtl == rtl) return false;', 'g_rtl = rtl;'];
-    for (const widget of controls) lines.push(`direct(h[${widget.control}], ${widget.node.kind === 'select' || widget.node.kind === 'progress' || isToggle(widget)}, rtl);`);
+    for (const widget of controls) lines.push(`direct(h[${widget.control}], ${widget.node.kind === 'select' || widget.node.kind === 'progress' || (isToggle(widget) && !isRow(widget))}, rtl);`);
     lines.push('set_extended_style(g_window, WS_EX_RTLREADING, rtl);');
     if (menu) lines.push('mirror_menu(GetMenu(g_window), rtl);', 'DrawMenuBar(g_window);');
     functions.splice(functions.findIndex((text) => text.startsWith('void refresh_all()')), 0, fn('bool set_rtl(bool rtl)', [...lines, 'return true;']));
@@ -633,7 +656,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
   if (commands.length > 0) when('WM_COMMAND', [...commands, 'return 0;']);
   // A dropdown keeps the height given to it only from the second layout after its font changes (another scale).
-  if (sized || selects.length > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
+  if (sized || dropdowns > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
   if (!stepped) {
     scoped('WM_GETMINMAXINFO', ['const SIZE size = window_size();', 'reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.cx, size.cy};', 'return 0;']);
   }
@@ -673,7 +696,25 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       'return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_3DFACE));',
     ]);
   }
-  if (dark && toggles.length > 0) {
+  const boxed = dark && toggles.some((widget) => !isRow(widget));  // check boxes and radios that the dark draws
+  if (rows.length > 0) {
+    // Rows that are drawn alike share a case.
+    const drawn = new Map<string, string[]>();
+    for (const widget of rows) {
+      const { node } = widget;
+      const call = `return draw_row(draw, ${node.icon === undefined ? 'nullptr' : `&forge_icons::icon_${node.icon}`}, ${app.textFlags(widget)}, g_dpi, ${rtl ? 'g_rtl' : 'false'});`;
+      drawn.set(call, [...(drawn.get(call) ?? []), `case ${idOf(widget)}:`]);
+    }
+    scoped('WM_NOTIFY', [
+      'const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);',
+      'if (draw.hdr.code != static_cast<UINT>(NM_CUSTOMDRAW)) break;',
+      'switch (static_cast<int>(draw.hdr.idFrom)) {',
+      ...[...drawn].flatMap(([call, ids]) => [...ids.map((id) => `  ${id}`), `    ${call}`]),
+      '}',
+      ...(boxed ? ['if (theme::dark()) return draw_check(draw, g_dpi);'] : []),
+      'break;',
+    ]);
+  } else if (boxed) {
     scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
   if (dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
@@ -696,7 +737,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   }
   if (dark) {
     cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', of ? '  theme::update();  // another window may have seen the change first\n  apply_theme();' : '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
-    if (selects.length > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
+    if (dropdowns > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   }
   if (menu && dark) {
     scoped('WM_MEASUREITEM', ['auto& item = *reinterpret_cast<MEASUREITEMSTRUCT*>(lparam);', 'if (item.CtlType != ODT_MENU) break;', 'measure_menu_title(window, GetMenu(window), item, g_dpi);', 'return TRUE;']);
@@ -882,7 +923,7 @@ function shownAtTimes(controls: readonly Widget[]): string[] {
 function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false): string[] {
   const { ir, i18n, controls, menu, rtl, steps } = app;
   const out: string[] = [];
-  const selects = controls.filter((widget) => widget.node.kind === 'select');
+  const selects = controls.filter((widget) => widget.node.languages !== undefined);
   const choices = languageChoices(i18n);
   const hasOffline = menu || selects.length > 0;
   if (hasOffline) {
@@ -905,7 +946,17 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   // Many texts that are only a message are a table and one loop.
   const plain: [Widget, string][] = [];
   for (const widget of controls) {
-    const { content } = widget.node;
+    const { content, count } = widget.node;
+    if (isRow(widget)) {
+      // The text and the count are rendered apart, each into its part of the row.
+      [content, count].forEach((value, part) => {
+        if (value === undefined || value.kind === 'literal') return;
+        const marked = part === 0 && app.marks(widget);
+        const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[static_cast<std::size_t>(StateId::${value.state})]).c_str()` : words(value, marked);
+        lines.push(`changed |= put_row(h[${widget.control}], ${text}, ${part === 1});`);
+      });
+      continue;
+    }
     if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
     else if (content.kind !== 'literal') {
@@ -928,6 +979,20 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   }
   for (const widget of controls) {
     if (widget.node.kind === 'input' && widget.node.value !== undefined && !widget.gone) lines.push(`changed |= put_text(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
+  }
+  // The values of a list, in the language in use; then the chosen one again.
+  for (const widget of controls) {
+    const { name, control, node, gone } = widget;
+    if (!node.options || gone) continue;
+    const count = node.options.length;
+    lines.push(
+      '{',
+      `  const std::string names[] = {${node.options.map((option) => (option.text.kind === 'literal' ? cppString(option.text.value) : `render(${textExpr(ir, option.text)})`)).join(', ')}};`,
+      `  const char* const shown[] = {${node.options.map((_, i) => `names[${i}].c_str()`).join(', ')}};`,
+      `  changed |= set_choices(h[${control}], shown, ${count}, 0);`,
+      `  show_option(h[${control}], g_flags, of_${name}, ${count});`,
+      '}',
+    );
   }
   if (steps.some((step) => step.title)) lines.push('retitle();');
   else if (ir.root.title && ir.root.title.kind !== 'literal') lines.push(`put_text(g_window, ${words(ir.root.title)});`);

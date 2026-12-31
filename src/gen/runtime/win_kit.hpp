@@ -505,6 +505,113 @@ inline SIZE icon_button_size(SIZE text, UINT dpi) {
 }
 #endif
 
+// --- Rows of a list -------------------------------------------------------------------------------
+// A <radio row> is an auto radio that forge draws (NM_CUSTOMDRAW): no circle, filled while chosen. Its window text is
+// its label and, after a tab, its count.
+#ifdef FORGE_ICONS
+using RowIcon = forge_icons::Icon;
+#else
+struct RowIcon;
+#endif
+constexpr int kRowPad = 8, kRowIcon = 16, kRowIconGap = 6, kRowCountGap = 12, kRowHeight = 24;
+
+inline int label_length(const wchar_t* text) {
+  int at = 0;
+  while (text[at] && text[at] != L'\t') ++at;
+  return at;
+}
+// Gives a row another label, or another count, and keeps the other. False when nothing changes.
+FORGE_ONCE bool put_row(HWND row, const wchar_t* part, bool count) {
+  const Text16 now(row);
+  const int label = label_length(now.c_str());
+  const wchar_t* const head = count ? now.c_str() : part;
+  const wchar_t* const tail = count ? part : now.c_str()[label] ? now.c_str() + label + 1 : L"";
+  const int head_length = count ? label : lstrlenW(part), tail_length = lstrlenW(tail);
+  wchar_t* const both = static_cast<wchar_t*>(std::malloc(static_cast<std::size_t>(head_length + tail_length + 2) * sizeof(wchar_t)));
+  if (!both) return false;
+  memcpy(both, head, static_cast<std::size_t>(head_length) * sizeof(wchar_t));
+  int end = head_length;
+  if (tail_length) {
+    both[end++] = L'\t';
+    memcpy(both + end, tail, static_cast<std::size_t>(tail_length) * sizeof(wchar_t));
+    end += tail_length;
+  }
+  both[end] = L'\0';
+  const bool changed = put_text(row, both);
+  std::free(both);
+  return changed;
+}
+inline bool put_row(HWND row, const char* part, bool count) { return put_row(row, Wide(part).c_str(), count); }
+
+// The room a row takes: its icon, its label and its count, side by side.
+FORGE_ONCE SIZE row_size(HWND row, HFONT font, UINT flags, bool icon, UINT dpi) {
+  const auto scaled = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };
+  const Text16 text(row);
+  const int length = label_length(text.c_str());
+  const HDC dc = GetDC(row);
+  const HGDIOBJ previous = SelectObject(dc, font);
+  RECT label = {}, count = {};
+  DrawTextW(dc, length ? text.c_str() : L" ", length ? length : 1, &label, DT_CALCRECT | DT_SINGLELINE | flags);
+  if (text.c_str()[length]) DrawTextW(dc, text.c_str() + length + 1, -1, &count, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+  SelectObject(dc, previous);
+  ReleaseDC(row, dc);
+  const int beside = (icon ? scaled(kRowIcon + kRowIconGap) : 0) + (count.right ? count.right + scaled(kRowCountGap) : 0);
+  return {2 * scaled(kRowPad) + beside + (length ? label.right : 0), larger(label.bottom + scaled(8), scaled(kRowHeight))};
+}
+
+// Draws one: the count at the far end, the focus of the keyboard around the whole row. It lies on whatever is behind it.
+FORGE_ONCE LRESULT draw_row(const NMCUSTOMDRAW& draw, [[maybe_unused]] const RowIcon* icon, UINT flags, UINT dpi, bool rtl) {
+  if (draw.dwDrawStage != CDDS_PREPAINT) return CDRF_DODEFAULT;
+  const auto scaled = [dpi](int value) { return MulDiv(value, static_cast<int>(dpi), 96); };
+  const HWND row = draw.hdr.hwndFrom;
+  const HDC dc = draw.hdc;
+  RECT area = draw.rc;
+  const HGDIOBJ previous = SelectObject(dc, reinterpret_cast<HFONT>(SendMessageW(row, WM_GETFONT, 0, 0)));
+  FillRect(dc, &area, behind_brush(row, dc));
+  COLORREF color = GetTextColor(dc);  // what the window says for this control
+  if (SendMessageW(row, BM_GETCHECK, 0, 0) == BST_CHECKED) {
+    fill(dc, area, theme::color(COLOR_BTNSHADOW));
+    color = theme::color(COLOR_BTNTEXT);
+  }
+  if (draw.uItemState & CDIS_DISABLED) color = theme::color(COLOR_GRAYTEXT);
+  SetBkMode(dc, TRANSPARENT);
+  SetTextColor(dc, color);
+  const LRESULT hidden = SendMessageW(row, WM_QUERYUISTATE, 0, 0);
+  const Text16 text(row);
+  const int length = label_length(text.c_str());
+  RECT label = {area.left + scaled(kRowPad), area.top, area.right - scaled(kRowPad), area.bottom};
+  const UINT line = DT_SINGLELINE | DT_VCENTER | (rtl ? DT_RIGHT | DT_RTLREADING : 0);
+#ifdef FORGE_ICONS
+  if (icon) {  // at the start of the line, unmirrored
+    const int size = scaled(kRowIcon), top = (area.top + area.bottom - size) / 2;
+    const int left = rtl ? label.right - size : label.left;
+    draw_icon(dc, {left, top, left + size, top + size}, *icon, opaque(color));
+    if (rtl) label.right -= size + scaled(kRowIconGap);
+    else label.left += size + scaled(kRowIconGap);
+  }
+#endif
+  if (text.c_str()[length]) {
+    const wchar_t* const count = text.c_str() + length + 1;
+    RECT measured = {};
+    DrawTextW(dc, count, -1, &measured, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    RECT place = label;
+    if (rtl) place.right = place.left + measured.right;
+    else place.left = place.right - measured.right;
+    DrawTextW(dc, count, -1, &place, line | DT_NOPREFIX);
+    if (rtl) label.left = place.right + scaled(kRowCountGap);
+    else label.right = place.left - scaled(kRowCountGap);
+  }
+  DrawTextW(dc, text.c_str(), length, &label, line | DT_END_ELLIPSIS | flags | (hidden & UISF_HIDEACCEL ? DT_HIDEPREFIX : 0));
+  if ((draw.uItemState & CDIS_FOCUS) && !(hidden & UISF_HIDEFOCUS)) {
+    InflateRect(&area, -scaled(2), -scaled(2));
+    SetTextColor(dc, RGB(0, 0, 0));  // the dots invert what is under them, on any color
+    SetBkColor(dc, RGB(255, 255, 255));
+    DrawFocusRect(dc, &area);
+  }
+  SelectObject(dc, previous);
+  return CDRF_SKIPDEFAULT;
+}
+
 // A button with colors of its own, or a link: what the system would not draw as the CSS says.
 struct ButtonLook {
   COLORREF behind;
@@ -634,6 +741,19 @@ inline bool set_choices(HWND box, const char* const* names, int count, int selec
   }
   SendMessageW(box, CB_SETCURSEL, static_cast<WPARAM>(selected), 0);
   return changed;
+}
+// A list of the values of a choice: `of` has the flag of each, in the order the list shows them.
+inline void add_options(HWND box, const wchar_t* const* names, int count) {
+  for (int i = 0; i < count; ++i) SendMessageW(box, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(names[i]));
+}
+inline void show_option(HWND box, const bool* flags, const unsigned short* of, int count) {
+  for (int i = 0; i < count; ++i)
+    if (flags[of[i]]) SendMessageW(box, CB_SETCURSEL, static_cast<WPARAM>(i), 0);
+}
+// The flag of the value the list shows, or -1.
+inline int picked_flag(HWND box, const unsigned short* of, int count) {
+  const LRESULT at = SendMessageW(box, CB_GETCURSEL, 0, 0);
+  return at >= 0 && at < count ? of[at] : -1;
 }
 // The natural size of a dropdown: its longest choice.
 inline SIZE choices_size(HWND box, HFONT font) {
