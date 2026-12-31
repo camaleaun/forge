@@ -31,7 +31,7 @@ import { LINUX_ICON_SIZES, generateDesktopEntry, generateMetainfo } from './linu
 import type { PackageMeta } from './linux-desktop.ts';
 import { generateLinuxUi } from './linux.ts';
 import { takesCtrlQ } from './linux-menus.ts';
-import { generateMacosUi } from './macos.ts';
+import { generateMacosUi, savesByTable } from './macos.ts';
 import { generateMessagesCpp } from './messages-cpp.ts';
 import { generateSnapcraft } from './snap.ts';
 import { MSI_PATCH, generateManifest, generateResources } from './windows-resources.ts';
@@ -82,7 +82,8 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   const screens = ir?.setup === undefined || (target === 'windows' && !hasSetupScreens(ir)) ? [] : SETUP_SCREENS_RUNTIME_FILES.filter((name) => target !== 'windows' || name.endsWith('.hpp'));
   // Starting with Windows and offering to open things: only for apps that do one of them.
   const system = target === 'windows' && (ir?.app.opens !== undefined || ir?.flags?.some((flag) => flag.autostart)) ? ['win_system.hpp'] : [];
-  return [...mirroring, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
+  const tabled = target === 'macos' && ir !== undefined && savesByTable(ir) ? ['saved_macos.hpp'] : [];
+  return [...mirroring, ...tabled, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
 }
 // What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
 const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];

@@ -1,5 +1,5 @@
 import { hasNumbers, numberTables } from './numbers.ts';
-import { choiceNumber, choiceNumbers, choiceTable, shows, tableFlags } from './choices.ts';
+import { choiceNumber, choiceNumbers, choiceTable, hasChoices, shows, tableFlags } from './choices.ts';
 import type { Ir, Node, Shortcut } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
@@ -1215,6 +1215,12 @@ function withSavedTexts(source: string, texts: Ir['states'], translated: boolean
   void show_state(StateId id, ${type} text) {\n`);
 }
 
+// From this many stored states and texts, a table that saved_macos.hpp reads and writes is smaller than a line of code
+// for each, which every window repeats.
+const SAVED_IN_TABLE = 16;
+export const savesByTable = (ir: Ir): boolean =>
+  (ir.flags ?? []).filter((flag) => flag.save !== undefined).length + ir.states.filter((state) => state.save !== undefined).length >= SAVED_IN_TABLE;
+
 // The states that are on or off: the boxes that show them and the controls they enable. Stored texts are kept the
 // same way, in an app with or without those.
 function withFlags(source: string, ir: Ir, texts: Ir['states'], translated: boolean): string {
@@ -1303,8 +1309,22 @@ void set_default(bool on) {
 }
 
 `;
-  const stored = !stores ? '' : `${associate}${autostart}void load_flags() {
-  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  const tabled = stores && savesByTable(ir);
+  const entries = [
+    ...saved.map(([name, i]) => {
+      const { number, choice } = ir.flags![i];
+      if (number) return `{"${name}", nullptr, ${number.min}, ${number.max}, ${i}, forge_saved::Kind::Number}`;
+      return choice?.value === undefined
+        ? `{"${name}", nullptr, 0, 0, ${i}, forge_saved::Kind::Flag}`
+        : `{"${name}", "${choice.value}", 0, 0, ${i}, forge_saved::Kind::Choice}`;
+    }),
+    ...texts.map((state, i) => `{"${state.save}", nullptr, 0, 0, ${i}, forge_saved::Kind::Text}`),
+  ];
+  const table = `const forge_saved::Entry SAVED[] = {\n${entries.map((entry) => `  ${entry},\n`).join('')}};\n\n`;
+  const store = `{${flags.length === 0 ? 'nullptr' : 'g_flags'}, ${hasNumbers(ir) ? 'g_number' : 'nullptr'}, ${texts.length === 0 ? 'nullptr' : 'g_text'}, ${hasChoices(ir) ? 'choose_flag' : 'nullptr'}}`;
+  const byTable = (op: 'load' | 'save') => `  forge_saved::${op}([NSUserDefaults standardUserDefaults], SAVED, ${entries.length}, ${store});\n`;
+  const after = `${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}`;
+  const reading = () => `  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => {
     const range = ir.flags![i].number;
     if (range) return `  if (NSNumber* value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]] && value.integerValue >= ${range.min} && value.integerValue <= ${range.max}) g_number[${i}] = value.integerValue;\n`;
@@ -1312,15 +1332,18 @@ ${saved.map(([name, i]) => {
     return value === undefined
       ? `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`
       : `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSString class]]) {\n    if ([value isEqual:@"${value}"]) choose_flag(${i});\n  }\n`;
-  }).join('')}${texts.map((state, i) => `  if (id value = [defaults objectForKey:@"${state.save}"]; [value isKindOfClass:[NSString class]]) g_text[${i}] = [value UTF8String];\n`).join('')}}
-
-void save_flags() {
-  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  }).join('')}${texts.map((state, i) => `  if (id value = [defaults objectForKey:@"${state.save}"]; [value isKindOfClass:[NSString class]]) g_text[${i}] = [value UTF8String];\n`).join('')}`;
+  const writing = () => `  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => {
     if (ir.flags![i].number) return `  [defaults setInteger:g_number[${i}] forKey:@"${name}"];\n`;
     const value = ir.flags![i].choice?.value;
     return value === undefined ? `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n` : `  if (g_flags[${i}]) [defaults setObject:@"${value}" forKey:@"${name}"];\n`;
-  }).join('')}${texts.map((state, i) => `  [defaults setObject:[NSString stringWithUTF8String:g_text[${i}].c_str()] forKey:@"${state.save}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
+  }).join('')}${texts.map((state, i) => `  [defaults setObject:[NSString stringWithUTF8String:g_text[${i}].c_str()] forKey:@"${state.save}"];\n`).join('')}`;
+  const stored = !stores ? '' : `${associate}${autostart}${tabled ? table : ''}void load_flags() {
+${tabled ? byTable('load') : reading()}}
+
+void save_flags() {
+${tabled ? byTable('save') : writing()}${after}}
 
 `;
   const written = !stores ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
@@ -1367,7 +1390,7 @@ ${flags.length === 0 ? '' : `- (void)toggle:(NSButton*)sender {
 }
 ` : ''}`)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
-    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${texts.length > 0 ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${tabled ? '#include "saved_macos.hpp"\n' : ''}${texts.length > 0 ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
 }
 
 // Header texts and __() cells of the tables follow the language.
