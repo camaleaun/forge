@@ -471,6 +471,18 @@ std::string render_marked(const Text& text) { return render_as(text, true); }
 
 void set_refresh_hook(void (*hook)()) { g_hook = hook; }
 
+void add_refresh_hook(void (*hook)()) {
+  static void (*first)();
+  static void (*more[4])();
+  static int count;
+  if (count == 0) first = g_hook;
+  if (count < 4) more[count++] = hook;
+  g_hook = [] {
+    if (first) first();
+    for (int i = 0; i < count; ++i) more[i]();
+  };
+}
+
 void restore_language(const std::string& value) { store_language(value); }
 
 std::string stored_language() {

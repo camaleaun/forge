@@ -13,11 +13,16 @@ export function generateAppHeader(ir: Ir, i18n = false, http = false, bundled = 
   const members = setupIds.length > 0 ? [ids, setupIds].flatMap((window) => window.map((id, index) => `${id} = ${index}`)) : ids;
   const stepEnum = members.length > 0 ? `enum class StepId { ${members.join(', ')} };\n\n` : '';
   const used = navigationUsed(ir);
+  const opens = (op: string) => ir.windows !== undefined && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
+  const windowOpeners = (ir.windows ?? []).map(({ name }) => `void open_window_${name}();\n`).join('');
   const navigation = [
     used.next && '  virtual void go_next() {}\n',
     used.back && '  virtual void go_back() {}\n',
     used.step && '  virtual void go_step(StepId id) { (void)id; }\n',
     used.quit && '  virtual void quit() {}\n',
+    opens('window') && '  virtual void open_window(const char* name) { (void)name; }\n',
+    opens('close') && '  virtual void close_window() {}\n',
+    opens('save') && '  virtual void save_settings() {}\n',
     used.finish && '  virtual void finish() {}\n',
     used.openApp && '  virtual void open_app() {}\n',
     used.open && '  virtual void open_url(const char* url) { (void)url; }\n',
@@ -40,7 +45,7 @@ ${navigation}};
 ${actions}
 int run_cli(int argc, char** argv, Surface& out);
 int run_ui(int argc, char** argv);
-
+${windowOpeners}
 }  // namespace forge_app
 `;
 }

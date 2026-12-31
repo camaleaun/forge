@@ -42,7 +42,7 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   if (paths.errors.length > 0) return { errors: paths.errors };
   // A languages folder switches on translation of literal JSX text and of the window title.
   const translateLiterals = existsSync(paths.languages.dir);
-  const built = buildIr({ file: 'App.tsx', app: project.app, App: project.App, setup: project.setup, commands: project.commands, translateLiterals, target });
+  const built = buildIr({ file: 'App.tsx', app: project.app, App: project.App, setup: project.setup, windows: project.windows, commands: project.commands, translateLiterals, target });
   const css = parseStyles(project.cssFiles.map((file) => ({ file: labelOf(file), source: readFileSync(file, 'utf8') })));
   const errors = [...built.errors, ...css.errors];
   if (!built.ir) return { errors };

@@ -38,5 +38,6 @@ export function applyStyles(ir: Ir, allRules: Rule[], file: string, target: stri
   };
   visit(ir.root);
   if (ir.setup) visit(ir.setup);
+  for (const window of ir.windows ?? []) visit(window.root);
   return errors;
 }

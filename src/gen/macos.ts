@@ -7,6 +7,7 @@ import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, paddingSide, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
+import { endingWithMain, withWindowMembers } from './extra-windows.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -657,7 +658,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
   const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
-  return ir.icons ? window.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : window;
+  const windowed = endingWithMain(withWindowMembers(window, ir, 'macos'), ir, 'macos');
+  return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : windowed;
 }
 
 // @media variants: a block with the code that applies them runs at start and whenever the window is resized.

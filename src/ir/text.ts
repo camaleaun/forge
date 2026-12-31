@@ -33,6 +33,7 @@ function textValuesOf(ir: Ir): TextValue[] {
   };
   visit(ir.root);
   if (ir.setup) visit(ir.setup);
+  for (const window of ir.windows ?? []) visit(window.root);
   for (const state of ir.states) values.push(state.initial);
   for (const handler of ir.handlers) for (const effect of handler.effects) if (effect.op === 'set') values.push(effect.value);
   for (const command of ir.commands) values.push(command.description);
@@ -90,6 +91,7 @@ export function englishIr(ir: Ir): Ir {
     ...ir,
     root: node(ir.root),
     ...(ir.setup ? { setup: node(ir.setup) } : {}),
+    ...(ir.windows ? { windows: ir.windows.map((window) => ({ name: window.name, root: node(window.root) })) } : {}),
     states: ir.states.map((s) => ({ id: s.id, initial: literal(s.initial) })),
     handlers: ir.handlers.map((h) => ({ id: h.id, effects: h.effects.map((e) => (e.op === 'set' ? { ...e, value: literal(e.value) } : e)) })),
     commands: ir.commands.map((c) => ({ ...c, description: literal(c.description) })),

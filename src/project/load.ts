@@ -9,6 +9,7 @@ export type LoadedProject = {
   app: { name: string; version: string };
   App: () => unknown;
   setup?: unknown;
+  windows?: Record<string, unknown>;
   commands: Record<string, CommandDef>;
   cssFiles: string[];
 };
@@ -38,6 +39,7 @@ export async function loadProject(dir: string): Promise<LoadedProject> {
     app: { name: pkg.name, version: pkg.version },
     App: module.default,
     ...(module.setup === undefined ? {} : { setup: module.setup }),
+    ...(module.windows === undefined ? {} : { windows: module.windows }),
     commands: module.commands ?? {},
     cssFiles: cssImportedByLastLoad(),
   };

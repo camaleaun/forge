@@ -11,7 +11,7 @@ export type MessageText = {
 export type TextValue = { kind: 'literal'; value: string } | MessageText;
 // Navigation between the <step>s of a window: next, back or a named step; quit closes the app.
 export type GoTarget = 'next' | 'back' | { step: string };
-export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
+export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
 
 // `file` is set only for a file other than the entry (App.tsx or App.css), relative to the app folder.
 export type Loc = [line: number, column: number, file?: string];
@@ -73,6 +73,8 @@ export type Ir = {
   root: Node;
   // export const setup: the app's own first-run screens, a second <window> with <steps>. Absent when it has none.
   setup?: Node;
+  // export const windows: the windows the app opens with openWindow(name). Absent when it opens none.
+  windows?: { name: string; root: Node }[];
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
   flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true }[];

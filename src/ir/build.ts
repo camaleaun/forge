@@ -16,6 +16,7 @@ export type BuildInput = {
   App: () => unknown;
   // The export named setup, whatever it is.
   setup?: unknown;
+  windows?: Record<string, unknown>;
   commands?: Record<string, CommandDef>;
   // Set when the project has an languages/ folder: literal JSX text and the window title become translatable messages.
   translateLiterals?: boolean;
@@ -376,11 +377,39 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
   }
 
+  // A window is part of the app when something opens it, so what a target leaves out stays out.
+  const effectsOfNode = (node: Node) => (node.on?.click ? (handlers.find((handler) => handler.id === node.on!.click)?.effects ?? []) : []);
+  const windows: { name: string; root: Node }[] = [];
+  const asked = new Set<string>();
+  const openFrom = (node: Node): void => {
+    for (const effect of effectsOfNode(node)) {
+      if (effect.op !== 'window' || asked.has(effect.name)) continue;
+      asked.add(effect.name);
+      const component = input.windows?.[effect.name];
+      if (typeof component !== 'function') {
+        at(node.loc, `openWindow("${effect.name}"): there is no "${effect.name}" in export const windows`);
+        continue;
+      }
+      if (!/^[a-z][A-Za-z0-9]*$/.test(effect.name)) errors.push(`${file}: the window name "${effect.name}" must be letters and digits, starting with a small letter`);
+      const found = expand((component as () => unknown)(), true).filter(isVNode);
+      if (found.length !== 1 || found[0].type !== 'window') {
+        errors.push(`${file}: windows.${effect.name} must return a single <window> element`);
+        continue;
+      }
+      const window = toNode(found[0], true);
+      windows.push({ name: effect.name, root: window });
+      openFrom(window);
+    }
+    node.children.forEach(openFrom);
+  };
+  openFrom(root);
+  if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
+
   const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.enabledBy !== undefined || node.children.some(usesFlags);
-  if (input.target === 'windows' && (usesFlags(root) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
+  if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFlags) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
 
   const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
-  if (input.target === 'windows' && (usesFields(root) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
+  if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFields) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
 
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];
@@ -396,7 +425,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
 
   // Each window has its own steps, and only the screens of setup can end it.
   const effectsOf = (node: Node) => (node.on?.click ? (handlers.find((handler) => handler.id === node.on!.click)?.effects ?? []) : []);
-  const checkWindow = (window: Node, isSetup: boolean) => {
+  const checkWindow = (window: Node, isSetup: boolean, own = false) => {
     const stepIds = new Set<string>();
     const collectSteps = (node: Node) => {
       if (node.kind === 'step') stepIds.add(node.id);
@@ -407,6 +436,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     const checkEffects = (node: Node) => {
       for (const effect of effectsOf(node)) {
         if (!isSetup && (effect.op === 'finish' || effect.op === 'open-app')) at(node.loc, 'finish and openWithoutInstalling only work in the screens of setup');
+        if (!own && (effect.op === 'close' || effect.op === 'save')) at(node.loc, 'closeWindow and saveSettings only work in a window of export const windows');
+        if (isSetup && effect.op === 'window') at(node.loc, 'openWindow does not work in the screens of setup');
         if (effect.op !== 'go') continue;
         if (!hasSteps) at(node.loc, 'navigation (next, back, goTo) needs a <steps> in the <window>');
         else if (typeof effect.to === 'object' && !stepIds.has(effect.to.step)) at(node.loc, `goTo("${effect.to.step}"): there is no <step id="${effect.to.step}">`);
@@ -417,12 +448,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   };
   checkWindow(root, false);
   if (setup) checkWindow(setup, true);
+  for (const window of windows) {
+    if (window.root.children.some((child) => child.kind === 'steps')) at(window.root.loc, `windows.${window.name} cannot have <steps> yet`);
+    checkWindow(window.root, false, true);
+  }
 
   const ir: Ir = {
     irVersion: 2,
     app: input.app,
     root,
     ...(setup ? { setup } : {}),
+    ...(windows.length > 0 ? { windows } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
     ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}) })) } : {}),
     messages: [],

@@ -5,6 +5,9 @@ import { textExpr } from './text-cpp.ts';
 
 function emitEffect(effect: Effect, ir: Ir, i18n: boolean): string {
   if (effect.op === 'quit') return '  out.quit();';
+  if (effect.op === 'window') return `  out.open_window(${cppString(effect.name)});`;
+  if (effect.op === 'close') return '  out.close_window();';
+  if (effect.op === 'save') return '  out.save_settings();';
   if (effect.op === 'finish') return '  out.finish();';
   if (effect.op === 'open-app') return '  out.open_app();';
   if (effect.op === 'open') return `  out.open_url(${cppString(effect.url)});`;

@@ -143,7 +143,7 @@ export async function createDevServer(options: DevServerOptions): Promise<DevSer
         return void res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }).end(JSON.stringify(loaded.ir));
       }
       const languages = [...new Set((loaded.packs ?? []).map((p) => normalizeTag(p.tag)).filter((t): t is string => t !== undefined))];
-      const html = ok ? renderPage(loaded.ir!, { languages, setup: url.searchParams.has('setup') }) : renderErrorPage(loaded.errors);
+      const html = ok ? renderPage(loaded.ir!, { languages, setup: url.searchParams.has('setup'), window: url.searchParams.get('window') ?? undefined }) : renderErrorPage(loaded.errors);
       return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html);
     }
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found\n');

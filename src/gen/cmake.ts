@@ -101,7 +101,7 @@ export function generateCmake(ir: Ir, i18n = false, options: CmakeOptions = {}):
   const glass = options.glassIcon === true;
   const iconResource = icon && !glass ? `set_source_files_properties(${icon} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)\n` : '';
   const http = options.http ?? i18n; // the HTTP library only for apps that need it
-  const i18nSources = (i18n ? '\n  messages.cpp\n  i18n.cpp\n  i18n_common.cpp\n  i18n_macos.mm' : '') + (http ? '\n  http_common.cpp\n  http_macos.mm' : '') + (options.setupScreens ? '\n  ui_setup.mm\n  setup_screens.cpp' : '');
+  const i18nSources = (i18n ? '\n  messages.cpp\n  i18n.cpp\n  i18n_common.cpp\n  i18n_macos.mm' : '') + (http ? '\n  http_common.cpp\n  http_macos.mm' : '') + (options.setupScreens ? '\n  ui_setup.mm\n  setup_screens.cpp' : '') + (ir.windows ?? []).map(({ name }) => `\n  ui_window_${name}.mm`).join('');
   // i18n apps carry the Foundation loader: -Oz, no Objective-C exception tables and no local symbols keep them small.
   const optimize = i18n ? '-Oz' : '-Os';
   const objcxxFlags = i18n ? '-fobjc-arc -fno-objc-exceptions' : '-fobjc-arc';

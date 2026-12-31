@@ -51,6 +51,17 @@ export function quit(): void {
   record({ op: 'quit' });
 }
 
+// The windows of export const windows: openWindow(name) shows one; in it, closeWindow drops what was not saved.
+export function openWindow(name: string): void {
+  record({ op: 'window', name });
+}
+export function closeWindow(): void {
+  record({ op: 'close' });
+}
+export function saveSettings(): void {
+  record({ op: 'save' });
+}
+
 // Ready-made handlers for the last screen of setup: finish it (on Windows that installs the app), or, on Windows,
 // open the app without installing it.
 export function finish(): void {

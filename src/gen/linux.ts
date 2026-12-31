@@ -9,6 +9,7 @@ import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
+import { endingWithMain, withWindowMembers } from './extra-windows.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -968,7 +969,8 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
   const flagged = withFields(ir.flags ? withFlags(framed, ir, appId) : framed, ir, translated);
   const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
-  return ir.icons ? source.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : source;
+  const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
+  return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
 }
 
 // What @media measures is the size of the window's content (not the screen): the root widget's allocation.

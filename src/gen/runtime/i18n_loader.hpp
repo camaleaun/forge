@@ -69,6 +69,8 @@ std::string render_marked(const Text& text);
 
 // GUI: called (on the main thread) whenever the active language or a pack's availability changes.
 void set_refresh_hook(void (*hook)());
+// One more to run after it: a second window of the app.
+void add_refresh_hook(void (*hook)());
 // Picks the language (FORGE_LOCALE_PREFERENCE, then the ForgeLanguage default, then the system) and applies
 // a cached pack at once; a missing pack is downloaded in the background (one attempt per launch).
 void start_gui_language();

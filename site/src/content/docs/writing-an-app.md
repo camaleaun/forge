@@ -190,6 +190,10 @@ const autostart = state(false);
 <checkbox checked={state(true)} enabled={autostart}>{__('Start &minimized')}</checkbox>
 ```
 
+## More windows
+
+`export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out; Windows builds refuse a second window for now. The preview shows one with `?window=preferences`.
+
 ## Screens (steps)
 
 A window can hold several screens, like an installer or a dialog flow. Put one `<steps>` directly inside the root `<window>` (it is the only content of the window) and one `<step>` per screen. Buttons move between the screens with `next`, `back`, `goTo('id')` and `quit`:
