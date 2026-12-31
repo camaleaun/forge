@@ -833,11 +833,17 @@ ${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", 
 ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
+  // not() and all of several: nothing changes them, so they are worked out before anything reads them.
+  const derived = ir.flags!.map((flag, i) => {
+    if (!flag.derived) return '';
+    const of = (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).map((id) => `g_flags[${flagIndex(ir, id)}]`);
+    return `  g_flags[${i}] = ${flag.derived.op === 'not' ? `!${of[0]}` : of.join(' && ')};\n`;
+  }).join('');
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
 
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
+${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (gtk_widget_get_state_flags(field.first) & GTK_STATE_FLAG_FOCUS_WITHIN) continue;  // being typed in

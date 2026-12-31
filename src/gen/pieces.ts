@@ -10,7 +10,7 @@ export const PIECES: Record<string, readonly Piece[]> = {
   macos: [],
 
   // GTK, src/gen/linux.ts
-  linux: [],
+  linux: ['derived-state'],
 
   // Win32, src/gen/windows*.ts
   windows: [],
