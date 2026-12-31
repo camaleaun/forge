@@ -248,6 +248,7 @@ int forge_app::run_ui(int argc, char** argv) {
     [w_window_0 addArrangedSubview:w_steps_1];
     [[[w_steps_1 widthAnchor] constraintEqualToAnchor:[w_window_0 widthAnchor] constant:-40] setActive:YES];
     [w_steps_1 setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [w_steps_1 setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
     NSStackView* w_language = [[NSStackView alloc] init];
     [w_language setTranslatesAutoresizingMaskIntoConstraints:NO];
@@ -259,6 +260,7 @@ int forge_app::run_ui(int argc, char** argv) {
     [w_steps_1 addArrangedSubview:w_language];
     [[[w_language widthAnchor] constraintEqualToAnchor:[w_steps_1 widthAnchor]] setActive:YES];
     [w_language setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [w_language setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
     NSTextField* w_text_3 = [NSTextField labelWithString:@""];
     g_surface.bind_text(Kind::Label, w_text_3, Text::msg(2));
@@ -321,6 +323,7 @@ int forge_app::run_ui(int argc, char** argv) {
     [w_steps_1 addArrangedSubview:w_hello];
     [[[w_hello widthAnchor] constraintEqualToAnchor:[w_steps_1 widthAnchor]] setActive:YES];
     [w_hello setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
+    [w_hello setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationVertical];
 
     NSTextField* w_text_10 = [NSTextField labelWithString:@""];
     [w_text_10 setFont:[NSFont systemFontOfSize:15 weight:NSFontWeightRegular]];

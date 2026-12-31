@@ -303,6 +303,8 @@ class Emitter {
     }
     if (node.grow) {
       this.emit(`[${v} setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientation${orientation(axis)}];`);
+      // A stack view has no content of its own: what holds it tight is its hugging.
+      if (node.kind === 'box') this.emit(`[${v} setHuggingPriority:1 forOrientation:NSLayoutConstraintOrientation${orientation(axis)}];`);
     }
   }
 
