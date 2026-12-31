@@ -182,7 +182,7 @@ The values are `"upx"`, `"xz"` and `"lzms"`; absent or `false` compresses nothin
 | The installed app | stays packed | as built, not compressed | as built, not compressed |
 | Starts, when run without installing | about as fast as the program | about 0.1 s later | about 0.1 s later |
 | Processes while it runs | one | two (the small one waits, with no window) | two |
-| The build needs | UPX 5.3 or later on the machine | only Visual C++ | only Visual C++ |
+| The build needs | Visual C++ and UPX, which forge downloads when the machine has none | only Visual C++ | only Visual C++ |
 | Antivirus | packers are often looked at with suspicion | a program that writes a program to `Temp` and starts it | the same |
 | License of the code that goes into your app | GPL with an exception that lets any program packed by an unmodified UPX be distributed, open or closed, with no notice | public domain (LZMA SDK) | none: Windows has it |
 
@@ -197,7 +197,14 @@ Measured with a mid-sized app (about 370 KB) on the CI runners of GitHub:
 
 The times are medians of ten runs after the first. A custom scan by Microsoft Defender found nothing in any of them. Its real-time protection could not be checked there, so what it adds to the start on a real machine, and whether it stops any of them while they run, is not known. Nor does the scan say anything certain about other machines: an unsigned download can be stopped by SmartScreen or by another antivirus, compressed or not, and packed programs more often than others. A very small app gains little or loses: the small program of `"xz"` and `"lzms"` weighs some tens of KB with the icon.
 
-**UPX is not downloaded by forge.** Get it from its [releases](https://github.com/upx/upx/releases) (or `winget install upx.upx`) and put it on `PATH`, or pass `-DFORGE_UPX=<path to upx.exe>` to CMake. Without it, or with an older one, the build stops and says so. With forge-action, add a step that installs it before the action; `"xz"` and `"lzms"` need no step.
+**Where UPX comes from.** Nothing has to be installed. When CMake configures the project:
+
+1. A UPX 5.3 or later that is on `PATH` is used.
+2. Otherwise (none, or an older one) forge downloads UPX 5.3.1 from the [official releases](https://github.com/upx/upx/releases/tag/v5.3.1) over HTTPS and prints one line that says from where. The zip is checked against the SHA-256 pinned in forge before anything is unpacked, on every build; a file that does not match is deleted and the build stops. It is kept in `%LOCALAPPDATA%\forge\upx`, so it is downloaded once per account (`-DFORGE_UPX_CACHE=<folder>` keeps it elsewhere), and unpacked into the build folder, with its license files.
+
+Without a connection and with nothing kept yet, the build stops and says what to do: connect, install UPX (`winget install upx.upx`), or pass `-DFORGE_UPX=<path to upx.exe>` to CMake. A program named that way is the only one tried: if it is older than 5.3, the build stops. There is no Windows arm64 build of UPX, so forge downloads the x64 one on both kinds of machine: Windows 11 on ARM runs it, Windows 10 on ARM does not (use `"xz"` or `"lzms"` there). forge-action needs no extra step.
+
+**License of UPX.** UPX is free software under the [GPL, version 2 or later](https://github.com/upx/upx/blob/devel/LICENSE), with a special exception for the compressed executables: a program packed by an unmodified UPX may be distributed under any license, open or closed. The part of UPX that ends up in your `.exe` is covered by that exception. forge does not include or redistribute UPX: the build gets it from its authors.
 
 **How `"xz"` and `"lzms"` run.** The download writes the program to `%LOCALAPPDATA%\Temp\forge-<app id>-<hash of the program>` and starts it with the same arguments, folder, input and output, then waits and ends with its exit code. The file keeps the name of the download, so a release file opens the wizard and `<app>.exe` opens the app, as before; installing writes the program itself, not compressed. When it ends, the file and the folder are removed; what a stopped run leaves is removed by the next one. Ending the small program from outside ends the app too, not what the app started.
 

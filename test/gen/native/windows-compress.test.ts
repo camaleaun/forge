@@ -1,6 +1,7 @@
 // "forge": { "windows": { "compress": … } }: the compressed download, built with the generated CMakeLists.txt and run.
 // The stub of "xz" and "lzms" is also built around a program that says how it was started (fixtures/win_echo.cpp).
-// "upx" needs UPX: FORGE_UPX=<path to upx.exe> (CI downloads a pinned one). FORGE_INSTALL_TESTS=1 installs for real.
+// "upx" needs UPX: FORGE_UPX=<path to upx.exe>, and FORGE_UPX_ZIP=<the pinned release zip> for the one that forge
+// downloads (CI gets both). FORGE_INSTALL_TESTS=1 installs for real.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -248,20 +249,43 @@ for (const method of ['lzms', 'xz'] as const) {
   });
 }
 
-describe('given "compress": "upx" on a machine without UPX 5.3', { skip }, () => {
+describe('given "compress": "upx" and FORGE_UPX pointing to what is not UPX 5.3', { skip }, () => {
   it('when it is configured, then it says what is needed and where to get it, and downloads nothing', () => {
     folderOfTests();
     const ir = helloIr();
     ir.app.compress = 'upx';
     const source = generate('no upx', ir);
-    // Something that is there and is not UPX: the same message as with none or an old one.
+    // Something that is there and is not UPX: the same message as with an old one.
     const result = configure(source, join(base, 'no upx build'), [`-DFORGE_UPX=${join(process.env.SystemRoot ?? '', 'System32', 'whoami.exe')}`]);
     assert.notEqual(result.status, 0);
-    assert.match(String(result.stderr).replaceAll(/\s+/g, ' '), /needs UPX 5\.3 or later.*github\.com\/upx\/upx\/releases.*does not download/);
+    assert.match(String(result.stderr).replaceAll(/\s+/g, ' '), /needs UPX 5\.3 or later.*FORGE_UPX.*older or is not UPX/);
   });
 });
 
 const install = process.env.FORGE_INSTALL_TESTS;
+// The release that forge downloads, already in the folder where it keeps it: nothing comes from the network here.
+const zip = process.env.FORGE_UPX_ZIP;
+describe('given "compress": "upx" on a machine without UPX', { skip: skip || (!zip && 'needs the release zip: set FORGE_UPX_ZIP') }, () => {
+  it('when built, then the UPX that forge keeps packs the app, which runs', () => {
+    const ir = helloIr();
+    Object.assign(ir.app, { compress: 'upx', name: PROGRAM });
+    const source = generate('kept upx', ir);
+    const out = join(base, 'kept upx build');
+    const cache = join(base, 'kept upx cache é');
+    mkdirSync(cache);
+    copyFileSync(zip!, join(cache, 'upx-5.3.1-win64.zip'));
+    const configured = configure(source, out, [`-DFORGE_UPX_CACHE=${cache}`]);
+    assert.equal(configured.status, 0, configured.stdout + configured.stderr);
+    assert.doesNotMatch(configured.stdout + configured.stderr, /downloading/);
+    assert.ok(existsSync(join(out, 'forge-upx', 'upx-5.3.1-win64', 'upx.exe')), configured.stdout);
+    const built = cmake(['--build', out]);
+    assert.equal(built.status, 0, built.stdout + built.stderr);
+    const release = join(out, `${PROGRAM}-${ir.app.version}-windows-${arch}.exe`);
+    assert.ok(statSync(release).size < statSync(join(out, `${PROGRAM}.exe`)).size);
+    assert.equal(run(release, ['--version']).status, 0);
+  });
+});
+
 for (const method of ['lzms', 'xz', 'upx'] as const) {
   const why = skip || (install !== '1' && 'installs programs: set FORGE_INSTALL_TESTS=1') || (method === 'upx' && !upx && 'needs UPX: set FORGE_UPX');
   describe(`given an installable app built with "compress": "${method}"`, { skip: why }, () => {

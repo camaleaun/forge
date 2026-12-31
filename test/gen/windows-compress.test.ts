@@ -122,14 +122,22 @@ describe('given "compress": "xz"', () => {
 });
 
 describe('given "compress": "upx"', () => {
-  it('when generated, then the release file is the program packed by the UPX of the machine', () => {
+  it('when generated, then the release file is the program packed by UPX', () => {
     const files = project('upx');
-    assert.deepEqual(packed(files), []);
+    assert.deepEqual(packed(files), ['compress/upx.cmake']);
     const text = cmake('upx');
-    assert.match(text, /find_program\(FORGE_UPX NAMES upx\)/);
-    assert.match(text, /FATAL_ERROR[^\n]*UPX[^\n]*github\.com\/upx\/upx\/releases/);
-    assert.match(text, /\$\{FORGE_UPX\}" --best --lzma [^\n]*"\$\{CMAKE_BINARY_DIR\}\/hello-0\.1\.0-windows-[^\n]*"\$<TARGET_FILE:hello>"/);
-    assert.doesNotMatch(text, /copy_if_different|file\(DOWNLOAD|forge-pack|FORGE_COMPRESS/);
+    assert.match(text, /\$\{FORGE_UPX_PROGRAM\}" --best --lzma [^\n]*"\$\{CMAKE_BINARY_DIR\}\/hello-0\.1\.0-windows-[^\n]*"\$<TARGET_FILE:hello>"/);
+    assert.doesNotMatch(text, /copy_if_different|forge-pack|FORGE_COMPRESS/);
     assert.match(text, /target_link_options\(hello PRIVATE [^)]*\/DEPENDENTLOADFLAG:0x800/);
+  });
+
+  it('when generated, then without one on the machine the official release of a pinned version is downloaded, by https and SHA-256', () => {
+    const text = cmake('upx');
+    assert.match(text, /include\("\$\{CMAKE_CURRENT_SOURCE_DIR\}\/compress\/upx\.cmake"\)/);
+    assert.match(text, /forge_upx\(FORGE_UPX_PROGRAM\s+"https:\/\/github\.com\/upx\/upx\/releases\/download\/v5\.3\.1\/upx-5\.3\.1-win64\.zip"\s+"9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04"\)/);
+  });
+
+  it('when the UPX does not run on the machine that builds, then the build says so before compiling', () => {
+    assert.match(cmake('upx'), /FATAL_ERROR[^\n]*does not run on this machine/);
   });
 });
