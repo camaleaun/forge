@@ -225,24 +225,12 @@ describe('given the tables of a Windows app', { skip }, () => {
     assert.ok(said.endsWith('dialog closed'), said);
     assert.deepEqual(texts(chosen), ['C:\\Downloads', long()]);
     // A folder dialog accepted as it opens gives the folder it shows.
-    const [folder] = texts(await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump'));
+    const picked = await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump');
+    assert.ok(picked.includes('dialog closed'), picked.join('\n'));
+    const [folder] = texts(picked);
     assert.notEqual(folder, 'C:\\Downloads');
     assert.equal(stored(), folder);
     app.stop();
-  });
-
-  it('TEMPORARY: the file dialog, many times over', async (t) => {
-    const torrent = join(base, 'one.torrent');
-    const bad: string[] = [];
-    for (let i = 0; i < 25; i++) {
-      const app = open(made.choose);
-      await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300');
-      const said = await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump');
-      app.stop();
-      if (!said.includes('dialog closed') || said.some((line) => / none$/.test(line))) bad.push(`#${i}\n${said.join('\n')}`);
-    }
-    t.diagnostic(`${bad.length} of 25 failed\n${bad.join('\n')}`);
-    assert.equal(bad.length, 0);
   });
 
   it('when the window of a table is closed and opened again, then it starts as at first', async () => {
