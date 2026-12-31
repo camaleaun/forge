@@ -144,13 +144,13 @@ Removing also takes away what the app itself may have written for the account th
 
 | Command | What it does |
 |---|---|
-| `<file>.exe --forge-install --quiet` | updates what is installed where it is; else installs for all users. Run it as an administrator |
+| `<file>.exe --forge-install --quiet` | updates what is installed where it is; else installs for all users when run as an administrator, and for this account when not |
 | `<file>.exe --forge-install --quiet --current-user` | with `"per-user"` only: installs for this account, without an administrator |
 | `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
 
-With `--quiet` nothing is ever asked: what needs an administrator and does not have one ends with exit code 1 and says why on the error output. Without `--quiet`, `--forge-install` asks Windows for the permission and opens the app at the end, and `--forge-uninstall` asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled.
+With `--quiet` nothing is ever asked: what needs an administrator and does not have one ends with exit code 1 and says why on the error output. That is the case of an app installed for all users, whose update and removal need one. Without `--quiet`, `--forge-install` asks Windows for the permission and opens the app at the end, and `--forge-uninstall` asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled.
 
-A script that ran `--forge-install --quiet` without an administrator on a machine without the app installed it for that account before. It now fails: run it as an administrator, or set `"standardUser": "per-user"` and add `--current-user`.
+`--forge-install --quiet` never asks Windows for the permission. Without an administrator, on a machine without the app, it installs for that account, in `%LOCALAPPDATA%\Programs\<app>`, whatever `standardUser` says; updating and removing that installation need no administrator.
 
 The `.msi` also installs in `Program Files\<app>`. The `.exe` does not install over it: it says so and stops.
 
@@ -162,7 +162,7 @@ An app that waits for connections from other computers can ask for an inbound ru
 "forge": { "firewall": true }
 ```
 
-The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). An update leaves the rule as it is, and removing the app removes it. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
+The install wizard then has a check box, **Add a Windows Firewall exception**, ticked at first: the person chooses. The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). Unticked, no rule is added, and no update adds it later. `--forge-install`, and an app with its own setup screens, do not ask and add it. An update leaves a rule that is there as it is, and removing the app removes it, together with the choice. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
 
 The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
 

@@ -27,6 +27,9 @@ struct Wizard {
   std::wstring language;  // a tag
   bool start_menu = true;
   bool desktop = true;
+#ifdef FORGE_FIREWALL
+  bool firewall = true;  // the exception in the Windows Firewall, which the person may decline
+#endif
 };
 
 Wizard::Answer run_wizard(Wizard& wizard);

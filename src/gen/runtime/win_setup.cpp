@@ -96,6 +96,10 @@ std::wstring variable(const wchar_t* name) {
 }
 
 std::wstring g_language;  // chosen in the wizard
+#ifdef FORGE_FIREWALL
+int g_firewall = -1;  // what the person answered about the exception in the firewall: 1 yes, 0 no, -1 not asked
+constexpr wchar_t kDeclined[] = L"ForgeNoFirewall";  // in the entry of the installation, which its updates keep
+#endif
 
 // The language the user chose in the app, or ""; it is where the app keeps it (i18n_windows.cpp).
 std::wstring chosen_language() {
@@ -489,6 +493,18 @@ void firewall_rule(bool wanted) {
   if (policy) policy->Release();
   if (com) CoUninitialize();
 }
+
+// After an installation for all users: the rule, unless the person declined it, now or when it was asked before.
+void apply_firewall() {
+  if (g_firewall == 0) {
+    const DWORD yes = 1;
+    RegSetKeyValueW(hive(), uninstall_key().c_str(), kDeclined, REG_DWORD, &yes, sizeof yes);
+    firewall_rule(false);
+    return;
+  }
+  if (g_firewall == 1) RegDeleteKeyValueW(hive(), uninstall_key().c_str(), kDeclined);
+  if (RegGetValueW(hive(), uninstall_key().c_str(), kDeclined, RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) != ERROR_SUCCESS) firewall_rule(true);
+}
 #endif
 
 // An antivirus or the search indexer may be reading a shortcut at that moment, and Windows does not delete it then. Tries
@@ -545,7 +561,7 @@ DWORD put(bool start_menu, bool desktop) {
     return error;
   }
 #ifdef FORGE_FIREWALL
-  if (g_all_users) firewall_rule(true);
+  if (g_all_users) apply_firewall();
 #endif
   return 0;
 }
@@ -563,7 +579,11 @@ std::wstring reason(DWORD code) {
 // The elevated step for all users, from a window or a question: 0, or why not.
 DWORD install_for_all(bool start_menu, bool desktop, HWND owner) {
   if (!hold_self()) return last_error();
-  return run_elevated(std::wstring(L"--forge-elevated install") + (start_menu ? L" --start-menu" : L"") + (desktop ? L" --desktop" : L""), owner);
+  std::wstring words = std::wstring(L"--forge-elevated install") + (start_menu ? L" --start-menu" : L"") + (desktop ? L" --desktop" : L"");
+#ifdef FORGE_FIREWALL
+  if (g_firewall >= 0) words += g_firewall ? L" --firewall" : L" --no-firewall";
+#endif
+  return run_elevated(words, owner);
 }
 
 // --forge-install, in the current scope.
@@ -699,6 +719,9 @@ void save_language() {
 // The Install button of the wizard. False: it stays, and says why.
 bool install_from_wizard(Wizard& wizard, HWND owner) {
   g_language = wizard.language;
+#ifdef FORGE_FIREWALL
+  g_firewall = wizard.firewall;
+#endif
   const DWORD code = install_for_all(wizard.start_menu, wizard.desktop, owner);
   wizard.refusal = code == 0 || refused(code) ? L"" : reason(code);
   return code == 0;
@@ -839,6 +862,10 @@ int elevated_step(int argc, char** argv) {
   for (int i = 3; i < argc; ++i) {
     if (std::strcmp(argv[i], "--start-menu") == 0) start_menu = true;
     else if (std::strcmp(argv[i], "--desktop") == 0) desktop = true;
+#ifdef FORGE_FIREWALL
+    else if (std::strcmp(argv[i], "--firewall") == 0) g_firewall = 1;
+    else if (std::strcmp(argv[i], "--no-firewall") == 0) g_firewall = 0;
+#endif
     else return ERROR_INVALID_PARAMETER;
   }
   return static_cast<int>(put(start_menu, desktop));
@@ -886,6 +913,9 @@ bool run_setup(int argc, char** argv, int& code) {
   }
 #endif
   set_scope(!installed(false));  // what one account has is updated where it is; anything else is for all users
+  // A script without an administrator, on a computer without the app, installs it for its account: quiet cannot ask.
+  // Never beside an installation for all users, of this setup or of the .msi, which has no entry of its own.
+  if (g_all_users && quiet && !IsUserAnAdmin() && registered(L"InstallLocation").empty() && !exists(program())) set_scope(false);
   code = install(quiet);
   return true;
 }
