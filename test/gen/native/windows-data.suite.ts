@@ -231,6 +231,20 @@ describe('given the tables of a Windows app', { skip }, () => {
     app.stop();
   });
 
+  it('TEMPORARY: the file dialog, many times over', async (t) => {
+    const torrent = join(base, 'one.torrent');
+    const bad: string[] = [];
+    for (let i = 0; i < 25; i++) {
+      const app = open(made.choose);
+      await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300');
+      const said = await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump');
+      app.stop();
+      if (!said.includes('dialog closed') || said.some((line) => / none$/.test(line))) bad.push(`#${i}\n${said.join('\n')}`);
+    }
+    t.diagnostic(`${bad.length} of 25 failed\n${bad.join('\n')}`);
+    assert.equal(bad.length, 0);
+  });
+
   it('when the window of a table is closed and opened again, then it starts as at first', async () => {
     const app = open(made.window, { FORGE_APPEARANCE: 'light' });
     await app.drive('wait', '300', 'click', 'O', 'wait', '300', 'title', 'W', 'row', '0', '1');
