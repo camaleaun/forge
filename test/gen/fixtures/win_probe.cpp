@@ -5,6 +5,7 @@
 //   tick TEXT       clicks the visible check box with that text
 //   type TEXT       replaces the text of the visible edit field
 //   fill N TEXT     replaces the text of the Nth visible edit field (from 0)
+//   field N         gives the keyboard to the Nth visible edit field
 //   title TEXT      the commands that follow go to the window with that title
 //   key NAME        sends enter, escape, tab, up or down to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
@@ -407,6 +408,20 @@ int drive(int argc, char** argv) {
         char type[64] = "";
         GetClassNameA(child, type, 64);
         if (lstrcmpiA(type, "Edit") == 0 && left-- == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
+      }
+    }
+    else if (command == "field") {  // field N: gives the keyboard to the Nth visible edit field
+      int left = std::atoi(argv[++i]);
+      for (const HWND child : controls()) {
+        char type[64] = "";
+        GetClassNameA(child, type, 64);
+        if (lstrcmpiA(type, "Edit") != 0 || left-- != 0) continue;
+        // The window of another test may be the active one.
+        const DWORD theirs = GetWindowThreadProcessId(g_window, nullptr), ours = GetCurrentThreadId();
+        AttachThreadInput(ours, theirs, TRUE);
+        SetActiveWindow(g_window);
+        SetFocus(child);
+        AttachThreadInput(ours, theirs, FALSE);
       }
     }
     else if (command == "title") {  // the commands that follow go to the window of the app with that title

@@ -58,7 +58,8 @@ describe('given the slow pack server', { skip: !hasPython && 'needs python3' }, 
       assert.equal(arrivals.reduce((sum, a) => sum + a.bytes, 0), 4000);
       assert.ok(arrivals.length >= 10, `only ${arrivals.length} pieces`);
       assert.ok(arrivals[arrivals.length - 1].at >= 800, 'the last piece must come near the end of the pause');
-      assert.ok(arrivals[0].at < 400, 'the first piece must come early');
+      // Measured between pieces: a busy machine may take long to answer at all.
+      assert.ok(arrivals[arrivals.length - 1].at - arrivals[0].at >= 600, 'the first piece must come well before the last');
     } finally {
       child.kill();
       rmSync(dir, { recursive: true, force: true });

@@ -28,6 +28,15 @@ jobs:
           dotnet tool install --global wix --version 4.0.4
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/4.0.4
           "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      # For the tests of "compress": "upx": a pinned release, checked by its SHA-256.
+      - name: Get UPX
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-win64.zip -OutFile "$env:RUNNER_TEMP\upx.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\upx.zip" -Algorithm SHA256).Hash -ne '9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04') { throw 'the checksum of UPX does not match' }
+          Expand-Archive "$env:RUNNER_TEMP\upx.zip" "$env:RUNNER_TEMP\upx"
+          "FORGE_UPX=$env:RUNNER_TEMP\upx\upx-5.3.1-win64\upx.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Test
         run: npm test
         env:

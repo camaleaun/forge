@@ -5,6 +5,7 @@ import type { GlassLayers } from '../icon/glass.ts';
 import { parseSvg } from '../icon/svg.ts';
 import { iconFromSvg } from '../icon/vector.ts';
 import type { IconData } from '../icon/vector.ts';
+import { COMPRESS_METHODS } from '../gen/windows-compress.ts';
 import { buildIr } from '../ir/build.ts';
 import type { Ir } from '../ir/types.ts';
 import type { PackageInfo } from '../i18n/project.ts';
@@ -63,6 +64,20 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   if (standardUser === 'run' || standardUser === 'per-user') built.ir.app.standardUser = standardUser;
   else if (standardUser !== undefined && standardUser !== 'elevate') errors.push(`package.json: forge.standardUser must be "elevate", "run" or "per-user", got ${JSON.stringify(standardUser)}`);
   if (target === 'windows' && built.ir.app.standardUser && built.ir.app.install === false) errors.push('package.json: forge.standardUser needs the installer, which forge.install false leaves out');
+  // What is for one target only. Today: "windows": { "compress": … }, the release .exe compressed.
+  const { windows } = settings;
+  if (windows !== undefined) {
+    if (typeof windows !== 'object' || windows === null || Array.isArray(windows)) errors.push(`package.json: forge.windows must be an object, got ${JSON.stringify(windows)}`);
+    else {
+      const { compress, ...unknown } = windows as Record<string, unknown>;
+      for (const name of Object.keys(unknown)) errors.push(`package.json: forge.windows has no setting "${name}" (it has "compress")`);
+      if (compress !== undefined && compress !== false) {
+        const method = COMPRESS_METHODS.find((known) => known === compress);
+        if (method === undefined) errors.push(`package.json: forge.windows.compress must be "upx", "xz" or "lzms" (or false), got ${JSON.stringify(compress)}`);
+        else if (target === 'windows') built.ir.app.compress = method;
+      }
+    }
+  }
   if (settings.opens !== undefined) {
     if (Array.isArray(settings.opens) && settings.opens.length > 0 && settings.opens.every(isOpens)) built.ir.app.opens = settings.opens;
     else errors.push(`package.json: forge.opens must be a list of { "scheme": "magnet" } (not http, https or file) and { "extension": "torrent", "type": "application/x-bittorrent", "name": "…" }, got ${JSON.stringify(settings.opens)}`);

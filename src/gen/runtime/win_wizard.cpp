@@ -29,7 +29,11 @@ namespace {
 namespace theme = forge::win::theme;
 
 enum class Page { Language, Welcome, Location };
-enum Id { kNext = IDOK, kCancel = IDCANCEL, kBack = 100, kRun, kOnlyMe, kLanguages, kFolder, kStartMenu, kDesktop, kHeader, kNote, kOther };
+enum Id { kNext = IDOK, kCancel = IDCANCEL, kBack = 100, kRun, kOnlyMe, kLanguages, kFolder, kStartMenu, kDesktop, kHeader, kNote, kOther,
+#ifdef FORGE_FIREWALL
+  kFirewall,
+#endif
+};
 constexpr UINT kRebuild = WM_APP, kElevate = WM_APP + 1;
 constexpr int kBand = 68;  // the white band at the top
 
@@ -39,6 +43,9 @@ struct Texts {
   const wchar_t *welcome, *welcome_note, *standard_note;
   const wchar_t *location, *location_note, *location_group, *location_label, *start_menu, *desktop;
   const wchar_t* refused;
+#ifdef FORGE_FIREWALL
+  const wchar_t* firewall;
+#endif
 #ifdef FORGE_PER_USER_INSTALL
   const wchar_t *only_me, *only_me_note;
 #endif
@@ -55,6 +62,9 @@ constexpr Texts kEnglish = {
     L"Ready to install", L"Where {} is installed and which shortcuts it gets", L"Program location", L"{} is installed in:",
     L"Create a &Start menu entry", L"Create a &desktop icon",
     L"Nothing was installed. Installing needs an administrator.",
+#ifdef FORGE_FIREWALL
+    L"Add a Windows &Firewall exception",
+#endif
 #ifdef FORGE_PER_USER_INSTALL
     L"Install only for &me", L"Only for me: ",
 #endif
@@ -71,6 +81,9 @@ constexpr Texts kPortuguese = {
     L"Pronto para instalar", L"Onde o {} fica instalado e quais atalhos ele ganha", L"Local do programa", L"O {} é instalado em:",
     L"Criar um atalho no menu &Iniciar", L"Criar um ícone na área de &trabalho",
     L"Nada foi instalado. Instalar precisa de um administrador.",
+#ifdef FORGE_FIREWALL
+    L"Adicionar exceção no &Firewall do Windows",
+#endif
 #ifdef FORGE_PER_USER_INSTALL
     L"Instalar só para &mim", L"Só para mim: ",
 #endif
@@ -189,6 +202,9 @@ class Window {
     if (page_ != Page::Location || !GetDlgItem(window_, kStartMenu)) return;
     wizard_.start_menu = IsDlgButtonChecked(window_, kStartMenu) == BST_CHECKED;
     wizard_.desktop = IsDlgButtonChecked(window_, kDesktop) == BST_CHECKED;
+#ifdef FORGE_FIREWALL
+    wizard_.firewall = IsDlgButtonChecked(window_, kFirewall) == BST_CHECKED;
+#endif
   }
 
   void show_page(Page page) {
@@ -260,8 +276,15 @@ class Window {
       // The dark look of a group box has black text and a white frame: its title is a text, and paint() draws the frame.
       if (theme::dark()) text_on_frame(36, 88, t.location_group);
       else add(L"BUTTON", kOther, 26, 88, 523, 98, t.location_group, BS_GROUPBOX);
+#ifdef FORGE_FIREWALL
+      // Three boxes, closer to the group, so the lines below them keep their places.
+      check(kStartMenu, 192, t.start_menu, wizard_.start_menu);
+      check(kDesktop, 216, t.desktop, wizard_.desktop);
+      check(kFirewall, 240, t.firewall, wizard_.firewall);
+#else
       check(kStartMenu, 210, t.start_menu, wizard_.start_menu);
       check(kDesktop, 234, t.desktop, wizard_.desktop);
+#endif
     }
     if (!theme::dark()) add(L"STATIC", kOther, 0, 344, 581, 2, L"", SS_ETCHEDHORZ);  // in dark, paint() draws a line
     const bool me = !welcome && offers_only_me();
@@ -280,7 +303,12 @@ class Window {
       // Installing asks for an administrator: the button has the shield of Windows.
       Button_SetElevationRequiredState(GetDlgItem(window_, kNext), TRUE);
 #ifdef FORGE_PER_USER_INSTALL
-      if (me) label(14, 260, 553, 32, (t.only_me_note + wizard_.own_folder).c_str(), kOther);
+#ifdef FORGE_FIREWALL
+      constexpr int kNoteTop = 264;
+#else
+      constexpr int kNoteTop = 260;
+#endif
+      if (me) label(14, kNoteTop, 553, 32, (t.only_me_note + wizard_.own_folder).c_str(), kOther);
 #endif
       if (refused_) label(14, 296, 553, 48, wizard_.refusal.empty() ? t.refused : wizard_.refusal.c_str(), kNote, true);
     }

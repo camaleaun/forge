@@ -39,11 +39,11 @@ async function eventually(what: string, check: () => boolean): Promise<void> {
   assert.fail(what);
 }
 
-// The two release candidates ask for the firewall; the others are variants of the second one, "user" of the first.
+// The two release candidates and "user" ask for the firewall; the others are variants of the second one, "user" of the first.
 const builds: Record<string, { version: string; ir: typeof helloI18nIr; options: object }> = {
   '1.2.0-rc.1': { version: '1.2.0-rc.1', ir: helloI18nIr, options: { firewall: true } },
   '1.2.0-rc.2': { version: '1.2.0-rc.2', ir: helloI18nIr, options: { firewall: true } },
-  user: { version: '1.2.0-rc.1', ir: helloI18nIr, options: { standardUser: 'per-user' } },
+  user: { version: '1.2.0-rc.1', ir: helloI18nIr, options: { standardUser: 'per-user', firewall: true } },
   run: { version: '1.2.0-rc.2', ir: helloI18nIr, options: { standardUser: 'run' } },
   plain: { version: '1.2.0-rc.2', ir: helloI18nIr, options: {} },
   screens: { version: '1.2.0-rc.2', ir: setupIr, options: {} },
@@ -148,6 +148,8 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     if (env.FORGE_SHOTS) drive(pid, 'setup', 'shot', join(env.FORGE_SHOTS, `${name}.bmp`));
   };
   const needsAdmin = mode === 'user' && 'needs an administrator';
+  const EXCEPTION = 'Add a Windows &Firewall exception';
+  const EXCECAO = 'Adicionar exceção no &Firewall do Windows';
 
   before(() => {
     base = mkdtempSync(join(tmpdir(), 'forge installers '));
@@ -303,6 +305,55 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.deepEqual([hasKey(user.key), existsSync(user.folder)], [false, false]);
     });
 
+    // To the last page of the wizard of a new file, which an administrator sees.
+    const toLocation = (app: { child: { pid?: number } }) => drive(app.child.pid, 'setup', 'click', 'OK', 'click', '&Next', 'dump');
+    const box = (lines: string[]) => lines.find((line) => line.endsWith(` ${EXCEPTION}`)) ?? '';
+
+    it('when the person unticks the firewall exception, then no rule is added, not even by an update', async () => {
+      await removeForAll();
+      nothingInstalled();
+      const first = open(file('1.2.0-rc.1', 'exe'));
+      assert.match(box(toLocation(first)), /\+checked /, 'the box starts ticked');
+      const again = drive(first.child.pid, 'setup', 'tick', EXCEPTION, 'click', '&Back', 'click', '&Next', 'dump');
+      assert.ok(box(again), again.join('\n'));
+      assert.doesNotMatch(box(again), /\+checked /, 'going back and forth keeps the choice');
+      shot(first.child.pid, 'administrator-without-exception');
+      drive(first.child.pid, 'setup', 'click', '&Install');
+      assert.equal(await first.exit, 0);
+      stop();
+      assert.deepEqual([existsSync(machine.program), ruleCount()], [true, 0], rules());
+      run(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+      assert.deepEqual([value(machine.key, 'DisplayVersion'), ruleCount()], ['1.2.0-rc.2', 0], 'a quiet update');
+      const older = open(file('1.2.0-rc.1', 'exe'));
+      drive(older.child.pid, 'dialog', 'press', '101');
+      assert.equal(await older.exit, 0);
+      stop();
+      assert.deepEqual([value(machine.key, 'DisplayVersion'), ruleCount()], ['1.2.0-rc.1', 0], 'an update asked for in a window');
+      await removeForAll();
+      run(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
+      assert.equal(ruleCount(), 1, 'removing it forgets the choice');
+      await removeForAll();
+    });
+
+    it('when the person leaves the firewall exception ticked, then the rule is added', async () => {
+      const first = open(file('1.2.0-rc.1', 'exe'));
+      toLocation(first);
+      drive(first.child.pid, 'setup', 'click', '&Install');
+      assert.equal(await first.exit, 0);
+      stop();
+      assert.equal(ruleCount(), 1, rules());
+      await removeForAll();
+      assert.equal(ruleCount(), 0, rules());
+    });
+
+    it('when the app does not ask for the firewall, then the wizard has no such choice', async () => {
+      const first = open(file('plain', 'exe'));
+      assert.deepEqual(buttons(toLocation(first)), ['&Back', '&Install', 'Cancel', 'Create a &Start menu entry', 'Create a &desktop icon'].sort());
+      drive(first.child.pid, 'setup', 'click', 'Cancel');
+      assert.equal(await first.exit, 0);
+      nothingInstalled();
+    });
+
     it('when a newer file is opened, then it offers the update, and the app it opens is started by it, not by the elevated step', async () => {
       run(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
       const old = open(machine.program);
@@ -340,12 +391,12 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.deepEqual(buttons(welcome), ['&Avançar', '&Voltar', 'Cancelar']);
       const location = setup('click', '&Avançar', 'dump');
       assert.ok(location.some((line) => line.startsWith('Edit ') && line.endsWith(` ${machine.folder}`)), location.join('\n'));
-      assert.deepEqual(buttons(location), ['&Instalar', '&Voltar', 'Cancelar', 'Criar um atalho no menu &Iniciar', 'Criar um ícone na área de &trabalho'].sort());
+      assert.deepEqual(buttons(location), ['&Instalar', '&Voltar', 'Cancelar', 'Criar um atalho no menu &Iniciar', 'Criar um ícone na área de &trabalho', EXCECAO].sort());
       shot(first.child.pid, 'administrator');
       setup('click', '&Instalar');
       assert.equal(await first.exit, 0);
       assert.deepEqual([existsSync(machine.program), existsSync(machine.shortcut), existsSync(machine.desktop), language()], [true, true, true, 'pt-BR']);
-      assert.deepEqual([hasKey(user.key), existsSync(user.folder)], [false, false]);
+      assert.deepEqual([hasKey(user.key), existsSync(user.folder), ruleCount()], [false, false, 1]);
       assert.equal(await startedBy(machine.program), String(first.child.pid));
       stop();
       rmSync(machine.desktop);
@@ -373,8 +424,10 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     });
 
     it('when the elevated step is given anything else, then it does nothing', () => {
-      for (const args of [['install', 'C:\\Windows\\Temp'], ['install', '--quiet'], ['uninstall', '--desktop'], ['remove'], []]) {
-        const result = spawnSync(file('1.2.0-rc.2', 'exe'), ['--forge-elevated', ...args], { timeout: 30000 });
+      const words = [['install', 'C:\\Windows\\Temp'], ['install', '--quiet'], ['uninstall', '--desktop'], ['remove'], []].map((args) => ['1.2.0-rc.2', args] as const);
+      // The answer about the firewall is a word only for an app that asks for it.
+      for (const [key, args] of [...words, ['plain', ['install', '--firewall']] as const, ['plain', ['install', '--no-firewall']] as const]) {
+        const result = spawnSync(file(key, 'exe'), ['--forge-elevated', ...args], { timeout: 30000 });
         assert.equal(result.status, 87, args.join(' ')); // ERROR_INVALID_PARAMETER
       }
       nothingInstalled();
@@ -400,6 +453,8 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
     it('when the app does not ask for the firewall, then no rule is added', async () => {
       run(file('plain', 'exe'), ['--forge-install', '--quiet']);
       assert.equal(ruleCount(), 0, rules());
+      run(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+      assert.equal(ruleCount(), 1, 'a version that starts asking gets it: nobody declined');
       await removeForAll();
     });
 
@@ -426,12 +481,22 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.equal(await app.exit, 0);
     };
 
-    it('when a script installs it, then it fails and says why, and nothing is installed', () => {
-      const result = limited(file('1.2.0-rc.1', 'exe'), ['--forge-install', '--quiet']);
-      assert.equal(result.status, 1, result.stdout);
-      assert.match(result.stderr, /administrator/);
-      nothingInstalled();
-    });
+    // "run" only offers them to run it in its windows; a script that installs still gets it for the account, as the others.
+    for (const key of ['1.2.0-rc.1', 'run']) {
+      it(`when a script installs "${key}" on a machine without it, then it goes to their account, and is updated and removed there`, async () => {
+        const installed = limited(file(key, 'exe'), ['--forge-install', '--quiet']);
+        assert.equal(installed.status, 0, installed.stdout + installed.stderr);
+        assert.deepEqual([existsSync(user.program), existsSync(user.shortcut), value(user.key, 'DisplayVersion')], [true, true, builds[key].version]);
+        assert.deepEqual([existsSync(machine.folder), hasKey(machine.key), existsSync(machine.shortcut), ruleCount()], [false, false, false, 0]);
+        const updated = limited(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+        assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+        assert.deepEqual([value(user.key, 'DisplayVersion'), hasKey(machine.key)], ['1.2.0-rc.2', false]);
+        const removed = limited(user.program, ['--forge-uninstall', '--quiet']);
+        assert.equal(removed.status, 0, removed.stdout + removed.stderr);
+        await eventually('the folder stayed', () => !existsSync(user.folder));
+        nothingInstalled();
+      });
+    }
 
     it('when they decline the administrator that --forge-install asks for, then it ends as cancelled, with nothing installed', async () => {
       const app = await openLimited(file('1.2.0-rc.1', 'exe'), ['--forge-install']);
@@ -446,7 +511,7 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.deepEqual(pages(app.pid, 3), [
         ['Cancel', 'OK', RUN],
         ['&Back', '&Next', 'Cancel', RUN],
-        ['&Back', '&Install', 'Cancel', 'Create a &Start menu entry', 'Create a &desktop icon', RUN].sort(),
+        ['&Back', '&Install', 'Cancel', 'Create a &Start menu entry', 'Create a &desktop icon', EXCEPTION, RUN].sort(),
       ]);
       drive(app.pid, 'setup', 'click', '&Install');
       await decline();
@@ -470,13 +535,14 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
 
     it('when the app offers it, then they can install it only for themselves, with no administrator', async () => {
       const app = await openLimited(file('user', 'exe'));
-      assert.deepEqual(pages(app.pid, 3)[2], ['&Back', '&Install', 'Cancel', 'Create a &Start menu entry', 'Create a &desktop icon', 'Install only for &me', RUN].sort());
+      assert.deepEqual(pages(app.pid, 3)[2], ['&Back', '&Install', 'Cancel', 'Create a &Start menu entry', 'Create a &desktop icon', EXCEPTION, 'Install only for &me', RUN].sort());
       assert.ok(drive(app.pid, 'setup', 'dump').some((line) => line.includes(`Only for me: ${user.folder}`)), 'the page says where that one goes');
       shot(app.pid, 'standard-only-for-me');
       drive(app.pid, 'setup', 'click', 'Install only for &me');
       assert.equal(await app.exit, 0);
       assert.deepEqual([existsSync(user.program), existsSync(user.shortcut), hasKey(user.key), existsSync(machine.folder), hasKey(machine.key), language()], [true, true, true, false, false, 'en']);
       assert.equal(await startedBy(user.program), app.pid);
+      assert.equal(ruleCount(), 0, 'an installation for one account adds no rule');
       stop();
       removeAll();
       await eventually('the folder stayed', () => !existsSync(user.folder));
@@ -519,6 +585,12 @@ describe('given a generated Windows app in two release candidates', { skip }, ()
       assert.equal(result.status, 1);
       assert.match(result.stderr, /another installer/);
       assert.deepEqual([run(program, ['--version']).trim(), hasKey(machine.key)], ['1.2.0-rc.1', false]);
+    });
+    it('when a script without an administrator would install beside it, then it fails, and no second copy is made', () => {
+      const result = limited(file('1.2.0-rc.2', 'exe'), ['--forge-install', '--quiet']);
+      assert.equal(result.status, 1, result.stdout);
+      assert.match(result.stderr, /administrator/);
+      assert.deepEqual([hasKey(user.key), existsSync(user.folder)], [false, false]);
     });
     it('when the next release candidate is installed, then it replaces the first one', () => {
       msiexec('/i', '1.2.0-rc.2');

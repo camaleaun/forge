@@ -19,3 +19,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+----------------------------------------------------------------------------
+Exception for the apps made with forge
+----------------------------------------------------------------------------
+
+As an additional permission, the parts of this software that end up in an app
+built with forge (the runtime sources in src/gen/runtime, their compiled form,
+and the code that forge generates) may be used, modified and distributed as
+part of that app, in source or binary form, open or closed, without including
+the copyright notice and permission notice above, or any other attribution.
+
+This exception does not apply to distributing forge itself, or its runtime
+sources on their own. Third-party code keeps its own license.

@@ -136,7 +136,7 @@ An administrator always sees only **Install**. Each program carries only the cod
 
 A newer file offers to update what is installed, in the same place, and closes the open app first; **Just open** runs it instead. With `"run"`, an account that is not an administrator is not asked about an installation for all users: the file just opens. A file named exactly `<app>.exe` never asks. These windows are in Portuguese or English: the language chosen, or else the one of Windows.
 
-**An app already installed for one account** (by an earlier version of forge, or with `"per-user"`) stays there: its updates and its removal need no administrator, and no second copy is made.
+**An app already installed for one account** (by an earlier version of forge, with `"per-user"`, or by a `--forge-install --quiet` without an administrator) stays there: its updates and its removal need no administrator, and no second copy is made.
 
 Windows removes the app from the list of installed apps, asking for an administrator when it was installed for all users; a check box also deletes the settings and downloaded languages of the account that removes it. Those of other accounts stay.
 
@@ -144,13 +144,13 @@ Removing also takes away what the app itself may have written for the account th
 
 | Command | What it does |
 |---|---|
-| `<file>.exe --forge-install --quiet` | updates what is installed where it is; else installs for all users. Run it as an administrator |
+| `<file>.exe --forge-install --quiet` | updates what is installed where it is; else installs for all users when run as an administrator, and for this account when not |
 | `<file>.exe --forge-install --quiet --current-user` | with `"per-user"` only: installs for this account, without an administrator |
 | `<app>.exe --forge-uninstall --quiet` | removes it without questions and keeps the settings |
 
-With `--quiet` nothing is ever asked: what needs an administrator and does not have one ends with exit code 1 and says why on the error output. Without `--quiet`, `--forge-install` asks Windows for the permission and opens the app at the end, and `--forge-uninstall` asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled.
+With `--quiet` nothing is ever asked: what needs an administrator and does not have one ends with exit code 1 and says why on the error output. That is the case of an app installed for all users, whose update and removal need one. Without `--quiet`, `--forge-install` asks Windows for the permission and opens the app at the end, and `--forge-uninstall` asks, with a choice to delete the settings too. The exit code is 0 when it worked, 1 when it failed and 2 when the user cancelled.
 
-A script that ran `--forge-install --quiet` without an administrator on a machine without the app installed it for that account before. It now fails: run it as an administrator, or set `"standardUser": "per-user"` and add `--current-user`.
+`--forge-install --quiet` never asks Windows for the permission. Without an administrator, on a machine without the app, it installs for that account, in `%LOCALAPPDATA%\Programs\<app>`, whatever `standardUser` says; updating and removing that installation need no administrator.
 
 The `.msi` also installs in `Program Files\<app>`. The `.exe` does not install over it: it says so and stops.
 
@@ -162,9 +162,50 @@ An app that waits for connections from other computers can ask for an inbound ru
 "forge": { "firewall": true }
 ```
 
-The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). An update leaves the rule as it is, and removing the app removes it. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
+The install wizard then has a check box, **Add a Windows Firewall exception**, ticked at first: the person chooses. The installation for all users adds one rule, named after the app id, that lets the installed program receive connections on every network profile (domain, private and public). Unticked, no rule is added, and no update adds it later. `--forge-install`, and an app with its own setup screens, do not ask and add it. An update leaves a rule that is there as it is, and adds it when it is missing and was not declined: a version that starts asking for `firewall` gets it that way, and so does a rule that someone deleted by hand. Removing the app removes the rule, and forgets the choice. If Windows does not accept the rule (the firewall service is off, or a policy forbids it), the app is installed anyway. An installation for one account, and the `.msi`, add no rule: Windows asks the user as usual. If a later version of your app drops `firewall`, the rule that an earlier one added stays.
 
 The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
+
+### Compressing the download
+
+The `.exe` that is downloaded can be compressed. It is off by default, and only the Windows target reads it:
+
+```json
+"forge": { "windows": { "compress": "lzms" } }
+```
+
+The values are `"upx"`, `"xz"` and `"lzms"`; absent or `false` compresses nothing, and anything else stops the build. Only the release file changes: its name, its icon, manifest and version information are the same, `forge manifest` writes the checksum and size of the compressed file, and the `.msi` carries the program as it is.
+
+| | `"upx"` | `"xz"` | `"lzms"` |
+|---|---|---|---|
+| What the download is | the program packed by [UPX](https://upx.github.io/) | a small program of forge's that carries the app compressed with LZMA (the method of xz) | the same, compressed with LZMS, the Compression API of Windows |
+| The installed app | stays packed | as built, not compressed | as built, not compressed |
+| Starts, when run without installing | about as fast as the program | about 0.1 s later | about 0.1 s later |
+| Processes while it runs | one | two (the small one waits, with no window) | two |
+| The build needs | UPX 5.3 or later on the machine | only Visual C++ | only Visual C++ |
+| Antivirus | packers are often looked at with suspicion | a program that writes a program to `Temp` and starts it | the same |
+| License of the code that goes into your app | GPL with an exception that lets any program packed by an unmodified UPX be distributed, open or closed, with no notice | public domain (LZMA SDK) | none: Windows has it |
+
+Measured with a mid-sized app (about 370 KB) on the CI runners of GitHub:
+
+| | x64 | arm64 | window shows, x64 | window shows, arm64 |
+|---|---|---|---|---|
+| not compressed | 376,832 | 364,544 | 49 ms | 63 ms |
+| `"upx"` | 144,384 | 124,928 | 52 ms | 79 ms |
+| `"xz"` | 197,632 | 175,616 | 131 ms | 148 ms |
+| `"lzms"` | 196,096 | 186,880 | 132 ms | 146 ms |
+
+The times are medians of ten runs after the first. A custom scan by Microsoft Defender found nothing in any of them. Its real-time protection could not be checked there, so what it adds to the start on a real machine, and whether it stops any of them while they run, is not known. Nor does the scan say anything certain about other machines: an unsigned download can be stopped by SmartScreen or by another antivirus, compressed or not, and packed programs more often than others. A very small app gains little or loses: the small program of `"xz"` and `"lzms"` weighs some tens of KB with the icon.
+
+**UPX is not downloaded by forge.** Get it from its [releases](https://github.com/upx/upx/releases) (or `winget install upx.upx`) and put it on `PATH`, or pass `-DFORGE_UPX=<path to upx.exe>` to CMake. Without it, or with an older one, the build stops and says so. With forge-action, add a step that installs it before the action; `"xz"` and `"lzms"` need no step.
+
+**How `"xz"` and `"lzms"` run.** The download writes the program to `%LOCALAPPDATA%\Temp\forge-<app id>-<hash of the program>` and starts it with the same arguments, folder, input and output, then waits and ends with its exit code. The file keeps the name of the download, so a release file opens the wizard and `<app>.exe` opens the app, as before; installing writes the program itself, not compressed. When it ends, the file and the folder are removed; what a stopped run leaves is removed by the next one. Ending the small program from outside ends the app too, not what the app started.
+
+- The folder is written only by the account and the administrators; run as an administrator, it is a new one that only administrators write. The SHA-256 of the program is checked through a handle that lets nobody change the file while it runs. This finds a damaged or changed file; it does not prove who made the download, which only a signature would.
+- The DLLs of both programs come from `System32`, not from the folder they are in, as for an app that installs itself.
+- Run without installing, the app registers the download (not the copy in `Temp`) to start with Windows or to open files.
+- A policy that forbids running programs from `AppData` (AppLocker, WDAC) stops them; the installed app is not affected.
+- The packing tool runs while the app is built, so the app must be built on a machine that can run programs of the architecture it is built for.
 
 ## Language variants
 
