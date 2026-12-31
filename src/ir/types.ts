@@ -11,7 +11,7 @@ export type MessageText = {
 export type TextValue = { kind: 'literal'; value: string } | MessageText;
 // Navigation between the <step>s of a window: next, back or a named step; quit closes the app.
 export type GoTarget = 'next' | 'back' | { step: string };
-export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
+export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'install' } | { op: 'uninstall' } | { op: 'language'; action: 'retry' | 'english' };
 
 // A state computed from others: not(a), or all of them (enabled inside a <group> that is enabled too). What it is made
 // of always comes before it in Ir.flags.
@@ -65,6 +65,10 @@ export type Node = {
   progress?: { value?: number; max?: number; indeterminate?: true; source?: 'language-download' };
   // A <step>: the window size of that screen on native targets (px); a missing side keeps the root CSS size.
   step?: { width?: number; height?: number };
+  // A <step for=…> of setup: the screen of an installation that is already there, in place of forge's question.
+  for?: 'update' | 'same' | 'older' | 'remove';
+  // A <button shield>: Windows draws the shield of what asks for an administrator.
+  shield?: true;
   // A <button waitsForDownload>: disabled while a language pack download is in flight.
   disabledDuringDownload?: true;
   // A <link href>: a button that looks like a link and opens this https address.
@@ -121,9 +125,9 @@ export type Ir = {
   // export const windows: the windows the app opens with openWindow(name). Absent when it opens none.
   windows?: { name: string; root: Node }[];
   // `save`: the name a text is stored under.
-  states: { id: string; initial: TextValue; save?: string }[];
+  states: { id: string; initial: TextValue; save?: string; install?: 'folder' | 'error' | 'installedVersion' }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived }[];
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; install?: 'startMenu' | 'desktop' | 'quickLaunch' | 'firewall' | 'deleteSettings' | 'status'; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

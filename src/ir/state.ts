@@ -17,6 +17,9 @@ export class State {
   // The name the text is stored under, so that it comes back the next time.
   save?: string;
 
+  // What this text is to the installation: the folder chosen, or what the setup tells.
+  install?: 'folder' | 'error' | 'installedVersion';
+
   constructor(id: string, initial: TextValue) {
     this.id = id;
     this.initial = initial;
@@ -73,6 +76,15 @@ export function finish(): void {
 }
 export function openWithoutInstalling(): void {
   record({ op: 'open-app' });
+}
+
+// In the screens of setup. install() installs and stays on the screens, which follow installStatus(); uninstall()
+// removes, on the <step for="remove">. macOS and Linux have no installer: install() is finish() there.
+export function install(): void {
+  record({ op: 'install' });
+}
+export function uninstall(): void {
+  record({ op: 'uninstall' });
 }
 
 // Ready-made handlers for the ways out of a failed language download (see when="language-failed").
@@ -142,6 +154,9 @@ export class Flag {
   // The choice this is one value of.
   choice?: { group: string; value: string };
 
+  // What this is to the installation: one of its choices, or a value of installStatus().
+  install?: InstallRole | 'status';
+
   constructor(id: string, initial: boolean, save?: string) {
     this.id = id;
     this.initial = initial;
@@ -160,6 +175,7 @@ export class Choice {
   initial: string;
   save?: string;
   values = new Map<string, Flag>();
+  install?: 'status';
 
   constructor(id: string, initial: string, save?: string) {
     this.id = id;
@@ -172,6 +188,7 @@ export class Choice {
     if (!flag) {
       flag = new Flag(`f${flags.length}`, value === this.initial, this.save);
       flag.choice = { group: this.id, value };
+      if (this.install) flag.install = this.install;
       this.values.set(value, flag);
       flags.push(flag);
     }
@@ -182,6 +199,44 @@ export class Choice {
     throw new Error('a choice cannot be read or shown as text: bind it with <radio group={…}> or is(…)');
   }
 }
+
+// What an app says a state is to the installation: state(true, { install: 'desktop' }).
+export type InstallRole = 'startMenu' | 'desktop' | 'quickLaunch' | 'firewall' | 'deleteSettings';
+const INSTALL_ROLES: readonly string[] = ['startMenu', 'desktop', 'quickLaunch', 'firewall', 'deleteSettings'];
+const INSTALL_STATUS = ['ready', 'installing', 'done', 'refused', 'failed'];
+
+function installRole(role: unknown, text: boolean, options: object): void {
+  if (text && role !== 'folder') throw new Error("state(): a text state can only have install: 'folder'");
+  if (!text && !INSTALL_ROLES.includes(role as string)) {
+    throw new Error(`state(): install must be ${INSTALL_ROLES.slice(0, -1).map((name) => `"${name}"`).join(', ')} or "${INSTALL_ROLES.at(-1)}"`);
+  }
+  if (['save', 'autostart', 'associate'].some((name) => name in options)) throw new Error('state(): install does not take save, autostart or associate');
+  if ([...flags, ...states].some((other) => other.install === role)) throw new Error(`state(): install "${role}" is used by two states`);
+}
+
+// Where the installation is: for is(installStatus(), 'installing') in the screens of setup.
+export function installStatus(): Choice {
+  let made = choices.find((other) => other.install);
+  if (!made) {
+    made = new Choice(`c${choices.length}`, 'ready');
+    made.install = 'status';
+    choices.push(made);
+  }
+  return made;
+}
+
+function told(role: 'error' | 'installedVersion'): State {
+  let made = states.find((other) => other.install === role);
+  if (!made) {
+    made = new State(`s${states.length}`, toTextValue(''));
+    made.install = role;
+    states.push(made);
+  }
+  return made;
+}
+// Why the last installation or removal failed, and the version that is installed: texts for the screens of setup.
+export const installError = (): State => told('error');
+export const installedVersion = (): State => told('installedVersion');
 
 // A whole number in a range, typed in an <input>. Its flag is on while the field holds something else.
 export class Amount {
@@ -269,6 +324,7 @@ export function choice(initial: string, options?: { save?: string }): Choice {
 // Whether a choice has this value: for enabled={…}.
 export function is(of: Choice, value: string): Flag {
   if (!(of instanceof Choice) || typeof value !== 'string' || !VALUE.test(value)) throw new Error("is() expects a choice and one of its values, e.g. is(size, 'big')");
+  if (of.install && !INSTALL_STATUS.includes(value)) throw new Error(`installStatus() is ${INSTALL_STATUS.slice(0, -1).map((name) => `"${name}"`).join(', ')} or "${INSTALL_STATUS.at(-1)}"`);
   return of.flag(value);
 }
 
@@ -280,13 +336,15 @@ export function registeredFlags(): Flag[] {
   return [...flags];
 }
 
-export function state(initial: boolean, options?: { save?: string; autostart?: boolean; associate?: boolean }): Flag;
+export function state(initial: boolean, options?: { save?: string; autostart?: boolean; associate?: boolean; install?: InstallRole }): Flag;
 export function state(initial: number, options: NumberOptions): Amount;
-export function state(initial: string | Message | Raw, options?: { save?: string }): State;
-export function state(initial: boolean | number | string | Message | Raw, options?: NumberOptions & { autostart?: boolean; associate?: boolean }): State | Flag | Amount {
+export function state(initial: string | Message | Raw, options?: { save?: string; install?: 'folder' }): State;
+export function state(initial: boolean | number | string | Message | Raw, options?: NumberOptions & { autostart?: boolean; associate?: boolean; install?: InstallRole | 'folder' }): State | Flag | Amount {
   if (typeof initial === 'number') return amount(initial, options ?? {});
   const save = options?.save;
   savedName(save, 'state');
+  const role = options?.install;
+  if (role !== undefined) installRole(role, typeof initial !== 'boolean', options!);
   if (typeof initial === 'boolean') {
     const flag = new Flag(`f${flags.length}`, initial, save);
     if (options?.autostart) {
@@ -297,6 +355,7 @@ export function state(initial: boolean | number | string | Message | Raw, option
       if (save === undefined) throw new Error("state(): associate needs save, e.g. { save: 'isDefault', associate: true }");
       flag.associate = true;
     }
+    if (role !== undefined) flag.install = role as InstallRole;
     flags.push(flag);
     return flag;
   }
@@ -304,6 +363,7 @@ export function state(initial: boolean | number | string | Message | Raw, option
   if (save !== undefined && initial instanceof Message) throw new Error("state(): a saved text starts with a plain string, not a message, e.g. state('', { save: 'folder' })");
   const created = new State(`s${states.length}`, toTextValue(initial));
   if (save !== undefined) created.save = save;
+  if (role !== undefined) created.install = 'folder';
   states.push(created);
   return created;
 }

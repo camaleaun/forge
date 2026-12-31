@@ -329,7 +329,18 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
         else at(loc, `<step> ${side} must be a number greater than 0, e.g. ${side}={${side === 'width' ? 420 : 180}}`);
       }
       node.step = size;
+      if (props.for !== undefined) {
+        if (props.for === 'update' || props.for === 'same' || props.for === 'older' || props.for === 'remove') node.for = props.for;
+        else at(loc, '<step> for must be "update", "same", "older" or "remove"');
+      }
       if (!vnode.children.some(isVNode)) at(loc, '<step> needs at least one child element');
+    }
+    if (props.for !== undefined && kind !== 'step') at(loc, 'for is only supported on a <step> of the setup');
+    if (props.shield !== undefined) {
+      if (kind !== 'button') at(loc, 'shield is only supported on <button>');
+      else if (props.shield !== true) at(loc, 'shield is a bare attribute');
+      else if (isLink || props.icon !== undefined) at(loc, 'shield needs a button that the system draws: not a <link> or one with an icon');
+      else node.shield = true;
     }
     if (props.waitsForDownload !== undefined) {
       if (kind !== 'button') at(loc, 'waitsForDownload is only supported on <button>');
@@ -637,6 +648,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
 
   for (const made of registeredChoices()) {
     const values = [...made.values];
+    if (made.install) continue;
     const table = tables.get(made.id);
     if (table) {
       for (const [value] of values) if (value !== made.initial && !table.values.has(value)) errors.push(`${file}: is(…, "${value}"): no <row> has that value`);
@@ -687,6 +699,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     const hasSteps = window.children.some((child) => child.kind === 'steps');
     const checkEffects = (node: Node) => {
       for (const effect of effectsOf(node)) {
+        if (!isSetup && (effect.op === 'install' || effect.op === 'uninstall')) at(node.loc, 'install and uninstall only work in the screens of setup');
         if (!isSetup && (effect.op === 'finish' || effect.op === 'open-app')) at(node.loc, 'finish and openWithoutInstalling only work in the screens of setup');
         if (!own && (effect.op === 'close' || effect.op === 'save')) at(node.loc, 'closeWindow and saveSettings only work in a window of export const windows');
         if (isSetup && effect.op === 'window') at(node.loc, 'openWindow does not work in the screens of setup');
@@ -700,9 +713,38 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   };
   checkWindow(root, false);
   if (setup) checkWindow(setup, true);
+  checkInstallation(setup, [root, ...windows.map((window) => window.root)]);
   for (const window of windows) {
     if (window.root.children.some((child) => child.kind === 'steps')) at(window.root.loc, `windows.${window.name} cannot have <steps> yet`);
     checkWindow(window.root, false, true);
+  }
+
+  // What is about the installation is only there in the screens of setup.
+  function checkInstallation(screens: Node | undefined, others: Node[]): void {
+    const flagsById = new Map(registeredFlags().map((flag) => [flag.id, flag]));
+    const texts = new Map(registeredStates().map((state) => [state.id, state.install]));
+    const rolesOf = (flag: Flag): (string | undefined)[] => (!flag.derived ? [flag.install] : (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).flatMap(rolesOf));
+    for (const node of others.flatMap(nodesOf)) {
+      if (node.kind === 'step' && node.for) at(node.loc, 'for is only supported on a <step> of the setup');
+      const roles = [node.enabledBy, node.visibleBy, node.checked].flatMap((id) => (id === undefined ? [] : rolesOf(flagsById.get(id)!)));
+      for (const value of [node.content, node.count]) if (value?.kind === 'state') roles.push(texts.get(value.state));
+      if (node.value !== undefined) roles.push(texts.get(node.value));
+      if (roles.some((role) => role === 'status' || role === 'error' || role === 'installedVersion')) at(node.loc, 'installStatus(), installError() and installedVersion() only work in the screens of setup');
+      else if (roles.some(Boolean)) at(node.loc, 'a state with install only works in the screens of setup');
+    }
+    if (!screens) return;
+    const folder = registeredStates().find((state) => state.install === 'folder');
+    if (folder && !nodesOf(screens).some((node) => node.value === folder.id)) errors.push(`${file}: the install folder needs an <input value={…}> in the screens of setup`);
+    const steps = screens.children.find((child) => child.kind === 'steps')?.children ?? [];
+    for (const [i, step] of steps.entries()) {
+      if (step.for && steps.findIndex((other) => other.for === step.for) !== i) at(step.loc, `only one <step for="${step.for}">`);
+      for (const effect of nodesOf(step).flatMap(effectsOfNode)) {
+        if (effect.op !== 'go' || typeof effect.to !== 'string') continue;
+        const to = steps[i + (effect.to === 'next' ? 1 : -1)];
+        if (to && to.for !== step.for) at(step.loc, 'next() and back() stay among steps with the same for: use goTo()');
+      }
+    }
+    if (steps.length > 0 && steps.every((step) => step.for)) at(screens.loc, 'the setup needs a <step> without for: the one of the first installation');
   }
 
   const barsIn = (node: Node): Node[] => [...(node.kind === 'menubar' ? [node] : []), ...node.children.flatMap(barsIn)];
@@ -758,8 +800,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     root,
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
-    states: registeredStates().map((s) => ({ id: s.id, initial: s.initial, ...(s.save === undefined ? {} : { save: s.save }) })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
+    states: registeredStates().map((s) => ({ id: s.id, initial: s.initial, ...(s.save === undefined ? {} : { save: s.save }), ...(s.install ? { install: s.install } : {}) })),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.install ? { install: f.install } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
     messages: [],
     handlers,
     commands,
