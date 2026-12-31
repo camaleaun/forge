@@ -132,3 +132,27 @@ describe('given forge i18n extract with a configured languages folder', () => {
     assert.equal(existsSync(join(app, 'languages')), false);
   });
 });
+
+describe('given forge.trayIcon', () => {
+  it('when building the IR, then the file is read as the tray icon, beside the icon of the app', async () => {
+    const { app } = repo({ ...OUTSIDE, trayIcon: '../assets/tray.svg' });
+    const tray = ICON.replace('#000000', '#111111');
+    writeFileSync(join(app, '..', 'assets', 'tray.svg'), tray);
+    const built = await buildProjectIr(app);
+    assert.deepEqual(built.errors, []);
+    assert.equal(built.traySvg, tray);
+    assert.equal(built.iconSvg, ICON);
+  });
+  it('when it is not set, then there is none', async () => {
+    const { app } = repo(OUTSIDE);
+    writeFileSync(join(app, 'trayIcon'), ICON);
+    assert.equal((await buildProjectIr(app)).traySvg, undefined);
+  });
+  it('when the file is not there or is not an SVG forge draws, then the error names it', async () => {
+    const missing = repo({ trayIcon: 'nothing.svg' });
+    assert.match((await buildProjectIr(missing.app)).errors.join('\n'), /package\.json: forge\.trayIcon: "nothing\.svg" was not found/);
+    const broken = repo({ trayIcon: 'tray.svg' });
+    writeFileSync(join(broken.app, 'tray.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><text>a</text></svg>');
+    assert.match((await buildProjectIr(broken.app)).errors.join('\n'), /tray\.svg/);
+  });
+});

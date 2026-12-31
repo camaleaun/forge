@@ -1,5 +1,5 @@
 // Where an app keeps its translations and icon: next to App.tsx, or where package.json says
-// ("forge": { "languages": "../languages", "icon": "../assets/logo.svg" }).
+// ("forge": { "languages": "../languages", "icon": "../assets/logo.svg", "trayIcon": "../assets/logo-tray.svg" }).
 import { lstatSync, readFileSync } from 'node:fs';
 import type { Stats } from 'node:fs';
 import { join, posix, resolve, win32 } from 'node:path';
@@ -8,6 +8,8 @@ import { join, posix, resolve, win32 } from 'node:path';
 export type ProjectPaths = {
   languages: { dir: string; label: string; configured: boolean };
   icon: { path: string; label: string; configured: boolean };
+  /** Only where forge.trayIcon says: there is no default name. */
+  trayIcon?: { path: string; label: string };
   errors: string[];
 };
 
@@ -40,7 +42,7 @@ export function projectPaths(projectDir: string): ProjectPaths {
   const root = resolve(projectDir);
   const settings = forgeSettings(root);
   const errors: string[] = [];
-  const pick = (key: 'languages' | 'icon', fallback: string, wants: 'folder' | 'file') => {
+  const pick = (key: 'languages' | 'icon' | 'trayIcon', fallback: string, wants: 'folder' | 'file') => {
     const value = settings[key];
     if (value === undefined) return { at: join(root, fallback), label: fallback, configured: false };
     const problem = problemWith(value, root, wants);
@@ -49,9 +51,11 @@ export function projectPaths(projectDir: string): ProjectPaths {
   };
   const languages = pick('languages', 'languages', 'folder');
   const icon = pick('icon', 'icon.svg', 'file');
+  const trayIcon = settings.trayIcon === undefined ? undefined : pick('trayIcon', 'tray.svg', 'file');
   return {
     languages: { dir: languages.at, label: languages.label, configured: languages.configured },
     icon: { path: icon.at, label: icon.label, configured: icon.configured },
+    ...(trayIcon ? { trayIcon: { path: trayIcon.at, label: trayIcon.label } } : {}),
     errors,
   };
 }
