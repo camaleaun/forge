@@ -1,6 +1,7 @@
 // "forge": { "windows": { "compress": "upx" | "xz" | "lzms" } }: the release .exe is compressed. The program that the
 // app is, and that the .msi installs, is built as always.
-//   upx        the program packed by the UPX of the machine that builds: it unpacks itself in memory.
+//   upx        the program packed by UPX: it unpacks itself in memory. runtime/compress/upx.cmake finds the UPX of
+//              the machine that builds, or downloads the release pinned here.
 //   xz, lzms   a stub of forge's (runtime/compress/win_stub.cpp) that carries the program compressed, writes it to
 //              Temp and runs it; xz is LZMA (runtime/lzma/), lzms the Compression API of Windows.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -14,9 +15,15 @@ const read = (name: string): string => readFileSync(new URL(name, RUNTIME), 'utf
 export const RESOURCE_ID = 101; // forge_pack::kResource
 const PAYLOAD = 'forge-payload.bin';
 
+// The official release that is downloaded when the machine has no UPX 5.3 or later. There is no Windows arm64 build of
+// UPX: Windows 11 on ARM runs the x64 one. A new version needs its new SHA-256 here and in .github/workflows/ci.yml.
+const UPX_URL = 'https://github.com/upx/upx/releases/download/v5.3.1/upx-5.3.1-win64.zip';
+const UPX_SHA256 = '9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04';
+
 // What the stub adds to the project: the sources of the packer and of the stub, and the resources of the stub.
 export function compressFiles(method: CompressMethod | undefined, resources: string): [string, string][] {
-  if (method === undefined || method === 'upx') return [];
+  if (method === undefined) return [];
+  if (method === 'upx') return [['compress/upx.cmake', read('compress/upx.cmake')]];
   const names = ['win_pack.cpp', 'win_payload.hpp', 'win_stub.cpp'].map((name) => `compress/${name}`);
   if (method === 'xz') names.push(...readdirSync(new URL('lzma/', RUNTIME)).map((name) => `lzma/${name}`));
   return [...names.map((name): [string, string] => [name, read(name)]), ['stub.rc', `${resources}\n${RESOURCE_ID} RCDATA "${PAYLOAD}"\n`]];
@@ -29,21 +36,19 @@ const lines = (names: string[]): string => names.map((name) => `  ${name}`).join
 // What makes the release file, `release`, out of the program `name`: in place of the plain copy.
 export function compressCmake(method: CompressMethod, name: string, appId: string, release: string): string {
   if (method === 'upx') {
-    const how = 'Get it from https://github.com/upx/upx/releases (or: winget install upx.upx) and put it on PATH, or pass -DFORGE_UPX=<path to upx.exe>. forge does not download it.';
     return `# "compress": "upx"
-find_program(FORGE_UPX NAMES upx)
-if(NOT FORGE_UPX)
-  message(FATAL_ERROR "forge.windows.compress \\"upx\\" needs UPX 5.3 or later, which is not on this machine. ${how}")
-endif()
-execute_process(COMMAND "\${FORGE_UPX}" --version OUTPUT_VARIABLE upx_version)
-string(REGEX MATCH "^upx ([0-9]+\\\\.[0-9]+)" upx_found "\${upx_version}")
-if(NOT upx_found OR CMAKE_MATCH_1 VERSION_LESS 5.3)
-  message(FATAL_ERROR "forge.windows.compress \\"upx\\" needs UPX 5.3 or later (\${FORGE_UPX} is older or is not UPX). ${how}")
+include("\${CMAKE_CURRENT_SOURCE_DIR}/compress/upx.cmake")
+forge_upx(FORGE_UPX_PROGRAM
+  "${UPX_URL}"
+  "${UPX_SHA256}")
+execute_process(COMMAND "\${FORGE_UPX_PROGRAM}" --version RESULT_VARIABLE forge_upx_result OUTPUT_QUIET ERROR_QUIET)
+if(NOT forge_upx_result EQUAL 0)
+  message(FATAL_ERROR "forge.windows.compress \\"upx\\": \${FORGE_UPX_PROGRAM} does not run on this machine (the UPX of forge is for x64, which Windows 10 on ARM does not run). Build on Windows 11 or on x64, or use \\"xz\\" or \\"lzms\\".")
 endif()
 
 add_custom_command(TARGET ${name} POST_BUILD VERBATIM
   COMMAND "\${CMAKE_COMMAND}" -E rm -f ${release}
-  COMMAND "\${FORGE_UPX}" --best --lzma -q -o ${release} "$<TARGET_FILE:${name}>")`;
+  COMMAND "\${FORGE_UPX_PROGRAM}" --best --lzma -q -o ${release} "$<TARGET_FILE:${name}>")`;
   }
   const xz = method === 'xz';
   const encoder = xz ? ENCODER.map((file) => `lzma/${file}`) : [];

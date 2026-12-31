@@ -37,6 +37,8 @@ jobs:
           if ((Get-FileHash "$env:RUNNER_TEMP\upx.zip" -Algorithm SHA256).Hash -ne '9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04') { throw 'the checksum of UPX does not match' }
           Expand-Archive "$env:RUNNER_TEMP\upx.zip" "$env:RUNNER_TEMP\upx"
           "FORGE_UPX=$env:RUNNER_TEMP\upx\upx-5.3.1-win64\upx.exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          # The zip too, for the test of what forge does with the one it keeps (the tests download nothing).
+          "FORGE_UPX_ZIP=$env:RUNNER_TEMP\upx.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
       - name: Test
         run: npm test
         env:
