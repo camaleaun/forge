@@ -1,10 +1,14 @@
 import { Message, Raw } from '../i18n/message.ts';
+import { CPP_KEYWORDS } from './names.ts';
 import { toTextValue } from './text.ts';
-import type { Effect, TextValue } from './types.ts';
+import type { Effect, TextValue, Words } from './types.ts';
 
 let states: State[] = [];
 let flags: Flag[] = [];
 let choices: Choice[] = [];
+let rowSources: ProgramRows[] = [];
+let programNames = new Map<string, string>();
+let calls = new Map<string, () => void>();
 let recorder: Effect[] | null = null;
 let tracingHandler = '';
 
@@ -17,6 +21,10 @@ export class State {
   // The name the text is stored under, so that it comes back the next time.
   save?: string;
 
+  // Whether this is programText(), and what the preview shows for it.
+  program?: { name: string; texts?: Words };
+  preview?: TextValue;
+
   constructor(id: string, initial: TextValue) {
     this.id = id;
     this.initial = initial;
@@ -24,6 +32,7 @@ export class State {
 
   set(value: string | Message | Raw): void {
     if (recorder === null) throw new Error('state.set() can only run inside a handler');
+    if (this.program) throw new TraceError(`programText("${this.program.name}") is only changed by the program`);
     if (typeof value !== 'string' && !(value instanceof Message) && !(value instanceof Raw)) {
       throw new TraceError(`handler "${tracingHandler}": state "${this.id}".set() expects a string or a message`);
     }
@@ -104,6 +113,7 @@ function chooser(what: 'file' | 'folder', into: State, filter?: ChooseFilter): C
   const only = `${name}() is the whole onClick of a <button>: onClick={${name}(path)}`;
   if (recorder !== null) throw new Error(only);
   if (!(into instanceof State)) throw new Error(`${name}() takes a state with a text, e.g. state('')`);
+  if (into.program) throw new Error(`programText("${into.program.name}") is only changed by the program`);
   if (filter !== undefined) {
     const { name: label, extensions } = filter;
     if (!(typeof label === 'string' || label instanceof Message || label instanceof Raw) || !Array.isArray(extensions) || extensions.length === 0 || !extensions.every((extension) => /^[a-z0-9]{1,16}$/.test(extension))) {
@@ -129,6 +139,10 @@ export class Flag {
 
   // Whether the app is the default for what it opens while this is on.
   associate?: true;
+
+  // Whether this is programFlag(): the name of what says it, and what the preview shows.
+  program?: string;
+  preview?: boolean;
 
   // Whether this is unsaved().
   unsaved?: true;
@@ -312,6 +326,136 @@ export function resetStates(): void {
   states = [];
   flags = [];
   choices = [];
+  rowSources = [];
+  programNames = new Map();
+  calls = new Map();
+}
+
+// What the program of the app (its C++, "forge": { "native": [...] }) gives and is asked. Each name is a function that
+// it defines: see src/gen/program.ts.
+const FUNCTION = /^[a-z][A-Za-z0-9_]*$/;
+
+function programName(what: string, name: unknown): string {
+  if (typeof name !== 'string' || !FUNCTION.test(name) || CPP_KEYWORDS.has(name)) throw new Error(`${what}(): the name must be letters and digits, starting with a small letter, and not a word of C++, e.g. ${what}('start')`);
+  const known = programNames.get(name);
+  // The same action can be asked for in many places; anything else is declared once and shared.
+  if (known !== undefined && !(what === 'call' && known === 'call')) throw new Error(`${what}(): "${name}" is already the name of ${known}('${name}')`);
+  programNames.set(name, what);
+  return name;
+}
+
+// A value as the C++ gives it: a text, or a key of `texts` with the arguments of its pattern.
+export type ProgramValue = string | number | [key: string, ...args: (string | number)[]];
+export type ProgramTexts = Record<string, string | Message | Raw>;
+
+export function wordsOf(what: string, texts: unknown): Words {
+  if (typeof texts !== 'object' || texts === null || Array.isArray(texts)) throw new Error(`${what}: texts is { paused: __('Paused') }, a text for each value the program gives`);
+  return Object.fromEntries(Object.entries(texts).map(([key, text]) => {
+    if (typeof text !== 'string' && !(text instanceof Message) && !(text instanceof Raw)) throw new Error(`${what}: the text of "${key}" must be a string or a message`);
+    if (text instanceof Message && text.plural !== undefined) throw new Error(`${what}: the text of "${key}" cannot have a plural yet`);
+    if (text instanceof Message && text.args.length > 0) throw new Error(`${what}: the text of "${key}" is without sprintf(): the program gives the arguments`);
+    return [key, toTextValue(text)];
+  }));
+}
+
+// What a value is shown as, for the preview; the app does the same as it runs.
+export function shownValue(value: ProgramValue, texts: Words = {}): TextValue {
+  const [key, ...args] = Array.isArray(value) ? value : [String(value)];
+  const text = Object.hasOwn(texts, key) ? texts[key] : undefined;
+  if (!text) return { kind: 'literal', value: key };
+  return text.kind === 'message' && args.length > 0 ? { ...text, args } : text;
+}
+
+const isValue = (value: unknown): value is ProgramValue => {
+  const plain = (part: unknown): boolean => typeof part === 'string' || typeof part === 'number';
+  return plain(value) || (Array.isArray(value) && typeof value[0] === 'string' && value.every(plain));
+};
+
+// The rows of a <table rows={…}>. `onPick` names the function that is told which one is selected.
+export class ProgramRows {
+  name: string;
+  onPick?: string;
+  preview: { id: string; cells: ProgramValue[] }[];
+
+  constructor(name: string, onPick: string | undefined, preview: { id: string; cells: ProgramValue[] }[]) {
+    this.name = name;
+    if (onPick !== undefined) this.onPick = onPick;
+    this.preview = preview;
+  }
+}
+
+export function programRows(name: string, options: { onPick?: string; preview?: { id: string; cells: ProgramValue[] }[] } = {}): ProgramRows {
+  programName('programRows', name);
+  if (options.onPick !== undefined) programName('onPick', options.onPick);
+  const preview = options.preview ?? [];
+  if (!Array.isArray(preview) || !preview.every((row) => typeof row?.id === 'string' && row.id !== '' && Array.isArray(row.cells) && row.cells.every(isValue))) {
+    throw new Error("programRows(): preview is a list of { id: 'a', cells: ['Name', ['left', 8, 40]] }");
+  }
+  const made = new ProgramRows(name, options.onPick, preview);
+  rowSources.push(made);
+  return made;
+}
+
+// On or off as the program says: for enabled={…}, visible={…} and when().
+export function programFlag(name: string, options: { preview?: boolean } = {}): Flag {
+  programName('programFlag', name);
+  const flag = new Flag(`f${flags.length}`, false);
+  flag.program = name;
+  flag.preview = options.preview === true;
+  flags.push(flag);
+  return flag;
+}
+
+// A text that the program gives, shown like a state.
+export function programText(name: string, options: { texts?: ProgramTexts; preview?: ProgramValue } = {}): State {
+  programName('programText', name);
+  const texts = options.texts === undefined ? undefined : wordsOf(`programText("${name}")`, options.texts);
+  if (options.preview !== undefined && !isValue(options.preview)) throw new Error("programText(): preview is a text, or a key of texts with its arguments, e.g. ['left', 8, 40]");
+  const made = new State(`s${states.length}`, { kind: 'literal', value: '' });
+  made.program = { name, ...(texts === undefined ? {} : { texts }) };
+  made.preview = shownValue(options.preview ?? '', texts);
+  states.push(made);
+  return made;
+}
+
+const nothing = (): void => {};
+
+// Asks the program to do something: onClick={call('start')}, or call('start') as a step of a handler.
+export function call(name: string): () => void {
+  programName('call', name);
+  if (recorder !== null) {
+    record({ op: 'call', name });
+    return nothing;
+  }
+  let handler = calls.get(name);
+  if (!handler) {
+    handler = () => record({ op: 'call', name });
+    Object.defineProperty(handler, 'name', { value: `call_${name}` });
+    calls.set(name, handler);
+  }
+  return handler;
+}
+
+// One action while a state is on, and another (or none) while it is off. Alone or as a step of a handler.
+export function when(on: Flag, action: () => void, otherwise?: () => void): () => void {
+  if (!(on instanceof Flag)) throw new Error('when() expects a state that is on or off, e.g. when(ask, openQuestion, call("remove"))');
+  if (typeof action !== 'function' || (otherwise !== undefined && typeof otherwise !== 'function')) throw new Error("when() expects an action, e.g. when(ask, openQuestion, call('remove'))");
+  const act = (): void => {
+    record({ op: 'when', flag: on.id });
+    action();
+    if (otherwise) {
+      record({ op: 'else' });
+      otherwise();
+    }
+    record({ op: 'end' });
+  };
+  if (recorder === null) return act;
+  act();
+  return nothing;
+}
+
+export function registeredRows(): ProgramRows[] {
+  return [...rowSources];
 }
 
 export function registeredStates(): State[] {
