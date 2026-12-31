@@ -650,7 +650,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   // Colors. A light window without any of the CSS keeps what a dialog has, high contrast included.
   const colorsOfControls: string[] = [];
-  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button' || isToggle(widget)) && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
+  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || isToggle(widget)) && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
   const texts = controls.some((widget) => widget.node.kind === 'text');
   if (coloredControls.length > 0) {
     colorsOfControls.push(`COLORREF text = ${TEXT_COLOR}, behind = ${WINDOW_COLOR};`, 'switch (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))) {');
