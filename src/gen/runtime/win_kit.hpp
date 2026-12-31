@@ -236,7 +236,7 @@ inline SIZE outer_size(int width, int height, DWORD style, BOOL menu, UINT dpi) 
 }
 
 // The window class of the app, with its icon.
-__forceinline void register_window(WNDPROC procedure, HBRUSH background) {
+__forceinline void register_window(WNDPROC procedure, HBRUSH background, const wchar_t* name = L"forge-window") {
   const HINSTANCE instance = GetModuleHandleW(nullptr);
   WNDCLASSEXW type = {};
   type.cbSize = sizeof(type);
@@ -245,9 +245,13 @@ __forceinline void register_window(WNDPROC procedure, HBRUSH background) {
   type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   type.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
   type.hbrBackground = background;
-  type.lpszClassName = L"forge-window";
+  type.lpszClassName = name;
   RegisterClassExW(&type);
 }
+
+// An app with more windows: the one they belong to, and the message that hands each its keys.
+inline HWND g_main_window;
+constexpr UINT kKeyMessage = WM_APP + 1;
 
 // Sizes a window to another screen, and moves it only as much as needed to keep it on the monitor.
 inline void resize_kept_visible(HWND window, SIZE size) {

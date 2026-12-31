@@ -415,10 +415,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     node.children.forEach(openFrom);
   };
   openFrom(root);
-  if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
 
-  const later = registeredFlags().some((flag) => flag.unsaved || flag.autostart || flag.associate);
-  if (input.target === 'windows' && later) errors.push(`${file}: unsaved(), autostart and associate are not available on Windows yet`);
+  const later = registeredFlags().some((flag) => flag.autostart || flag.associate);
+  if (input.target === 'windows' && later) errors.push(`${file}: autostart and associate are not available on Windows yet`);
 
   // Each choice has one <radio> for each of its values in a window, one of them the value it starts with.
   const shown = new Set<string>();

@@ -255,7 +255,8 @@ const block = (lines: string[], indent = '  '): string => lines.map((line) => (l
 const fn = (head: string, lines: string[]): string => `${head} {\n${block(lines)}}\n`;
 
 // ui_windows.cpp (the app's window) or ui_setup.cpp (`screens`: the app's own first-run screens).
-export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows')): string {
+// `of`: the app has more windows; `name` is the one being generated, none for the main one.
+export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows'), of?: { name?: string; windows: string[] }): string {
   const app = new App(ir, i18n);
   const { translated, rtl, menu, controls, steps, flags, boxes, dark } = app;
   const used = navigationUsed(ir);
@@ -267,6 +268,8 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const icons = buttons.filter((widget) => widget.node.icon !== undefined && !app.custom(widget));
   const customs = buttons.filter((widget) => app.custom(widget));
   const stepped = steps.length > 0;
+  const second = of?.name;
+  const shared = of !== undefined && ir.flags?.some((flag) => flag.save !== undefined) === true;
   const flagged = usesFlags(controls, app.widgets);
   const toggles = controls.filter(isToggle);
   const showing = shows(ir.root);
@@ -279,7 +282,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
   // says what Enter and Escape press.
   const ownKeys = stepped || toggles.length > 0 || inputs.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
-  const only = !ownKeys && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
+  const only = !ownKeys && !of && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
   const redraws = hasPainting || app.variants || translated || stepped || showing || frames.length > 0;
 
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
@@ -376,7 +379,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   if (ownKeys) functions.push(`HWND primary_button() { return ${app.buttonOfScreen('primary')}; }\n`);
   const defaulted = buttons.find((widget) => widget.node.primary);
-  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, idOf }) : undefined;
+  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
     functions.push(...[states.storage, states.functions].filter(Boolean));
@@ -464,7 +467,22 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (used.next) surface.push(`.go_next = ${stepped ? '[] { show_step(g_step + 1); }' : '[] {}'}`);
   if (used.back) surface.push(`.go_back = ${stepped ? '[] { if (g_step > 0) show_step(g_step - 1); }' : '[] {}'}`);
   if (used.step) surface.push(`.go_step = ${stepped ? '[](StepId id) { show_step(static_cast<std::size_t>(id)); }' : '[](StepId) {}'}`);
-  if (used.quit) surface.push('.quit = [] { PostMessageW(g_window, WM_CLOSE, 0, 0); }');
+  if (used.quit) surface.push(`.quit = [] { PostMessageW(${second ? 'g_main_window' : 'g_window'}, WM_CLOSE, 0, 0); }`);
+  // saveSettings() keeps the window when a number in it is wrong, so that it is seen.
+  const uses = (op: string): boolean => of !== undefined && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
+  const checked = second !== undefined && uses('save') && states?.numbers === true && states.saves;
+  if (uses('window')) {
+    includes.add('#include <cstring>');
+    surface.push(`.open_window = [](const char* name) { ${of!.windows.map((name) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ')} }`);
+  }
+  if (uses('close')) surface.push(second === undefined ? '.close_window = [] {}' : `.close_window = [] { ${checked ? 'if (!g_refused) ' : ''}PostMessageW(g_window, WM_CLOSE, 0, 0); }`);
+  if (uses('save')) {
+    if (checked) {
+      globals.push('bool g_refused;  // the last saveSettings() found a wrong number');
+      const wrong = controls.filter(isNumberField).map((widget) => `g_flags[${flagIndex(ir, widget.node.number!)}]`).join(' || ');
+      surface.push(`.save_settings = [] {\n  take_focused_number();\n  g_refused = ${wrong};\n  if (!g_refused) save_and_tell();\n}`);
+    } else surface.push(`.save_settings = [] { ${second !== undefined && states?.saves ? 'save_and_tell();' : ''} }`);
+  }
   const answer = (value: string): string => (screens ? `[] { g_answer = SetupAnswer::${value}; PostMessageW(g_window, WM_CLOSE, 0, 0); }` : '[] {}');
   if (used.finish) surface.push(`.finish = ${answer('Finish')}`);
   if (used.openApp) surface.push(`.open_app = ${answer('JustOpen')}`);
@@ -578,7 +596,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     const handler = widget.node.handler;
     if (handler === undefined) continue;
     // A button that forge draws also tells of double clicks: only a click runs its action.
-    const action = `action_${handler}(g_surface);`;
+    const action = `${checked ? 'g_refused = false; ' : ''}action_${handler}(g_surface);`;
     handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
   }
   handlers.push(...(states?.cases ?? []));
@@ -662,7 +680,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     scoped('WM_ERASEBKGND', ['RECT area;', 'GetClientRect(window, &area);', `fill(reinterpret_cast<HDC>(wparam), area, ${WINDOW_COLOR});`, 'return 1;']);
   }
   if (dark) {
-    cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
+    cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', of ? '  theme::update();  // another window may have seen the change first\n  apply_theme();' : '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
     if (selects.length > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   }
   if (menu && dark) {
@@ -692,8 +710,19 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     when('WM_ACTIVATE', ['if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();', `else return_focus(window, g_focus, ${primary});`, 'return 0;']);
   }
   const taking = states?.numbers ? ['take_focused_number();'] : [];
-  if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
-  when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
+  if (second !== undefined) {
+    // Hidden, not destroyed: it is read again when it is opened. The window it came from gets the keyboard back.
+    when('WM_CLOSE', ['SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
+    // The keys of this window, which the one loop of the program hands over.
+    scoped('kKeyMessage', [
+      'MSG& key = *reinterpret_cast<MSG*>(lparam);',
+      ...(states?.numbers ? ['if (key.message == WM_KEYDOWN && key.wParam == VK_RETURN) take_focused_number();'] : []),
+      `return handle_key${toggles.length > 0 ? '<true>' : ''}(key, window, ${primary === 'nullptr' ? 'nullptr' : primary}, ${cancel}) || IsDialogMessageW(window, &key);`,
+    ]);
+  } else {
+    if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
+    when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
+  }
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
     'switch (message) {',
     ...cases.join('\n').split('\n').map((line) => `  ${line}`),
@@ -707,16 +736,16 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (dark) run.push('theme::update();');
   if (bars.length > 0) run.push('const INITCOMMONCONTROLSEX common = {sizeof(common), ICC_PROGRESS_CLASS};', 'InitCommonControlsEx(&common);');
   if (hasPainting) run.push('BufferedPaintInit();');
-  run.push(`register_window(procedure, ${hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)'});`);
+  run.push(`register_window(procedure, ${hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)'}${second ? `, L"forge-window-${second}"` : ''});`);
   run.push('g_dpi = GetDpiForSystem();');
   if (stepped) run.push('g_step = 0;');
   if (menu) run.push('const HMENU bar = CreateMenu();', 'AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(CreatePopupMenu()), L"");');
   run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
   const title = titled.length > 0 ? wide(titled[0].title && !translated ? textOf(titled[0].title) : '') : wide(translated && windowTitle.kind !== 'literal' ? '' : textOf(windowTitle));
-  run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, nullptr, ${menu ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return ${screens ? 'g_answer' : '1'};`);
+  run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window${second ? `-${second}` : ''}", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, ${second ? 'g_main_window' : 'nullptr'}, ${menu ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return${second ? '' : ` ${screens ? 'g_answer' : '1'}`};`);
   if (translated) {
     // A cached language pack is applied before the window shows, so there is no flash of English.
-    run.push('set_refresh_hook(refresh_all);', 'start_gui_language();');
+    run.push(...(second ? ['add_refresh_hook(refresh_all);'] : ['set_refresh_hook(refresh_all);', 'start_gui_language();']));
     for (const state of ir.states) run.push(`g_states[static_cast<std::size_t>(StateId::${state.id})] = ${textExpr(ir, state.initial)};`);
     run.push('refresh_all();');
   }
@@ -727,11 +756,34 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     '}',
     ...(states?.starts ?? []),
     'layout();',
-    'ShowWindow(g_window, SW_SHOWDEFAULT);',
-    '',
-    'MSG message;',
-    'while (GetMessageW(&message, nullptr, 0, 0) > 0) {',
+    ...(second ? ['ShowWindow(g_window, SW_SHOW);'] : [...(of ? ['g_main_window = g_window;'] : []), 'ShowWindow(g_window, SW_SHOWDEFAULT);', '', 'MSG message;', 'while (GetMessageW(&message, nullptr, 0, 0) > 0) {']),
   );
+  if (!second && of) {
+    run.push(
+      '  // The keys of another window of the app are its own to read.',
+      '  const HWND top = message.hwnd ? GetAncestor(message.hwnd, GA_ROOT) : nullptr;',
+      '  if (top && top != g_window && SendMessageW(top, kKeyMessage, 0, reinterpret_cast<LPARAM>(&message))) continue;',
+      '  if (top && top != g_window) {',
+      '    TranslateMessage(&message);',
+      '    DispatchMessageW(&message);',
+      '    continue;',
+      '  }',
+    );
+  }
+  if (second) {
+    // Built the first time, shown again afterwards.
+    run.unshift(
+      'if (g_window) {',
+      '  if (!IsWindowVisible(g_window)) {',
+      ...(states?.reload ?? []).map((line) => `    ${line}`),
+      '    layout();',
+      '    ShowWindow(g_window, SW_SHOW);',
+      '  }',
+      '  SetActiveWindow(g_window);',
+      '  return;',
+      '}',
+    );
+  } else {
   if (states?.numbers) run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) take_focused_number();');
   if (ownKeys) {
     run.push(`  if (handle_key${toggles.length > 0 ? '<true>' : ''}(message, g_window, primary_button(), ${cancel})) continue;`);
@@ -751,8 +803,9 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (translated) run.push('if (g_answer == SetupAnswer::Cancel) restore_language(before);');
     run.push('return g_answer;');
   } else run.push('return static_cast<int>(message.wParam);');
+  }
 
-  const head = screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens()' : 'int forge_app::run_ui(int, char**)';
+  const head = second ? `void forge_app::open_window_${second}()` : screens ? 'forge_app::SetupAnswer forge_app::run_setup_screens()' : 'int forge_app::run_ui(int, char**)';
   const iconHeader = ir.icons ? '#include "forge_icons.hpp"\n' : '';
   const stepsOnly = stepped ? '#include <cstddef>\n' : '';
   return `// Generated by forge. Do not edit.
@@ -771,7 +824,17 @@ ${globals.join('\n')}
 
 ${functions.join('\n')}
 }  // namespace
-
+${shared && second === undefined ? `
+// Where the windows hear that something was stored.
+namespace {
+void (*g_saved_hooks[${of!.windows.length + 1}])();
+int g_saved_count;
+}  // namespace
+void forge_app::add_saved_hook(void (*hook)()) { g_saved_hooks[g_saved_count++] = hook; }
+void forge_app::saved_changed() {
+  for (int i = 0; i < g_saved_count; ++i) g_saved_hooks[i]();
+}
+` : ''}
 ${head} {
 ${block(run)}}
 `;

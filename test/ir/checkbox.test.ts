@@ -43,7 +43,7 @@ describe('given checkboxes bound to states that are on or off', () => {
     try {
       cpSync(fixture, dir, { recursive: true });
       writeFileSync(join(dir, 'App.tsx'), `const on = state(false, { save: 'on', autostart: true });\nexport default function App() {\n  return (<window title="Main"><checkbox checked={on}>Start</checkbox></window>);\n}\n`);
-      assert.match((await buildProjectIr(dir, 'windows')).errors.join('\n'), /unsaved\(\), autostart and associate are not available on Windows yet/);
+      assert.match((await buildProjectIr(dir, 'windows')).errors.join('\n'), /autostart and associate are not available on Windows yet/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -5,6 +5,7 @@
 //   tick TEXT       clicks the visible check box with that text
 //   type TEXT       replaces the text of the visible edit field
 //   fill N TEXT     replaces the text of the Nth visible edit field (from 0)
+//   title TEXT      the commands that follow go to the window with that title
 //   key NAME        sends enter, escape or tab to the focused control
 //   select INDEX    picks an item of the visible dropdown, as the user would
 //   resize W H      gives the client area that size (96 DPI pixels)
@@ -298,6 +299,22 @@ int drive(int argc, char** argv) {
         GetClassNameA(child, type, 64);
         if (lstrcmpiA(type, "Edit") == 0 && left-- == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
       }
+    }
+    else if (command == "title") {  // the commands that follow go to the window of the app with that title
+      static const char* wanted;
+      wanted = argv[++i];
+      g_window = nullptr;
+      for (int tries = 0; tries < 100 && !g_window; ++tries) {
+        EnumWindows([](HWND window, LPARAM) -> BOOL {
+          DWORD pid = 0;
+          GetWindowThreadProcessId(window, &pid);
+          if (pid != g_pid || !IsWindowVisible(window) || text_of(window) != wanted) return TRUE;
+          g_window = window;
+          return FALSE;
+        }, 0);
+        if (!g_window) Sleep(20);
+      }
+      if (!g_window) return std::printf("no window: %s\n", wanted), 1;
     }
     else if (command == "wait") Sleep(static_cast<DWORD>(std::atoi(argv[++i])));
     else if (command == "until") {

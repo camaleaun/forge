@@ -20,6 +20,7 @@ import { confirmSetupIr, setupIr } from './setup-irs.ts';
 import { followingIr } from './win-irs.ts';
 import { flagsIr } from './flags-ir.ts';
 import { fieldsIr } from './fields-ir.ts';
+import { windowIr } from './window-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -112,13 +113,14 @@ describe('given generated Windows apps', { skip }, () => {
   let asking = '';
   let flags = '';
   let fields = '';
+  let windows = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -137,6 +139,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('asking', confirmSetupIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('flags', flagsIr()),
       build('fields', fieldsIr()),
+      build('windows', windowIr()),
     ]);
   });
   after(() => {
@@ -211,6 +214,42 @@ describe('given generated Windows apps', { skip }, () => {
     assert.ok(lines.some((line) => /^Button .* on\+focus Box$/.test(line)), lines.join('\n'));
     assert.ok(lines.some((line) => line.endsWith('Hello, world!')), lines.join('\n'));
     app.stop();
+  });
+
+  it('when a second window changes something, then it holds it until saved, Cancel drops it and Apply waits for a change', async () => {
+    const shown = (dump: string[]) => dump.slice(1).map((line) => line.split(' ').slice(5).join(' ').replace('+focus', ''));
+    const app = open(windows, { FORGE_APPEARANCE: 'light' });
+    const prefs = (...commands: string[]) => app.drive('title', 'Preferences', ...commands).then(shown);
+    await app.drive('wait', '200', 'click', 'Preferences');
+    assert.deepEqual(await prefs('wait', '200', 'dump'), ['on Big', 'on 80', 'off Apply', 'on OK', 'on Cancel']);
+    assert.deepEqual((await prefs('tick', 'Big', 'wait', '100', 'dump'))[2], 'on Apply');
+    assert.deepEqual((await prefs('tick', 'Big', 'wait', '100', 'dump'))[2], 'off Apply', 'changed back');
+    // Cancel: nothing is kept.
+    await prefs('tick', 'Big', 'click', 'Cancel', 'wait', '100');
+    assert.equal(shown(await app.drive('dump'))[0], 'on Big', 'the main box is as it was');
+    await app.drive('click', 'Preferences');
+    assert.deepEqual((await prefs('wait', '200', 'dump')).slice(0, 3), ['on Big', 'on 80', 'off Apply']);
+    // Apply: stored, the main window follows, and the button waits again.
+    assert.deepEqual((await prefs('tick', 'Big', 'click', 'Apply', 'wait', '100', 'dump')).slice(0, 3), ['on+checked Big', 'on 80', 'off Apply']);
+    assert.equal(shown(await app.drive('dump'))[0], 'on+checked Big');
+    const file = join(base, 'window.bmp');
+    await app.drive('title', 'Preferences', 'shot', file);
+    printWindow(file);
+    // A wrong number keeps the window open and stores nothing. It is typed, so the field has the keyboard.
+    let typing = false;
+    for (let i = 0; i < 6 && !typing; ++i) typing = (await app.drive('title', 'Preferences', 'key', 'tab', 'dump')).some((line) => /^Edit .* on\+focus /.test(line));
+    assert.ok(typing, 'Tab reaches the number field');
+    assert.ok((await prefs('fill', '0', '500', 'click', 'OK', 'wait', '100', 'dump')).includes('on 500'));
+    // Escape drops it.
+    await prefs('key', 'escape', 'wait', '100');
+    app.stop();
+    await app.exit;
+    const again = open(windows, { FORGE_APPEARANCE: 'dark' });
+    await again.drive('wait', '200', 'click', 'Preferences');
+    assert.deepEqual((await again.drive('title', 'Preferences', 'wait', '200', 'dump').then(shown)).slice(0, 2), ['on+checked Big', 'on 80']);
+    await again.drive('title', 'Preferences', 'shot', file);
+    printWindow(file);
+    again.stop();
   });
 
   describe('and the command line of the hello app', () => {

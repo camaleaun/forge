@@ -48,8 +48,8 @@ describe('given an app with a second window', () => {
     const { errors } = await build('macos', APP.replace('onClick={open}', 'onClick={closeWindow}'));
     assert.match(errors.join('\n'), /closeWindow and saveSettings only work in a window of export const windows/);
   });
-  it('when the target is windows, then it is refused for now', async () => {
-    assert.match((await build('windows')).errors.join('\n'), /a second window is not available on Windows yet/);
+  it('when the target is windows, then it builds too', async () => {
+    assert.deepEqual((await build('windows')).errors, []);
   });
   it('when the macOS project is generated, then the window has its own file and classes and runs in the same app', async () => {
     const out = await files('macos');

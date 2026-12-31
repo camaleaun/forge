@@ -27,10 +27,11 @@ export function usesFlags(controls: readonly Widget[], widgets: readonly Widget[
 }
 
 // `numbers`: the window has number fields.
-export type FlagCode = { globals: string; storage: string; functions: string; starts: string[]; cases: string[]; numbers: boolean };
+export type FlagCode = { globals: string; storage: string; functions: string; starts: string[]; cases: string[]; numbers: boolean; saves: boolean; reload: string[] };
 
-// `primary`: the C++ of the default button. `translated`: a download may also disable a control.
-export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; idOf: (widget: Widget) => string }): FlagCode {
+// `primary`: the C++ of the default button. `translated`: a download may also disable a control. `held`: a second
+// window, which stores nothing before saveSettings(). `shared`: the app has windows, which read what another stored.
+export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: string; primary: string; translated: boolean; shows: boolean; held: boolean; shared: boolean; idOf: (widget: Widget) => string }): FlagCode {
   const flags = ir.flags!;
   const saved = flags.flatMap((flag, i) => (flag.save === undefined ? [] : [{ flag, i, name: wide(flag.save) }]));
   const fields = controls.filter((widget) => isNumberField(widget) && !widget.gone);
@@ -39,6 +40,9 @@ export function flagCode(ir: Ir, controls: readonly Widget[], options: { appId: 
   // A window without the field neither reads nor changes its number.
   const numbers = fields.length > 0 ? saved.filter(({ flag }) => flag.number) : [];
   const radios = controls.some((widget) => widget.node.kind === 'radio');
+  const shared = options.shared && saved.length > 0;
+  // unsaved() is off where changes are stored at once.
+  const waiting = options.held ? flags.findIndex((flag) => flag.unsaved) : -1;
 
   const storage = saved.length === 0 ? '' : `constexpr wchar_t kValues[] = ${wide(`Software\\${options.appId}\\values`)};
 
@@ -49,7 +53,32 @@ void save_flags() {
 ${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).join('')}${chosen.map(({ flag, i, name }) => `  if (g_flags[${i}]) keep_value(kValues, ${name}, ${wide(flag.choice!.value)});\n`).join('')}${numbers.map(({ i, name }) => `  keep_number(kValues, ${name}, g_number[${i}]);\n`).join('')}}
 `;
 
+  // Each window has its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
+  // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
+  const n = flags.length;
+  const each = (body: string[]): string => `  for (int i = 0; i < ${n}; ++i) {\n${body.map((line) => `    ${line}\n`).join('')}  }\n`;
+  const counted = numbers.length > 0;
+  const sharing = !shared ? '' : `bool g_base[${n}];
+${counted ? `long g_base_number[${n}];\n` : ''}
+void keep_base() {
+${each(['g_base[i] = g_flags[i];', ...(counted ? ['g_base_number[i] = g_number[i];'] : [])])}}
+
+void refresh_saved() {
+  bool mine[${n}], before[${n}];
+${counted ? `  long typed[${n}], old[${n}];\n` : ''}${each(['mine[i] = g_flags[i];', 'g_flags[i] = before[i] = g_base[i];', ...(counted ? ['typed[i] = g_number[i];', 'g_number[i] = old[i] = g_base_number[i];'] : [])])}  load_flags();
+  keep_base();
+${each(['if (mine[i] != before[i]) g_flags[i] = mine[i];', ...(counted ? ['if (typed[i] != old[i]) g_number[i] = typed[i];'] : [])])}${radios || chosen.length > 0 ? each(['if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);']) : ''}}
+
+void save_and_tell() {
+  refresh_saved();
+  save_flags();
+  keep_base();
+  forge_app::saved_changed();
+}
+`;
+
   const lines: string[] = [];
+  if (waiting >= 0) lines.push(`g_flags[${waiting}] = differs();`);
   for (const widget of controls) {
     const { node, control, gone } = widget;
     if (gone) continue;
@@ -60,7 +89,8 @@ ${plain.map(({ i, name }) => `  keep_flag(kValues, ${name}, g_flags[${i}]);\n`).
     }
   }
   for (const widget of fields) lines.push(`show_number(${widget.control}, ${flagIndex(ir, widget.node.number!)});`);
-  const after = ['sync_flags();', ...(saved.length > 0 ? ['save_flags();'] : []), ...(options.shows ? ['layout();'] : [])];
+  const storing = saved.length > 0 && !options.held;
+  const after = ['sync_flags();', ...(storing ? [shared ? 'save_and_tell();' : 'save_flags();'] : []), ...(options.shows ? ['layout();'] : [])];
   const fn = (head: string, body: string[]): string => `${head} {\n${body.map((line) => `  ${line}\n`).join('')}}\n`;
   const toggles = controls.filter((widget) => isToggle(widget) && !widget.gone);
   // A field being typed in, or marked wrong, is left as it is.
@@ -79,7 +109,7 @@ void show_number(int control, int flag) {
   const taking = fields.length === 0 ? [] : [
     `// What is typed is taken on leaving the field or on Enter; only the message of a wrong one goes while typing.
 void typed_number(int flag, HWND field) {
-  long typed = 0;
+  long typed = 0;${waiting >= 0 ? '\n  if (GetFocus() == field) sync_flags();  // what is being typed counts as unsaved' : ''}
   if (!g_flags[flag] || !number_in(field, flag, &typed)) return;
   g_flags[flag] = false;
   sync_flags();${options.shows ? '\n  layout();' : ''}
@@ -94,8 +124,14 @@ void take_number(int flag, HWND field) {
 `,
     fn('void take_focused_number()', ['const HWND focus = GetFocus();', ...fields.map((widget) => `if (focus == h[${widget.control}]) take_number(${flagIndex(ir, widget.node.number!)}, focus);`)]),
   ];
+  // What is stored against what the window has, including a number still being typed.
+  const kept = saved.filter(({ flag }) => !flag.number).map(({ i }) => `g_flags[${i}] != g_base[${i}]`);
+  const differs = waiting < 0 ? [] : [`bool differs() {
+${shared ? fields.map((widget) => { const at = flagIndex(ir, widget.node.number!); return flags[at].save === undefined ? '' : `  {\n    long typed = 0;\n    if ((number_in(h[${widget.control}], ${at}, &typed) ? typed : g_number[${at}]) != g_base_number[${at}]) return true;\n  }\n`; }).join('') : ''}  return ${(shared && kept.join(' || ')) || 'false'};
+}
+`];
   const changes = toggles.length > 0 || fields.length > 0;
-  const functions = [...shown, fn('void sync_flags()', lines), ...(changes ? [fn('void flags_changed()', after)] : []), ...taking].join('\n');
+  const functions = [...shown, ...differs, fn('void sync_flags()', lines), ...(changes ? [fn('void flags_changed()', after)] : []), ...taking].join('\n');
 
   const cases = toggles.map((widget) => {
     const index = flagIndex(ir, widget.node.checked!);
@@ -111,11 +147,18 @@ void take_number(int flag, HWND field) {
 
   return {
     numbers: fields.length > 0,
+    saves: shared,
+    // Back to where each state starts, then what is stored: what was not saved is gone.
+    reload: [...flags.flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(fields.length > 0 && flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]), ...(saved.length > 0 ? ['load_flags();'] : []), ...(shared ? ['keep_base();'] : []), 'sync_flags();'],
     globals: `bool g_flags[${flags.length}] = {${flags.map((flag) => flag.initial).join(', ')}};`,
     // choose_flag() only where something calls it: the compiler warns about a function that nothing does.
-    storage: (fields.length > 0 ? numberTables(ir) : '') + (radios || chosen.length > 0 ? choiceTable(ir) : '') + storage,
+    storage: (fields.length > 0 ? numberTables(ir) : '') + (radios || chosen.length > 0 ? choiceTable(ir) : '') + storage + sharing,
     functions,
-    starts: [...(saved.length > 0 ? ['load_flags();'] : []), 'sync_flags();'],
+    starts: [
+      ...(saved.length > 0 ? ['load_flags();'] : []),
+      ...(shared ? ['keep_base();', `forge_app::add_saved_hook([] {\n    refresh_saved();\n    sync_flags();${options.shows ? '\n    layout();' : ''}\n  });`] : []),
+      'sync_flags();',
+    ],
     cases,
   };
 }

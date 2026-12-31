@@ -175,7 +175,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle, true)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
-    ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId)],
+    ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId, ir.windows && { windows: ir.windows.map((other) => other.name) })],
     ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir) })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
@@ -184,6 +184,9 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
   // The app's own screens are one more window, without the Language menu.
   if (hasSetupScreens(ir)) files.set('ui_setup.cpp', generateWindowsUi(screensOf(ir), i18n && { ...i18n, menu: false }, true, appId));
+  for (const { name, root } of ir.windows ?? []) {
+    files.set(`ui_window_${name}.cpp`, generateWindowsUi(windowOf(ir, root), i18n && { ...i18n, menu: false }, false, appId, { name, windows: ir.windows!.map((other) => other.name) }));
+  }
   if (ir.app.darkMode === false) files.set('win_theme.hpp', LIGHT_THEME_HPP);
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));

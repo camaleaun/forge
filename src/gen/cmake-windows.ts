@@ -21,7 +21,7 @@ export function generateCmakeWindows(ir: Ir, i18n = false, options: CmakeWindows
   const install = ir.app.install !== false; // the program offers to install itself
   const dark = ir.app.darkMode !== false;
   const sources = [
-    'main.cpp', 'actions.cpp', 'cli_router.cpp', 'ui_windows.cpp', ...(dark ? ['win_theme.cpp'] : []), 'win_console.cpp', ...(install ? ['win_setup.cpp', 'win_wizard.cpp', 'setup.cpp'] : []), ...(options.setupScreens ? ['ui_setup.cpp'] : []), 'app.rc',
+    'main.cpp', 'actions.cpp', 'cli_router.cpp', 'ui_windows.cpp', ...(dark ? ['win_theme.cpp'] : []), 'win_console.cpp', ...(install ? ['win_setup.cpp', 'win_wizard.cpp', 'setup.cpp'] : []), ...(options.setupScreens ? ['ui_setup.cpp'] : []), ...(ir.windows ?? []).map(({ name }) => `ui_window_${name}.cpp`), 'app.rc',
     ...(i18n ? ['messages.cpp', 'i18n.cpp', 'i18n_common.cpp', 'i18n_windows.cpp'] : []),
     ...(http ? ['http_common.cpp', 'http_windows.cpp'] : []),
     ...(options.icons ? ['win_icon.cpp'] : []),
