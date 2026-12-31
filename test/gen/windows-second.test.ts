@@ -28,7 +28,31 @@ describe('given a Windows app with a second window', () => {
     assert.match(second, /bool differs\(\)/);
     assert.match(second, /g_flags\[2\] = differs\(\);/);
   });
+  // Reopened after Cancel, a field still holds what was typed: compared before that, Apply would wait for nothing.
+  it('when the states are shown, then each number field gets its value before what is unsaved is told', () => {
+    for (const windowsTables of [false, true]) {
+      const second = generateProject(windowIr(), 'windows', { windowsTables }).get('ui_window_preferences.cpp') as string;
+      const sync = second.slice(second.indexOf('void sync_flags() {'));
+      assert.ok(sync.indexOf('show_number(') < sync.indexOf('differs()'), sync.slice(0, sync.indexOf('\n}')));
+    }
+  });
   it('when an app has one window, then nothing of this is in the program', () => {
     assert.doesNotMatch(text('ui_windows.cpp', helloIr()), /saved_changed|kKeyMessage|g_main_window/);
+  });
+});
+
+// Each window reads and writes what it reaches: a copy of the whole list of the app in every one is weight, and what a
+// window cannot change is left as it is stored.
+describe('given a saved box that only the preferences show', () => {
+  const ir = () => {
+    const app = windowIr();
+    app.flags!.push({ id: 'f3', initial: false, save: 'quiet' });
+    app.windows![0].root.children.push({ ...app.windows![0].root.children[0], id: 'checkbox_16', checked: 'f3' });
+    return app;
+  };
+  it('when the app is generated, then the main window neither reads nor writes it, and the preferences do', () => {
+    assert.doesNotMatch(text('ui_windows.cpp', ir()), /quiet/);
+    assert.match(text('ui_windows.cpp', ir()), /load_flag\(kValues, L"big"/);
+    assert.match(text('ui_window_preferences.cpp', ir()), /quiet/);
   });
 });

@@ -389,7 +389,14 @@ int drive(int argc, char** argv) {
       for (const HWND child : controls()) {
         char type[64] = "";
         GetClassNameA(child, type, 64);
-        if (command == "tick" && text_of(child) == text) SendMessageW(child, BM_CLICK, 0, 0);
+        if (command == "tick" && text_of(child) == text) {
+          // BM_CLICK may do nothing in a window that is not active, and the window of another test may have taken that.
+          const DWORD theirs = GetWindowThreadProcessId(g_window, nullptr), ours = GetCurrentThreadId();
+          AttachThreadInput(ours, theirs, TRUE);
+          SetActiveWindow(g_window);
+          AttachThreadInput(ours, theirs, FALSE);
+          SendMessageW(child, BM_CLICK, 0, 0);
+        }
         if (command == "type" && lstrcmpiA(type, "Edit") == 0) SendMessageA(child, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text.c_str()));
       }
     }

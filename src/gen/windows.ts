@@ -371,7 +371,10 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   if (textControls.length > 0) {
     globals.push(`HFONT fonts[${app.fontSpecs.length}];`);
     app.fontSpecs.forEach((spec, i) => fontLines.push(`fonts[${i}] = make_font(fonts[${i}], g_dpi, ${spec});`));
-    if (textControls.length > 4) {
+    if (tabled) {
+      globals.push(`constexpr unsigned short kFonts[][2] = {${textControls.map((widget, i) => `{${widget.control}, ${fontOf[i].slice(6, -1)}}`).join(', ')}};`);
+      fontLines.push(`set_fonts(h, fonts, kFonts, ${textControls.length});`);
+    } else if (textControls.length > 4) {
       fontLines.push(`static constexpr unsigned short of[][2] = {${textControls.map((widget, i) => `{${widget.control}, ${fontOf[i].slice(6, -1)}}`).join(', ')}};`, 'for (const auto& [control, font] : of) set_font(h[control], fonts[font]);');
     } else textControls.forEach((widget, i) => fontLines.push(`set_font(h[${widget.control}], ${fontOf[i]});`));
     functions.push(fn('void update_fonts()', fontLines));
@@ -481,11 +484,15 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (!isRow(widget)) return [`SetWindowTextW(h[${widget.control}], text_${id});`];
     return [widget.node.content, widget.node.count].flatMap((value, part) => (follows(value, id) ? [`put_row(h[${widget.control}], text_${id}, ${part === 1});`] : []));
   };
+  const shownHere = translated && tabled ? shownStates(app) : undefined;
+  const held = shownHere && shownHere.length < app.states.length ? shownHere : undefined;
   if (translated) {
-    functions.push(...refresh(app, words, drafting, tabled));
-    functions.push(app.states.length > 0
-      ? fn('void set_state(StateId id, const Text& text)', ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();'])
-      : 'void set_state(StateId, const Text&) {}\n');
+    functions.push(...refresh(app, words, drafting, tabled, held));
+    const room = held?.length ?? app.states.length;
+    functions.push(room === 0 ? 'void set_state(StateId, const Text&) {}\n' : fn('void set_state(StateId id, const Text& text)', [
+      ...(held ? [`static constexpr StateId kHeld[] = {${held.map((id) => `StateId::${id}`).join(', ')}};`, `for (int i = 0; i < ${room}; ++i)`, '  if (kHeld[i] == id) g_states[i] = text;'] : ['g_states[static_cast<std::size_t>(id)] = text;']),
+      'refresh_all();',
+    ]));
   } else {
     const cases = app.states.flatMap((id) => {
       const widgets = stateWidgets(id);
@@ -509,19 +516,18 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // What is typed in a field is its state: everything that shows it follows.
   if (typedFields.length > 0) {
     if (translated) {
-      globals.push(`std::string g_typed[${app.states.length}];  // a Text points at what was typed`);
-      functions.push(fn('std::string utf8_of(HWND field)', [
+      globals.push(`std::string g_typed[${held?.length ?? app.states.length}];  // a Text points at what was typed`);
+      if (!tabled) functions.push(fn('std::string utf8_of(HWND field)', [
         'const Text16 text(field);',
         'std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr)), \'\\0\');',
         'WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);',
         'out.pop_back();',
-        ...(multilines.length > 0 ? ["std::erase(out, '\\r');"] : []),
+        ...(multilines.length > 0 ? ["std::size_t kept = 0;", "for (const char c : out)", "  if (c != '\\r') out[kept++] = c;", 'out.resize(kept);'] : []),
         'return out;',
       ]));
-      functions.push(fn('void on_typed(StateId id, HWND field)', [
-        'const std::size_t at = static_cast<std::size_t>(id);',
-        'g_typed[at] = utf8_of(field);',
-        'g_states[at] = Text(g_typed[at].c_str());',
+      functions.push(fn(held ? 'void on_typed(int at, HWND field)' : 'void on_typed(StateId id, HWND field)', [
+        ...(held ? [] : ['const std::size_t at = static_cast<std::size_t>(id);']),
+        ...(tabled ? [`take_typed(field, g_typed[at], g_states[at], ${multilines.length > 0});`] : ['g_typed[at] = utf8_of(field);', 'g_states[at] = Text(g_typed[at].c_str());']),
         'refresh_all();',
       ]));
     } else {
@@ -541,10 +547,15 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // saveSettings() keeps the window when a number in it is wrong, so that it is seen.
   const uses = (op: string): boolean => of !== undefined && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === op));
   const checked = second !== undefined && uses('save') && states?.numbers === true && states.saves;
-  if (uses('window')) {
+  // Every window opens the others by name: written as tables, they share one function, kept with the main one.
+  const named = uses('window') ? of!.windows.map((name) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ') : undefined;
+  if (named !== undefined && tabled) surface.push('.open_window = forge_app::open_named_window');
+  else if (named !== undefined) {
     includes.add('#include <cstring>');
-    surface.push(`.open_window = [](const char* name) { ${of!.windows.map((name) => `if (std::strcmp(name, "${name}") == 0) open_window_${name}();`).join(' else ')} }`);
+    surface.push(`.open_window = [](const char* name) { ${named} }`);
   }
+  const naming = named !== undefined && second === undefined && tables !== false;
+  if (naming) includes.add('#include <cstring>');
   if (uses('close')) surface.push(second === undefined ? '.close_window = [] {}' : `.close_window = [] { ${checked ? 'if (!g_refused) ' : ''}PostMessageW(g_window, WM_CLOSE, 0, 0); }`);
   if (uses('save')) {
     if (checked) {
@@ -587,15 +598,26 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (translated) {
       const rendered = menus.rows.flatMap((row, i) => {
         const value = valueOf(row.entry);
-        return value && !inTable(value) ? [`  case ${i}: text = ${words(value, app.mnemonics).replace(/\.c_str\(\)$/, '')}; break;`] : [];
+        return value && !inTable(value) ? [{ row: i, text: words(value, app.mnemonics).replace(/\.c_str\(\)$/, '') }] : [];
       });
-      functions.push(rendered.length === 0 ? 'void menu_text(int, wchar_t*, int) {}\n' : fn('void menu_text(int row, wchar_t* out, int size)', [
+      // Rows that are only a message, all marked or none, are a table and one call; else each has its case.
+      const messages = rendered.map(({ text }) => /^(render(?:_marked)?)\(Text::msg\((\d+)\)\)$/.exec(text));
+      const plain = messages.every((found) => found !== null && found[1] === messages[0]![1]);
+      const wide = 'if (!MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out, size)) out[size - 1] = L\'\\0\';';
+      functions.push(rendered.length === 0 ? 'void menu_text(int, wchar_t*, int) {}\n' : fn('void menu_text(int row, wchar_t* out, int size)', plain ? [
+        `static constexpr unsigned short kWords[][2] = {${rendered.map(({ row }, i) => `{${row}, ${messages[i]![2]}}`).join(', ')}};`,
+        'for (const auto& item : kWords) {',
+        '  if (item[0] != row) continue;',
+        `  const std::string text = ${messages[0]![1]}(Text::msg(item[1]));`,
+        `  ${wide}`,
+        '}',
+      ] : [
         'std::string text;',
         'switch (row) {',
-        ...rendered,
+        ...rendered.map(({ row, text }) => `  case ${row}: text = ${text}; break;`),
         '  default: return;',
         '}',
-        'if (!MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out, size)) out[size - 1] = L\'\\0\';',
+        wide,
       ]));
     }
     const actions = menus.rows.flatMap((row, i) => (row.entry.kind === 'item' && row.entry.handler !== undefined ? [`  case ${i}: ${checked ? 'g_refused = false; ' : ''}action_${row.entry.handler}(g_surface); return;`] : []));
@@ -780,7 +802,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
   }
   handlers.push(...(states?.cases ?? []));
-  handlers.push(...typedFields.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == EN_CHANGE && h[${widget.control}]) on_typed(StateId::${widget.node.value}, h[${widget.control}]); break;`));
+  handlers.push(...typedFields.map((widget) => `    case ${idOf(widget)}: if (HIWORD(wparam) == EN_CHANGE && h[${widget.control}]) on_typed(${held ? placeOf(held, widget.node.value!) : `StateId::${widget.node.value}`}, h[${widget.control}]); break;`));
   const cancel = app.buttonOfScreen('cancel');
   if (only && handlers.length === 1) commands.push(`if (LOWORD(wparam) == ${idOf(only)}) action_${only.node.handler}(g_surface);`);
   else {
@@ -800,11 +822,19 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (barred) commands.unshift('if (!lparam && LOWORD(wparam) >= kFirstCommand) menu_picked(LOWORD(wparam) - kFirstCommand);');
   if (commands.length > 0) when('WM_COMMAND', [...commands, 'return 0;']);
   // A dropdown keeps the height given to it only from the second layout after its font changes (another scale).
-  if (sized || dropdowns > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
-  if (!stepped) {
+  // Written as tables, a window leaves what all of them do alike to common_message (runtime/win_table.hpp).
+  const written = !tabled;
+  const shell: string[] = [];
+  if (sized || dropdowns > 0) {
+    if (written) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
+    else shell.push('kWindowSize');
+  }
+  if (stepped) shell.push('kWindowStepped');
+  else shell.push('kWindowMinimum');
+  if (written && !stepped) {
     scoped('WM_GETMINMAXINFO', ['const SIZE size = window_size();', 'reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.cx, size.cy};', 'return 0;']);
   }
-  scoped('WM_DPICHANGED', [
+  if (written) scoped('WM_DPICHANGED', [
     '// Another scale: Windows suggests the rectangle that keeps the window under the pointer.',
     'g_dpi = HIWORD(wparam);',
     'const RECT* area = reinterpret_cast<const RECT*>(lparam);',
@@ -835,6 +865,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     for (const [key, ids] of alike) colorsOfControls.push(...ids, ...key.split('\n').filter((line) => !/^\d+$/.test(line)));
     colorsOfControls.push('}', 'return control_colors(wparam, text, behind);');
     scoped(dark || backed ? 'WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN' : 'WM_CTLCOLORSTATIC', colorsOfControls);
+  } else if ((dark || hasPainting) && !written) {
+    shell.push('kWindowColors');
   } else if (dark || hasPainting) {
     when('WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN', [`return control_colors(wparam, ${TEXT_COLOR}, ${WINDOW_COLOR});`]);
   } else if (texts) {
@@ -863,15 +895,18 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       ...(boxed ? ['if (theme::dark()) return draw_check(draw, g_dpi);'] : []),
       'break;',
     ]);
+  } else if (boxed && !written) {
+    shell.push('kWindowChecks');
   } else if (boxed) {
     scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
-  if (dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
+  if (dark && !written) shell.push('kWindowDark', ...(of ? ['kWindowShared'] : []));
+  if (written && dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   if (scrolled) {
     scoped('WM_VSCROLL', [`if (!lparam || !scroll_bar(reinterpret_cast<HWND>(lparam), LOWORD(wparam), h, views, ${views.length}, S(20))) break;`, 'layout();', 'return 0;']);
     scoped('WM_MOUSEWHEEL', [`if (!scroll_wheel(window, wparam, lparam, views, ${views.length}, S(48))) break;`, 'layout();', 'return 0;']);
   }
-  if (hasPainting) {
+  if (hasPainting && written) {
     when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
     scoped('WM_PAINT', [
       'PAINTSTRUCT info;',
@@ -885,10 +920,12 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       'EndPaint(window, &info);',
       'return 0;',
     ]);
-  } else if (dark) {
+  } else if (dark && !hasPainting && !written) {
+    shell.push('kWindowErase');
+  } else if (dark && !hasPainting) {
     scoped('WM_ERASEBKGND', ['RECT area;', 'GetClientRect(window, &area);', `fill(reinterpret_cast<HDC>(wparam), area, ${WINDOW_COLOR});`, 'return 1;']);
   }
-  if (dark) {
+  if (dark && written) {
     cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', of ? '  theme::update();  // another window may have seen the change first\n  apply_theme();' : '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
     if (dropdowns > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   }
@@ -918,7 +955,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     lines.push('return TRUE;');
     scoped('WM_DRAWITEM', lines);
   }
-  if (ownKeys && buttons.some((widget) => widget.node.primary)) {
+  if (ownKeys && buttons.some((widget) => widget.node.primary) && !written) shell.push('kWindowDefault');
+  else if (ownKeys && buttons.some((widget) => widget.node.primary)) {
     // The dialog keys ask which button looks like the default one.
     when('DM_GETDEFID', ['if (const HWND primary = primary_button()) return MAKELRESULT(GetDlgCtrlID(primary), DC_HASDEFID);', 'return 0;']);
   }
@@ -930,11 +968,26 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       `else SetFocus(g_focus ? g_focus : h[${only.control}]);`,
       'return 0;',
     ]);
+  } else if (!written) {
+    shell.push('kWindowReturns');
   } else {
     when('WM_ACTIVATE', ['if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();', `else return_focus(window, g_focus, ${primary});`, 'return 0;']);
   }
   const taking = states?.numbers ? ['take_focused_number();'] : [];
-  if (second !== undefined) {
+  if (second !== undefined && !written) {
+    shell.push('kWindowHides', ...(toggles.length > 0 ? ['kWindowToggles'] : []));
+    if (drafting) when('WM_CLOSE', ['drop_language();', 'break;']);
+    // Of the keys, only what is this window's own comes before the dialog keys.
+    const early = [
+      ...(states?.numbers ? ['if (key.message == WM_KEYDOWN && key.wParam == VK_RETURN) take_focused_number();'] : []),
+      ...(scrolled ? [
+        `const bool taken = ${multilines.length > 0 ? 'lines_key(key, window) || ' : ''}common_message(kParts, window, message, wparam, lparam) != 0;`,
+        'if (taken && key.message == WM_KEYDOWN) reveal();',
+        'return taken;',
+      ] : multilines.length > 0 ? ['if (lines_key(key, window)) return true;', 'break;'] : ['break;']),
+    ];
+    if (early.length > 1) scoped('kKeyMessage', ['MSG& key = *reinterpret_cast<MSG*>(lparam);', ...early]);
+  } else if (second !== undefined) {
     // Hidden, not destroyed: it is read again when it is opened. The window it came from gets the keyboard back.
     when('WM_CLOSE', [...(drafting ? ['drop_language();'] : []), 'SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
     // The keys of this window, which the one loop of the program hands over.
@@ -948,41 +1001,50 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
     when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
   }
+  if (!written) {
+    const fallback = buttons.find((widget) => widget.node.primary);
+    const button = ownKeys ? 'primary_button' : fallback ? `[] { return h[${fallback.control}]; }` : 'nullptr';
+    functions.push(`constexpr WindowParts kParts{&g_window, &g_dpi, &g_focus, layout, ${textControls.length > 0 ? 'update_fonts' : 'nullptr'}, ${dark ? 'apply_theme' : 'nullptr'}, ${hasPainting ? 'paint' : 'nullptr'}, window_size, ${button}, ${second !== undefined && /^h\[/.test(cancel) ? `h + ${cancel.slice(2, -1)}` : 'nullptr'}, ${shell.join(' | ')}};\n`);
+  }
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
-    'switch (message) {',
-    ...cases.join('\n').split('\n').map((line) => `  ${line}`),
-    '}',
-    'return DefWindowProcW(window, message, wparam, lparam);',
+    ...(cases.length > 0 ? ['switch (message) {', ...cases.join('\n').split('\n').map((line) => `  ${line}`), '}'] : []),
+    written ? 'return DefWindowProcW(window, message, wparam, lparam);' : 'return common_message(kParts, window, message, wparam, lparam);',
   ]));
 
   // --- running ---
   const run: string[] = [];
+  // Another window written as tables is made and shown again by the shared code.
+  const shared_open = !written && second !== undefined;
   if (screens && translated) run.push('const std::string before = stored_language();');
-  if (dark) run.push('theme::update();');
+  if (dark && !shared_open) run.push('theme::update();');
   if (bars.length > 0) run.push('const INITCOMMONCONTROLSEX common = {sizeof(common), ICC_PROGRESS_CLASS};', 'InitCommonControlsEx(&common);');
   if (hasPainting) run.push('BufferedPaintInit();');
-  run.push(`register_window(procedure, ${hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)'}${second ? `, L"forge-window-${second}"` : ''});`);
-  run.push('g_dpi = GetDpiForSystem();');
+  const background = hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)';
+  if (!shared_open) run.push(`register_window(procedure, ${background}${second ? `, L"forge-window-${second}"` : ''});`, 'g_dpi = GetDpiForSystem();');
   if (stepped) run.push('g_step = 0;');
   if (menu || barred) run.push('const HMENU bar = CreateMenu();');
   if (menu) run.push('AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(CreatePopupMenu()), L"");');
   if (barred) run.push(`fill_bar(bar, kMenu, ${menus.bar}, ${menuWords});`);
-  run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
+  if (!shared_open) run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
   const title = titled.length > 0 ? wide(titled[0].title && !translated ? textOf(titled[0].title) : '') : wide(translated && windowTitle.kind !== 'literal' ? '' : textOf(windowTitle));
-  run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window${second ? `-${second}` : ''}", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, ${second ? 'g_main_window' : 'nullptr'}, ${menu || barred ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return${second ? '' : ` ${screens ? 'g_answer' : '1'}`};`);
+  if (shared_open) run.push(`if (!open_window(kParts, procedure, ${background}, L"forge-window-${second}", ${title}, ${style}, ${menu || barred ? 'bar' : 'nullptr'})) return;`);
+  else run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window${second ? `-${second}` : ''}", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, ${second ? 'g_main_window' : 'nullptr'}, ${menu || barred ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return${second ? '' : ` ${screens ? 'g_answer' : '1'}`};`);
   if (translated) {
     // A cached language pack is applied before the window shows, so there is no flash of English.
     run.push(...(second ? ['add_refresh_hook(refresh_all);'] : ['set_refresh_hook(refresh_all);', 'start_gui_language();']));
-    if (tabled && ir.states.length > 4 && ir.states.every((state) => state.initial.kind === 'literal')) {
-      run.push(`static constexpr const char* kStates[] = {${ir.states.map((state) => cppString(textOf(state.initial))).join(', ')}};`, `for (int i = 0; i < ${ir.states.length}; ++i) g_states[i] = Text(kStates[i]);`);
-    } else for (const state of ir.states) run.push(`g_states[static_cast<std::size_t>(StateId::${state.id})] = ${textExpr(ir, state.initial)};`);
+    const states = held ? ir.states.filter((state) => held.includes(state.id)) : ir.states;
+    if (tabled && states.length > 4 && states.every((state) => state.initial.kind === 'literal')) {
+      run.push(`static constexpr const char* kStates[] = {${states.map((state) => cppString(textOf(state.initial))).join(', ')}};`, `for (int i = 0; i < ${states.length}; ++i) g_states[i] = Text(kStates[i]);`);
+    } else for (const state of states) run.push(`g_states[${placeOf(held, state.id)}] = ${textExpr(ir, state.initial)};`);
     run.push('refresh_all();');
   }
-  run.push(
+  if (!shared_open) run.push(
     'if (g_dpi != assumed) {  // WM_CREATE found another scale than the one the window was sized for',
     '  const SIZE actual = window_size();',
     '  SetWindowPos(g_window, nullptr, 0, 0, actual.cx, actual.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);',
     '}',
+  );
+  run.push(
     ...(states?.starts ?? []),
     'layout();',
     ...(second ? ['ShowWindow(g_window, SW_SHOW);'] : [...(of ? ['g_main_window = g_window;'] : []), 'ShowWindow(g_window, SW_SHOWDEFAULT);', '', 'MSG message;', 'while (GetMessageW(&message, nullptr, 0, 0) > 0) {']),
@@ -999,7 +1061,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       '  }',
     );
   }
-  if (second) {
+  if (shared_open) {
+    const reload = states?.reload ?? [];
+    run.unshift(
+      ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
+      ...(reload.length > 0 ? ['if (shown_again(kParts, [] {', ...reload.map((line) => `  ${line}`), '})) return;'] : ['if (shown_again(kParts, nullptr)) return;']),
+    );
+  } else if (second) {
     // Built the first time, shown again afterwards.
     run.unshift(
       ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
@@ -1051,7 +1119,7 @@ ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp
 ${scrolled ? '#include "win_scroll.hpp"\n' : ''}${menus ? '#include "win_menu.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
-
+${named !== undefined && (tabled || naming) ? '\nnamespace forge_app {\nvoid open_named_window(const char* name);\n}\n' : ''}
 namespace {
 
 ${globals.join('\n')}
@@ -1069,7 +1137,7 @@ void forge_app::saved_changed() {
   for (int i = 0; i < g_saved_count; ++i) g_saved_hooks[i]();
 }
 ` : ''}
-${head} {
+${naming ? `void forge_app::open_named_window(const char* name) {\n  ${named}\n}\n\n` : ''}${head} {
 ${block(run)}}
 `;
 }
@@ -1097,7 +1165,22 @@ export function shownAtTimes(controls: readonly Widget[]): string[] {
 
 // In an app with language packs: refresh_all() renders every text again (before the window shows, when a state changes
 // and when the language changes), and what the dropdown and the menu choose.
-function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false, tabled = false): string[] {
+// The states a window shows, in the app's order. A window written as tables holds only these, each in its place among
+// them: a copy of every state of the app in every window is most of what a small one carries.
+function shownStates(app: App): string[] {
+  const read = new Set<string>();
+  for (const widget of app.controls) {
+    const { content, count, kind, value, languages } = widget.node;
+    const values = isRow(widget) ? [content, count] : kind === 'text' || kind === 'button' || kind === 'frame' || isToggle(widget) ? [content] : [];
+    for (const one of values) if (one?.kind === 'state') read.add(one.state);
+    if (kind === 'input' && value !== undefined && languages === undefined && !widget.gone) read.add(value);
+  }
+  return app.states.filter((id) => read.has(id));
+}
+// Where a window keeps a state: under its id, or in its place among those the window holds.
+const placeOf = (held: string[] | undefined, id: string): string => (held ? String(held.indexOf(id)) : `static_cast<std::size_t>(StateId::${id})`);
+
+function refresh(app: App, words: (value: TextValue, marked?: boolean) => string, drafting = false, tabled = false, held?: string[]): string[] {
   const { ir, i18n, controls, menu, rtl, steps } = app;
   const out: string[] = [];
   const parts = (value: TextValue): { message: string; count: number; args: string[] } | undefined => {
@@ -1112,7 +1195,8 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   if (hasOffline) {
     out.push(fn('std::string name_of(const char* value, const Text& name)', ['return render(name) + (*value && language_offline(value) ? render(Text::tr(" (offline)")) : "");']));
   }
-  if (app.states.length > 0) out.push(`Text g_states[${app.states.length}];\n`);
+  const room = held?.length ?? app.states.length;
+  if (room > 0) out.push(`Text g_states[${room}];\n`);
   for (const widget of selects) {
     const values = widget.node.languages ?? [];
     out.push(`const char* const values_${widget.name}[] = {${values.map(([value]) => cppString(value)).join(', ')}};\nconst char* const names_${widget.name}[] = {${values.map(([, name]) => cppString(name)).join(', ')}};\n`);
@@ -1135,13 +1219,13 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   const entry = (widget: Widget, value: TextValue, row: boolean, count: boolean): boolean => {
     if (!tabled || value.kind === 'literal') return false;
     const state = value.kind === 'state' ? value.state : undefined;
-    const id = state === undefined ? /^Text::msg\((\d+)\)$/.exec(textExpr(ir, value))?.[1] : `static_cast<unsigned short>(StateId::${state})`;
+    const id = state === undefined ? /^Text::msg\((\d+)\)$/.exec(textExpr(ir, value))?.[1] : held ? placeOf(held, state) : `static_cast<unsigned short>(StateId::${state})`;
     if (id === undefined) {
       const filled = row || value.kind !== 'message' ? undefined : parts(value);
       if (filled) formatted.push(`{${widget.control}, ${filled.message}, ${app.marks(widget)}, ${filled.count}, {${filled.args.join(', ') || 'nullptr'}}}`);
       return filled !== undefined;
     }
-    const how = [!count && app.marks(widget) ? 'kMarked' : '', row ? 'kInRow' : '', count ? 'kCount' : '', state !== undefined ? 'kState' : ''].filter(Boolean).join(' | ') || '0';
+    const how = [!count && app.marks(widget) ? 'kTextMarked' : '', row ? 'kTextInRow' : '', count ? 'kTextCount' : '', state !== undefined ? 'kTextState' : ''].filter(Boolean).join(' | ') || '0';
     shownBy.push(`{${widget.control}, ${id}, ${how}}`);
     return true;
   };
@@ -1152,14 +1236,14 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
       [content, count].forEach((value, part) => {
         if (value === undefined || value.kind === 'literal' || entry(widget, value, true, part === 1)) return;
         const marked = part === 0 && app.marks(widget);
-        const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[static_cast<std::size_t>(StateId::${value.state})]).c_str()` : words(value, marked);
+        const text = value.kind === 'state' ? `${marked ? 'render_marked' : 'render'}(g_states[${placeOf(held, value.state)}]).c_str()` : words(value, marked);
         lines.push(`changed |= put_row(h[${widget.control}], ${text}, ${part === 1});`);
       });
       continue;
     }
     if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && widget.node.kind !== 'frame' && !isToggle(widget))) continue;
     if (entry(widget, content, false, false)) continue;
-    if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
+    if (content.kind === 'state') lines.push(put(widget, `g_states[${placeOf(held, content.state)}]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
       if (id === undefined) lines.push(put(widget, content));
@@ -1180,33 +1264,17 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   }
   for (const widget of controls) {
     if (widget.node.kind !== 'input' || widget.node.value === undefined || widget.gone) continue;
-    if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, static_cast<unsigned short>(StateId::${widget.node.value}), kState}`);
-    else lines.push(`changed |= ${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], render(g_states[static_cast<std::size_t>(StateId::${widget.node.value})]).c_str());`);
+    if (tabled && !isMultiline(widget)) shownBy.push(`{${widget.control}, ${held ? placeOf(held, widget.node.value) : `static_cast<unsigned short>(StateId::${widget.node.value})`}, kTextState}`);
+    else lines.push(`changed |= ${isMultiline(widget) ? 'put_lines' : 'put_text'}(h[${widget.control}], render(g_states[${placeOf(held, widget.node.value)}]).c_str());`);
   }
   if (shownBy.length > 0) {
-    const marks = shownBy.some((line) => line.includes('kMarked'));
-    const states = shownBy.some((line) => line.includes('kState'));
-    const rows = shownBy.some((line) => line.includes('kInRow'));
-    const counts = shownBy.some((line) => line.includes('kCount'));
+    const states = shownBy.some((line) => line.includes('kTextState'));
     lines.push(
-      `enum : unsigned char { ${[marks && 'kMarked = 1', rows && 'kInRow = 2', counts && 'kCount = 4', states && 'kState = 8'].filter(Boolean).join(', ') || 'kPlainText = 0'} };`,
-      `static constexpr struct { unsigned short control, message; unsigned char how; } shown_texts[] = {${shownBy.join(', ')}};`,
-      'for (const auto& item : shown_texts) {',
-      `  const Text message = ${states ? 'item.how & kState ? g_states[item.message] : Text::msg(item.message)' : 'Text::msg(item.message)'};`,
-      `  const auto shown = ${marks ? 'item.how & kMarked ? render_marked(message) : render(message)' : 'render(message)'};`,
-      ...(rows ? [`  if (item.how & kInRow) changed |= put_row(h[item.control], shown.c_str(), ${counts ? '(item.how & kCount) != 0' : 'false'});`, '  else changed |= put_text(h[item.control], shown.c_str());'] : ['  changed |= put_text(h[item.control], shown.c_str());']),
-      '}',
+      `static constexpr ShownText shown_texts[] = {${shownBy.join(', ')}};`,
+      states ? `changed |= show_texts(h, shown_texts, ${shownBy.length}, g_states);` : `changed |= show_texts<Text>(h, shown_texts, ${shownBy.length}, nullptr);`,
     );
   }
-  if (formatted.length > 0) {
-    lines.push(
-      `static constexpr struct { unsigned short control, message; bool marked; long count; const char* args[2]; } filled_texts[] = {${formatted.join(', ')}};`,
-      'for (const auto& item : filled_texts) {',
-      '  const Text message = filled(item.message, item.count, item.args);',
-      '  changed |= put_text(h[item.control], (item.marked ? render_marked(message) : render(message)).c_str());',
-      '}',
-    );
-  }
+  if (formatted.length > 0) lines.push(`static constexpr FilledText filled_texts[] = {${formatted.join(', ')}};`, `changed |= show_filled<Text>(h, filled_texts, ${formatted.length});`);
   // The values of a list, in the language in use; then the chosen one again.
   const listed = controls.filter((widget) => widget.node.options !== undefined && !widget.gone);
   // Of all the lists, one after the other: {message or -1, the text of a literal or the argument of the message, count}.
@@ -1225,27 +1293,11 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   });
   if (lists.length > 0) {
     lines.push(
-      `static constexpr struct { short message; const char* text; long count; } values[] = {${values.join(', ')}};`,
-      `static constexpr struct { unsigned short control, count; const unsigned short* of; } lists[] = {${lists.join(', ')}};`,
-      'for (int at = 0; const auto& list : lists) {',
-      '  std::vector<std::string> names;',
-      '  std::vector<const char*> shown;',
-      '  for (int i = 0; i < list.count; ++i, ++at) {',
-      '    const char* const args[2] = {values[at].text, nullptr};',
-      '    names.push_back(values[at].message < 0 ? std::string(values[at].text) : render(filled(values[at].message, values[at].count, args)));',
-      '  }',
-      '  for (const std::string& name : names) shown.push_back(name.c_str());',
-      '  changed |= set_choices(h[list.control], shown.data(), list.count, 0);',
-      '  show_option(h[list.control], g_flags, list.of, list.count);',
-      '}',
+      `static constexpr ListValue values[] = {${values.join(', ')}};`,
+      `static constexpr ListOf lists[] = {${lists.join(', ')}};`,
+      `changed |= show_lists<Text>(h, values, lists, ${lists.length}, g_flags);`,
     );
   }
-  if (lists.length > 0 || formatted.length > 0) out.push(fn('Text filled(int message, long count, const char* const (&args)[2])', [
-    'std::vector<std::string> list;',
-    'for (const char* arg : args)',
-    '  if (arg) list.emplace_back(arg);',
-    'return Text::msg(message, count, list);',
-  ]));
   for (const widget of written) {
     const { name, control, node } = widget;
     const count = node.options!.length;
