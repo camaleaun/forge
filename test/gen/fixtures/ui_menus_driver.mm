@@ -4,6 +4,7 @@
 //   shortcut:MODS:CODE   the same, matched against the key equivalents
 //   offer:delete         Delete offered to the menu bar: whether it takes it
 //   rightclick:TITLE     a right click on the button of that title; the menu that opens is told and closed
+//   rightclickrow:N      a right click on the Nth row of the first table
 //   log                  the text of the first label, which the handlers write
 //   menu                 the menu bar: title|key|state|enabled, submenus indented
 //   focus:area|field|button|none   the first field of several lines, or of one, or a button of the group
@@ -123,6 +124,30 @@ void run(const std::string& step) {
                                        eventNumber:0
                                         clickCount:1
                                           pressure:1]];
+    }
+  } else if (step.rfind("rightclickrow:", 0) == 0) {
+    for (NSView* view in views()) {
+      if (![view isKindOfClass:[NSTableView class]]) continue;
+      NSTableView* table = (NSTableView*)view;
+      const NSRect row = [table rectOfRow:std::atoi(step.c_str() + 14)];
+      const NSPoint at = [table convertPoint:NSMakePoint(NSMinX(row) + 10, NSMidY(row)) toView:nil];
+      // To the table itself, as AppKit does with a click of the mouse: it is what asks for the menu.
+      NSEvent* press = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                          location:at
+                                     modifierFlags:0
+                                         timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                      windowNumber:window.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                        clickCount:1
+                                          pressure:1];
+      @try {
+        [table rightMouseDown:press];
+      } @catch (NSException* thrown) {
+        std::printf("thrown %s\n", [[thrown reason] UTF8String]);
+      }
+      std::printf("selected %ld\n", static_cast<long>([table selectedRow]));
+      break;
     }
   } else if (step == "log") {
     std::printf("log %s\n", [[text_field(NO) stringValue] UTF8String]);
