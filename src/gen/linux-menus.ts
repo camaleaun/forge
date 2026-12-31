@@ -128,7 +128,7 @@ export class Menus {
       this.host.emit(
         '{',
         `  static const char* const keys[] = {${accelerators(shortcut).map((accel) => `"${accel}"`).join(', ')}, nullptr};`,
-        `  gtk_application_set_accels_for_action(app, "win.${name}", keys);`,
+        `  gtk_application_set_accels_for_action(app, ${detailed}, keys);`,
         '}',
       );
       return;
@@ -237,7 +237,7 @@ int menubar_height(GMenu* bar) {
 `;
 
 // With languages the items are written again, in their places, when the language changes.
-function withLabels(source: string, ir: Ir, menus: number): string {
+function withLabels(source: string, ir: Ir): string {
   const words = hasMnemonics(ir.messages)
     ? 'return forge_i18n::underline_mnemonic(render_marked(text));'
     : `std::string label;
@@ -269,13 +269,17 @@ function withLabels(source: string, ir: Ir, menus: number): string {
       g_menu_remove(entry.menu, entry.at);
       g_menu_insert_item(entry.menu, entry.at, entry.item);
     }
-${line}`)
-    // The Language menu goes after the menus of the app, in their bar.
+${line}`);
+}
+
+// The Language menu goes after the menus of the app, in their bar, whether or not their texts are translated.
+function sharingBar(source: string, menus: number): string {
+  return source
     .replace(
       /menu_model_ = g_menu_new\(\);\n +gtk_application_set_menubar\(app, G_MENU_MODEL\(menu_model_\)\);\n +gtk_application_window_set_show_menubar\(GTK_APPLICATION_WINDOW\(window\), TRUE\);/,
-      menus === 0 ? '$&' : 'menu_model_ = G_MENU(gtk_application_get_menubar(app));',
+      'menu_model_ = G_MENU(gtk_application_get_menubar(app));',
     )
-    .replace('g_menu_remove_all(menu_model_);', (all) => (menus === 0 ? all : `if (g_menu_model_get_n_items(G_MENU_MODEL(menu_model_)) > ${menus}) g_menu_remove(menu_model_, ${menus});`));
+    .replace('g_menu_remove_all(menu_model_);', `if (g_menu_model_get_n_items(G_MENU_MODEL(menu_model_)) > ${menus}) g_menu_remove(menu_model_, ${menus});`);
 }
 
 // The helpers of the menus a window has. `menus` counts those of its menu bar.
@@ -290,6 +294,7 @@ export function withMenus(source: string, ir: Ir, menus: number): string {
     has('add_context_menu(window, ') && CONTEXT,
     menus > 0 && HEIGHT,
   ].filter(Boolean).join('');
-  const out = has('g_surface.add_menu_text(') ? withLabels(source, ir, menus) : source;
+  const labelled = has('g_surface.add_menu_text(') ? withLabels(source, ir) : source;
+  const out = menus > 0 ? sharingBar(labelled, menus) : labelled;
   return out.replace('void activate(', () => `${helpers.slice(1)}\nvoid activate(`);
 }

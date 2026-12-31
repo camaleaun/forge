@@ -43,6 +43,9 @@ describe('given a menu bar in a GTK app', () => {
     assert.match(source, /\{"<Control>Return", "<Control>KP_Enter", nullptr\}/);
     assert.doesNotMatch(source, /guard_shortcut/);
   });
+  it('when a round mark has a shortcut, then the key carries the value the mark stands for', async () => {
+    assert.match(await main(bar('<item shortcut="F7" checked={is(kind, \'http\')}>H</item>')), /set_accels_for_action\(app, "win\.bar-\d+\(true\)", keys\);/);
+  });
   it('when a shortcut is Delete or Insert without Ctrl, then a field with the focus keeps the key', async () => {
     const source = await main(bar('<item shortcut="Delete">A</item><item shortcut="Shift+Insert">B</item>'));
     assert.match(source, /guard_shortcut\(guarded, "Delete", "win\.bar-\d+"\);/);
@@ -70,6 +73,12 @@ describe('given a menu bar in a GTK app', () => {
     assert.match(source, /if \(g_menu_model_get_n_items\(G_MENU_MODEL\(menu_model_\)\) > 1\) g_menu_remove\(menu_model_, 1\);/);
     assert.doesNotMatch(source, /g_menu_remove_all/);
     assert.ok(source.indexOf('GMenu* bar = g_menu_new();') < source.indexOf('g_surface.show_menu('));
+  });
+  it('when its texts are all literal, then the Language menu still goes after it, in the same bar', async () => {
+    const source = await translated("<menubar><menu title={raw('File')}><item>{raw('Open')}</item></menu></menubar>", true);
+    assert.doesNotMatch(source, /add_menu_text\(menu_/);
+    assert.match(source, /menu_model_ = G_MENU\(gtk_application_get_menubar\(app\)\);/);
+    assert.doesNotMatch(source, /g_menu_remove_all/);
   });
   it('when an app has languages and no Language menu, then the labels still follow them', async () => {
     const source = await translated(bar("<item>{__('Open')}</item>"), false);

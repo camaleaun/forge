@@ -138,6 +138,10 @@ describe('given a GTK window with a menu bar', { skip: SKIP }, () => {
       assert.match(out, /^after=1$/m);
     }
   });
+  it('when a round mark has a shortcut, then the key picks its value', async () => {
+    const dir = compile(await extra(`${bar('<item checked={is(kind, \'http\')}>H</item><item shortcut="F7" checked={is(kind, \'none\')}>N</item>')}<text>t</text>`));
+    assert.match(drive(dir, 'proxy=http', 'keys F7\nsnapshot').stored[0], /^proxy=none$/m);
+  });
   it('when an item is disabled, then its shortcut does nothing, also Ctrl+Q', async () => {
     const dir = compile(await extra(`${bar('<item shortcut="Ctrl+Q" enabled={on} checked={auth}>Q</item>')}<checkbox checked={on}>On</checkbox>`));
     const { stored } = drive(dir, off, 'keys ctrl+q\nsnapshot\nkill -0 $app\nkeys space ctrl+q\nsnapshot');
