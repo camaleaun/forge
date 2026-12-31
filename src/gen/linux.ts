@@ -866,7 +866,7 @@ gboolean pulse_bar(gpointer bar) {
 const ROW_CSS = `checkbutton.forge-row { padding: 4px 8px; border-radius: 6px; border-spacing: 0; }
 checkbutton.forge-row > radio, checkbutton.forge-row > check { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; box-shadow: none; outline: none; opacity: 0; -gtk-icon-size: 0; }
 checkbutton.forge-row:checked { background-color: ${GTK_COLORS.line}; }
-checkbutton.forge-row:focus-visible { outline: 2px solid @theme_selected_bg_color; outline-offset: -2px; }`;
+checkbutton.forge-row:focus-visible { outline: 2px solid alpha(@theme_fg_color, 0.7); outline-offset: -2px; }`;
 
 // What a row holds takes the place of the label of its check button.
 const ROW_CHILD = `

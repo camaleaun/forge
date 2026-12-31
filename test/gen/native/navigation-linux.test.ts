@@ -94,3 +94,9 @@ describe('given rows and lists in an app with languages', { skip: SKIP }, () => 
     for (const window of [false, true]) compile(await navigationIr(body, { window }), true);
   });
 });
+
+describe('given rows and lists in the setup screens', { skip: SKIP }, () => {
+  it('when they are compiled, then the compiler accepts them without warnings', async () => {
+    compile(await navigationIr(`${ROWS}${SELECT}<button enabled={not(on)}>x</button><button onClick={finish}>Finish</button>`, { setup: true }), true);
+  });
+});

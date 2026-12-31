@@ -82,7 +82,8 @@ describe('given rows that pick a page in a GTK app', () => {
     assert.match(source, /gtk_widget_add_css_class\(w_radio_1, "forge-row"\);/);
     assert.match(source, /checkbutton\.forge-row > radio, checkbutton\.forge-row > check \{[^}]*-gtk-icon-size: 0;/);
     assert.match(source, /checkbutton\.forge-row:checked \{ background-color: alpha\(@theme_fg_color, 0\.2\); \}/);
-    assert.match(source, /checkbutton\.forge-row:focus-visible \{ outline: 2px solid/);
+    // The color of the text: the selection color of the theme barely shows on a filled row in dark.
+    assert.match(source, /checkbutton\.forge-row:focus-visible \{ outline: 2px solid alpha\(@theme_fg_color, 0\.7\);/);
     assert.equal(source.match(/forge-row:checked/g)!.length, 1);
   });
   it('when the box around it stretches, then the count at its end does not widen the window', async () => {
@@ -101,5 +102,15 @@ describe('given rows that pick a page in a GTK app', () => {
   it('when the app has no rows, then it carries nothing of them', async () => {
     const source = await main('<radio group={page} value="general">G</radio>');
     assert.doesNotMatch(source, /forge-row|set_row_child/);
+  });
+});
+
+describe('given rows, a list and not() in the setup screens of a GTK app', () => {
+  it('when something is picked, then nothing is stored before setup finishes', async () => {
+    const source = generateProject(await navigationIr(`${ROWS}${SELECT}<button enabled={not(on)}>x</button><button onClick={finish}>Finish</button>`, { setup: true }), 'linux').get('ui_setup.cpp') as string;
+    const picked = source.slice(source.indexOf('void on_pick('), source.indexOf('\n}\n', source.indexOf('void on_pick(')));
+    assert.match(picked, /choose_flag\(flag\);\n  sync_flags\(\);/);
+    assert.doesNotMatch(picked, /save_flags/);
+    assert.match(source, /if \(g_answer != SetupAnswer::Cancel\) save_flags\(\);/);
   });
 });
