@@ -263,6 +263,12 @@ void press_row(int index, int row, bool right) {
   const auto tall = [list](int rows) { return static_cast<int>(HIWORD(SendMessageW(list, LVM_APPROXIMATEVIEWRECT, static_cast<WPARAM>(rows), MAKELPARAM(-1, -1)))); };
   const int height = tall(2) - tall(1);
   const LPARAM at = MAKELPARAM(height, top.bottom - top.top + height * row + height / 2);
+  // The pointer goes there too: a list view asks for its menu at the position of the message, which for a posted one is
+  // where the pointer is. In front, as far as the system allows: a menu closes when another program takes the front.
+  SetForegroundWindow(g_window);
+  POINT pointer = {static_cast<short>(LOWORD(at)), static_cast<short>(HIWORD(at))};
+  ClientToScreen(list, &pointer);
+  SetCursorPos(pointer.x, pointer.y);
   PostMessageW(list, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, right ? MK_RBUTTON : MK_LBUTTON, at);
   PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
   Sleep(300);
@@ -270,7 +276,15 @@ void press_row(int index, int row, bool right) {
   if (!right) return;
   HWND popup = FindWindowW(L"#32768", nullptr);
   for (int left = 3000; left > 0 && !popup; left -= 20) Sleep(20), popup = FindWindowW(L"#32768", nullptr);  // a slow runner
-  if (!popup) return static_cast<void>(std::puts("no menu"));
+  if (!popup) {
+    char front[64] = "";
+    DWORD owner = 0;
+    const HWND window = GetForegroundWindow();
+    GetClassNameA(window, front, 64);
+    GetWindowThreadProcessId(window, &owner);
+    std::printf("no menu (in front: %s of %lu, the program: %lu)\n", front, owner, g_pid);
+    return;
+  }
   const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
   for (int i = 0; i < GetMenuItemCount(menu); ++i) {
     const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
@@ -280,6 +294,23 @@ void press_row(int index, int row, bool right) {
 }
 
 // The system dialog the program has open: `text` goes into its field, then it is accepted or left.
+// What a dialog holds that could take the name, so a failure says which one was written to.
+void print_edits(HWND dialog) {
+  static HWND focused;
+  GUITHREADINFO info{sizeof(info)};
+  focused = GetGUIThreadInfo(GetWindowThreadProcessId(dialog, nullptr), &info) ? info.hwndFocus : nullptr;
+  EnumChildWindows(dialog, [](HWND child, LPARAM) -> BOOL {
+    char type[16] = "", parent[32] = "", text[512] = "";
+    GetClassNameA(child, type, 16);
+    if (lstrcmpiA(type, "Edit") != 0) return TRUE;
+    GetClassNameA(GetParent(child), parent, 32);
+    SendMessageA(child, WM_GETTEXT, 512, reinterpret_cast<LPARAM>(text));
+    std::printf("edit id=%d in=%s:%d visible=%d focus=%d text=%s\n", GetDlgCtrlID(child), parent,
+                GetDlgCtrlID(GetParent(child)), IsWindowVisible(child) ? 1 : 0, child == focused ? 1 : 0, text);
+    return TRUE;
+  }, 0);
+}
+
 void answer_dialog(const char* text, int button) {
   static HWND found;
   found = nullptr;
@@ -297,27 +328,48 @@ void answer_dialog(const char* text, int button) {
   }
   if (!found) return static_cast<void>(std::puts("no dialog"));
   Sleep(1000);  // it fills itself after it shows
-  if (*text) {
-    static HWND field;
-    field = nullptr;
+  static HWND field;
+  field = nullptr;
+  for (int left = 10000; *text && left > 0 && !field; left -= 50) {
+    // The box for the name, which a slow runner may not have made yet.
     EnumChildWindows(found, [](HWND child, LPARAM) -> BOOL {
+      if (GetDlgCtrlID(child) != 1148 || !IsWindowVisible(child) || !IsWindowEnabled(child)) return TRUE;
       char type[16] = "";
       GetClassNameA(child, type, 16);
-      if (lstrcmpiA(type, "Edit") != 0 || !IsWindowVisible(child)) return TRUE;
+      if (lstrcmpiA(type, "Edit") != 0) return TRUE;
       field = child;
       return FALSE;
     }, 0);
-    SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+    if (!field) Sleep(50);
   }
-  PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
-  for (int left = 10000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  if (*text && !field) {
+    print_edits(found);
+    return static_cast<void>(std::puts("no name field"));
+  }
+  // Asked again only while the dialog stays: once it closes, what the app did with it is what counts.
+  for (int tries = 0; tries < 3 && IsWindow(found) && IsWindowVisible(found); tries++) {
+    if (tries) std::puts("asked again");
+    if (field) {
+      SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+      print_edits(found);
+    }
+    PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
+    for (int left = 3000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  }
   std::puts(IsWindow(found) && IsWindowVisible(found) ? "dialog open" : "dialog closed");
 }
 
 // Presses a button without waiting for what it does, which may be a dialog.
 void push(const std::string& text) {
   for (const HWND child : controls())
-    if (text_of(child) == text) PostMessageW(child, BM_CLICK, 0, 0);
+    if (text_of(child) == text) {
+      // BM_CLICK may do nothing in a window that is not active, as after a dialog or beside another test.
+      const DWORD theirs = GetWindowThreadProcessId(g_window, nullptr), ours = GetCurrentThreadId();
+      AttachThreadInput(ours, theirs, TRUE);
+      SetActiveWindow(g_window);
+      AttachThreadInput(ours, theirs, FALSE);
+      PostMessageW(child, BM_CLICK, 0, 0);
+    }
 }
 
 void shot(const char* file) {

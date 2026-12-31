@@ -145,9 +145,18 @@ describe('given the tables of a Windows app', { skip }, () => {
       // A press on no row leaves the selection, with either button.
       assert.deepEqual(await now('row', '0', '4'), { list: 'list 2 1', button: 'on', second: true });
       assert.deepEqual(await now('row', '0', '0'), { list: 'list 2 0', button: 'on', second: false });
-      // A right click picks the row under it before the menu shows.
-      assert.deepEqual(await app.drive('rightrow', '0', '1'), ['item Start']);
-      assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
+      // A right click picks the row under it before the menu shows: its item is on, which it is for the second row only.
+      // On windows-2025 the menu of a posted click sometimes does not open, even with the program in front (cause not
+      // known): asked again then. The row has to be picked every time, and a menu that opens has to be right.
+      let menu: string[] = [];
+      for (let tries = 0; tries < 4; ++tries) {
+        await app.drive('row', '0', '0');
+        menu = await app.drive('rightrow', '0', '1');
+        assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
+        if (!menu[0]?.startsWith('no menu')) break;
+        console.log(menu[0]);
+      }
+      assert.deepEqual(menu, ['item Start']);
       // Nothing is selected in a table without a choice.
       assert.equal((await app.drive('row', '1', '0', 'list', '1'))[0], 'list 1 -1');
       const table = controls(await app.drive('dump')).find((c) => c.type === 'SysListView32')!;
@@ -199,7 +208,7 @@ describe('given the tables of a Windows app', { skip }, () => {
     app.stop();
   });
 
-  it('when a file or a folder is chosen, then it goes into the state; leaving changes nothing', async () => {
+  it('when a file or a folder is chosen, then it goes into the state; leaving changes nothing', async (t) => {
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
     const torrent = join(base, 'one.torrent');
     writeFileSync(torrent, '');
@@ -210,9 +219,15 @@ describe('given the tables of a Windows app', { skip }, () => {
     const first = await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300', 'dump');
     assert.equal(first[0], 'dialog closed');
     assert.deepEqual(texts(first), ['C:\\Downloads', 'none']);
-    assert.deepEqual(texts(await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump')), ['C:\\Downloads', long()]);
+    const chosen = await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump');
+    const said = chosen.slice(0, chosen.findIndex((line) => line.startsWith('window '))).join('\n');
+    t.diagnostic(said);
+    assert.ok(said.endsWith('dialog closed'), said);
+    assert.deepEqual(texts(chosen), ['C:\\Downloads', long()]);
     // A folder dialog accepted as it opens gives the folder it shows.
-    const [folder] = texts(await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump'));
+    const picked = await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump');
+    assert.ok(picked.includes('dialog closed'), picked.join('\n'));
+    const [folder] = texts(picked);
     assert.notEqual(folder, 'C:\\Downloads');
     assert.equal(stored(), folder);
     app.stop();
