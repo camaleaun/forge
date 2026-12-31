@@ -44,7 +44,7 @@ describe('given a field of several lines', () => {
   it('when the app sets its text, then each line break is one the field shows', () => {
     assert.match(code, /put_lines\(h\[0\], text\);/);
     assert.match(translated, /changed \|= put_lines\(h\[0\], render\(g_states\[static_cast<std::size_t>\(StateId::s0\)\]\)\.c_str\(\)\);/);
-    assert.match(translated, /std::erase\(out, '\\r'\);/);
+    assert.match(translated, /if \(c != '\\r'\) out\[kept\+\+\] = c;/);
   });
   it('when a key is pressed in it, then the field takes Enter and Tab leaves it', () => {
     assert.match(code, /if \(lines_key\(message, g_window\)\) continue;\n +if \(handle_key/);

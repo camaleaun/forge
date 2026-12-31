@@ -514,17 +514,17 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (typedFields.length > 0) {
     if (translated) {
       globals.push(`std::string g_typed[${held?.length ?? app.states.length}];  // a Text points at what was typed`);
-      functions.push(fn('std::string utf8_of(HWND field)', [
+      if (!tabled) functions.push(fn('std::string utf8_of(HWND field)', [
         'const Text16 text(field);',
         'std::string out(static_cast<std::size_t>(WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr)), \'\\0\');',
         'WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), static_cast<int>(out.size()), nullptr, nullptr);',
         'out.pop_back();',
-        ...(multilines.length > 0 ? ["std::erase(out, '\\r');"] : []),
+        ...(multilines.length > 0 ? ["std::size_t kept = 0;", "for (const char c : out)", "  if (c != '\\r') out[kept++] = c;", 'out.resize(kept);'] : []),
         'return out;',
       ]));
       functions.push(fn(held ? 'void on_typed(int at, HWND field)' : 'void on_typed(StateId id, HWND field)', [
         ...(held ? [] : ['const std::size_t at = static_cast<std::size_t>(id);']),
-        'g_typed[at] = utf8_of(field);',
+        `g_typed[at] = utf8_of(field${tabled ? `, ${multilines.length > 0}` : ''});`,
         'g_states[at] = Text(g_typed[at].c_str());',
         'refresh_all();',
       ]));
@@ -804,11 +804,19 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (barred) commands.unshift('if (!lparam && LOWORD(wparam) >= kFirstCommand) menu_picked(LOWORD(wparam) - kFirstCommand);');
   if (commands.length > 0) when('WM_COMMAND', [...commands, 'return 0;']);
   // A dropdown keeps the height given to it only from the second layout after its font changes (another scale).
-  if (sized || dropdowns > 0) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
-  if (!stepped) {
+  // Written as tables, a window leaves what all of them do alike to common_message (runtime/win_table.hpp).
+  const written = !tabled;
+  const shell: string[] = [];
+  if (sized || dropdowns > 0) {
+    if (written) when('WM_SIZE', ['if (wparam != SIZE_MINIMIZED) layout();', 'return 0;']);
+    else shell.push('kWindowSize');
+  }
+  if (stepped) shell.push('kWindowStepped');
+  else shell.push('kWindowMinimum');
+  if (written && !stepped) {
     scoped('WM_GETMINMAXINFO', ['const SIZE size = window_size();', 'reinterpret_cast<MINMAXINFO*>(lparam)->ptMinTrackSize = {size.cx, size.cy};', 'return 0;']);
   }
-  scoped('WM_DPICHANGED', [
+  if (written) scoped('WM_DPICHANGED', [
     '// Another scale: Windows suggests the rectangle that keeps the window under the pointer.',
     'g_dpi = HIWORD(wparam);',
     'const RECT* area = reinterpret_cast<const RECT*>(lparam);',
@@ -839,6 +847,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     for (const [key, ids] of alike) colorsOfControls.push(...ids, ...key.split('\n').filter((line) => !/^\d+$/.test(line)));
     colorsOfControls.push('}', 'return control_colors(wparam, text, behind);');
     scoped(dark || backed ? 'WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN' : 'WM_CTLCOLORSTATIC', colorsOfControls);
+  } else if ((dark || hasPainting) && !written) {
+    shell.push('kWindowColors');
   } else if (dark || hasPainting) {
     when('WM_CTLCOLORSTATIC:\ncase WM_CTLCOLORBTN', [`return control_colors(wparam, ${TEXT_COLOR}, ${WINDOW_COLOR});`]);
   } else if (texts) {
@@ -867,15 +877,18 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       ...(boxed ? ['if (theme::dark()) return draw_check(draw, g_dpi);'] : []),
       'break;',
     ]);
+  } else if (boxed && !written) {
+    shell.push('kWindowChecks');
   } else if (boxed) {
     scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
-  if (dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
+  if (dark && !written) shell.push('kWindowDark', ...(of ? ['kWindowShared'] : []));
+  if (written && dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   if (scrolled) {
     scoped('WM_VSCROLL', [`if (!lparam || !scroll_bar(reinterpret_cast<HWND>(lparam), LOWORD(wparam), h, views, ${views.length}, S(20))) break;`, 'layout();', 'return 0;']);
     scoped('WM_MOUSEWHEEL', [`if (!scroll_wheel(window, wparam, lparam, views, ${views.length}, S(48))) break;`, 'layout();', 'return 0;']);
   }
-  if (hasPainting) {
+  if (hasPainting && written) {
     when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
     scoped('WM_PAINT', [
       'PAINTSTRUCT info;',
@@ -889,10 +902,12 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       'EndPaint(window, &info);',
       'return 0;',
     ]);
-  } else if (dark) {
+  } else if (dark && !hasPainting && !written) {
+    shell.push('kWindowErase');
+  } else if (dark && !hasPainting) {
     scoped('WM_ERASEBKGND', ['RECT area;', 'GetClientRect(window, &area);', `fill(reinterpret_cast<HDC>(wparam), area, ${WINDOW_COLOR});`, 'return 1;']);
   }
-  if (dark) {
+  if (dark && written) {
     cases.push('case WM_SETTINGCHANGE:', 'case WM_SYSCOLORCHANGE:', 'case WM_THEMECHANGED:', '  if (!theme::changes(message, lparam)) break;', of ? '  theme::update();  // another window may have seen the change first\n  apply_theme();' : '  if (theme::update()) apply_theme();', '  layout();', '  RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);', '  break;');
     if (dropdowns > 0) when('WM_CTLCOLORLISTBOX', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
   }
@@ -922,7 +937,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     lines.push('return TRUE;');
     scoped('WM_DRAWITEM', lines);
   }
-  if (ownKeys && buttons.some((widget) => widget.node.primary)) {
+  if (ownKeys && buttons.some((widget) => widget.node.primary) && !written) shell.push('kWindowDefault');
+  else if (ownKeys && buttons.some((widget) => widget.node.primary)) {
     // The dialog keys ask which button looks like the default one.
     when('DM_GETDEFID', ['if (const HWND primary = primary_button()) return MAKELRESULT(GetDlgCtrlID(primary), DC_HASDEFID);', 'return 0;']);
   }
@@ -934,11 +950,26 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       `else SetFocus(g_focus ? g_focus : h[${only.control}]);`,
       'return 0;',
     ]);
+  } else if (!written) {
+    shell.push('kWindowReturns');
   } else {
     when('WM_ACTIVATE', ['if (LOWORD(wparam) == WA_INACTIVE) g_focus = GetFocus();', `else return_focus(window, g_focus, ${primary});`, 'return 0;']);
   }
   const taking = states?.numbers ? ['take_focused_number();'] : [];
-  if (second !== undefined) {
+  if (second !== undefined && !written) {
+    shell.push('kWindowHides', ...(toggles.length > 0 ? ['kWindowToggles'] : []));
+    if (drafting) when('WM_CLOSE', ['drop_language();', 'break;']);
+    // Of the keys, only what is this window's own comes before the dialog keys.
+    const early = [
+      ...(states?.numbers ? ['if (key.message == WM_KEYDOWN && key.wParam == VK_RETURN) take_focused_number();'] : []),
+      ...(scrolled ? [
+        `const bool taken = ${multilines.length > 0 ? 'lines_key(key, window) || ' : ''}common_message(kParts, window, message, wparam, lparam) != 0;`,
+        'if (taken && key.message == WM_KEYDOWN) reveal();',
+        'return taken;',
+      ] : multilines.length > 0 ? ['if (lines_key(key, window)) return true;', 'break;'] : ['break;']),
+    ];
+    if (early.length > 1) scoped('kKeyMessage', ['MSG& key = *reinterpret_cast<MSG*>(lparam);', ...early]);
+  } else if (second !== undefined) {
     // Hidden, not destroyed: it is read again when it is opened. The window it came from gets the keyboard back.
     when('WM_CLOSE', [...(drafting ? ['drop_language();'] : []), 'SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
     // The keys of this window, which the one loop of the program hands over.
@@ -952,28 +983,34 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
     when('WM_DESTROY', ['PostQuitMessage(0);', 'return 0;']);
   }
+  if (!written) {
+    const fallback = buttons.find((widget) => widget.node.primary);
+    const button = ownKeys ? 'primary_button' : fallback ? `[] { return h[${fallback.control}]; }` : 'nullptr';
+    functions.push(`constexpr WindowParts kParts{&g_window, &g_dpi, &g_focus, layout, ${textControls.length > 0 ? 'update_fonts' : 'nullptr'}, ${dark ? 'apply_theme' : 'nullptr'}, ${hasPainting ? 'paint' : 'nullptr'}, window_size, ${button}, ${second !== undefined && /^h\[/.test(cancel) ? `h + ${cancel.slice(2, -1)}` : 'nullptr'}, ${shell.join(' | ')}};\n`);
+  }
   functions.push(fn('LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)', [
-    'switch (message) {',
-    ...cases.join('\n').split('\n').map((line) => `  ${line}`),
-    '}',
-    'return DefWindowProcW(window, message, wparam, lparam);',
+    ...(cases.length > 0 ? ['switch (message) {', ...cases.join('\n').split('\n').map((line) => `  ${line}`), '}'] : []),
+    written ? 'return DefWindowProcW(window, message, wparam, lparam);' : 'return common_message(kParts, window, message, wparam, lparam);',
   ]));
 
   // --- running ---
   const run: string[] = [];
+  // Another window written as tables is made and shown again by the shared code.
+  const shared_open = !written && second !== undefined;
   if (screens && translated) run.push('const std::string before = stored_language();');
-  if (dark) run.push('theme::update();');
+  if (dark && !shared_open) run.push('theme::update();');
   if (bars.length > 0) run.push('const INITCOMMONCONTROLSEX common = {sizeof(common), ICC_PROGRESS_CLASS};', 'InitCommonControlsEx(&common);');
   if (hasPainting) run.push('BufferedPaintInit();');
-  run.push(`register_window(procedure, ${hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)'}${second ? `, L"forge-window-${second}"` : ''});`);
-  run.push('g_dpi = GetDpiForSystem();');
+  const background = hasPainting || dark ? 'nullptr' : 'GetSysColorBrush(COLOR_3DFACE)';
+  if (!shared_open) run.push(`register_window(procedure, ${background}${second ? `, L"forge-window-${second}"` : ''});`, 'g_dpi = GetDpiForSystem();');
   if (stepped) run.push('g_step = 0;');
   if (menu || barred) run.push('const HMENU bar = CreateMenu();');
   if (menu) run.push('AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(CreatePopupMenu()), L"");');
   if (barred) run.push(`fill_bar(bar, kMenu, ${menus.bar}, ${menuWords});`);
-  run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
+  if (!shared_open) run.push('const SIZE size = window_size();', 'const UINT assumed = g_dpi;');
   const title = titled.length > 0 ? wide(titled[0].title && !translated ? textOf(titled[0].title) : '') : wide(translated && windowTitle.kind !== 'literal' ? '' : textOf(windowTitle));
-  run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window${second ? `-${second}` : ''}", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, ${second ? 'g_main_window' : 'nullptr'}, ${menu || barred ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return${second ? '' : ` ${screens ? 'g_answer' : '1'}`};`);
+  if (shared_open) run.push(`if (!open_window(kParts, procedure, ${background}, L"forge-window-${second}", ${title}, ${style}, ${menu || barred ? 'bar' : 'nullptr'})) return;`);
+  else run.push(`if (!CreateWindowExW(WS_EX_CONTROLPARENT, L"forge-window${second ? `-${second}` : ''}", ${title}, ${style} | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, size.cx, size.cy, ${second ? 'g_main_window' : 'nullptr'}, ${menu || barred ? 'bar' : 'nullptr'}, GetModuleHandleW(nullptr), nullptr)) return${second ? '' : ` ${screens ? 'g_answer' : '1'}`};`);
   if (translated) {
     // A cached language pack is applied before the window shows, so there is no flash of English.
     run.push(...(second ? ['add_refresh_hook(refresh_all);'] : ['set_refresh_hook(refresh_all);', 'start_gui_language();']));
@@ -983,11 +1020,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     } else for (const state of states) run.push(`g_states[${placeOf(held, state.id)}] = ${textExpr(ir, state.initial)};`);
     run.push('refresh_all();');
   }
-  run.push(
+  if (!shared_open) run.push(
     'if (g_dpi != assumed) {  // WM_CREATE found another scale than the one the window was sized for',
     '  const SIZE actual = window_size();',
     '  SetWindowPos(g_window, nullptr, 0, 0, actual.cx, actual.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);',
     '}',
+  );
+  run.push(
     ...(states?.starts ?? []),
     'layout();',
     ...(second ? ['ShowWindow(g_window, SW_SHOW);'] : [...(of ? ['g_main_window = g_window;'] : []), 'ShowWindow(g_window, SW_SHOWDEFAULT);', '', 'MSG message;', 'while (GetMessageW(&message, nullptr, 0, 0) > 0) {']),
@@ -1004,7 +1043,13 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       '  }',
     );
   }
-  if (second) {
+  if (shared_open) {
+    const reload = states?.reload ?? [];
+    run.unshift(
+      ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
+      ...(reload.length > 0 ? ['if (shown_again(kParts, [] {', ...reload.map((line) => `  ${line}`), '})) return;'] : ['if (shown_again(kParts, nullptr)) return;']),
+    );
+  } else if (second) {
     // Built the first time, shown again afterwards.
     run.unshift(
       ...(drafting ? ['if (!g_window || !IsWindowVisible(g_window)) g_before = g_picked = stored_language();'] : []),
