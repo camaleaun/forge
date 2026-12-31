@@ -77,3 +77,23 @@ describe('given a GTK window with a view that scrolls', { skip: SKIP }, () => {
     assert.match(stored[0], /^auth=true$/m);
   });
 });
+
+describe('given a GTK window with a field of several lines', { skip: SKIP }, () => {
+  it('when Enter is pressed in it, then the primary button is not', async () => {
+    const states = `import './App.css';\n${NAVIGATION_STATES}const name = state('');\nfunction W() { return (<window title="Second"><text>x</text></window>); }\nexport const windows = { w: W };\n`;
+    const dir = compile(await navigationIr(`<input value={name} lines={4} /><button primary onClick={() => openWindow('w')}>OK</button>`, { states }));
+    const { out } = drive(dir, 'on=false', 'keys a Return b\necho "second=$(xdotool search --name \'^Second$\' | wc -l)"\nkeys Tab space\necho "after=$(xdotool search --sync --name \'^Second$\' | wc -l)"');
+    assert.match(out, /^second=0$/m);
+    assert.match(out, /^after=1$/m);
+  });
+  it('when it is compiled with languages, in every kind of window, then the compiler accepts it', async () => {
+    const body = '<input value={count} lines={3} /><input value={count} />';
+    for (const where of [{}, { window: true }, { setup: true }]) {
+      compile(await app(body, where), { menu: false });
+      compile(await app(body, where));
+    }
+  });
+  it('when its height follows the window, then the compiler accepts it', async () => {
+    compile(await app('<input value={count} lines={3} />', { css: '@media (max-width: 500px) { input { height: 40px; } }' }));
+  });
+});
