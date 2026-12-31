@@ -148,7 +148,7 @@ FORGE_ONCE StackedSize stacked_size(const HWND* h, const HFONT* fonts, const Sta
   return {entry.width >= 0 ? scale(entry.width) : entry.button ? larger(text.cx + scale(24), scale(75)) : text.cx,
           entry.height >= 0 ? scale(entry.height) : entry.button ? larger(text.cy + scale(8), scale(23)) : text.cy, text.cy};
 }
-FORGE_ONCE int stack_column(const HWND* h, const HFONT* fonts, const Stacked* entries, int count, int x, int y, int room, int gap, int align, int (*scale)(int), int mirror, bool place) {
+FORGE_ONCE int stack_column(const HWND* h, const HFONT* fonts, const Stacked* entries, int count, int x, int y, int room, int gap, int align, int (*scale)(int), int mirror, bool place, int* widest = nullptr) {
   const auto offset = [](int how, int free) { return how == 1 ? larger(0, free / 2) : how == 2 ? larger(0, free) : 0; };
   for (int i = 0; i < count;) {
     const bool row = entries[i].control < 0;
@@ -160,6 +160,7 @@ FORGE_ONCE int stack_column(const HWND* h, const HFONT* fonts, const Stacked* en
       high = larger(high, size.tall);
       width += size.wide + between;
     }
+    if (widest) *widest = larger(*widest, width);
     int at = x + (row && align != 3 ? offset(align, room - width) : 0);
     for (int j = first; j < last; ++j) {
       const Stacked& entry = entries[j];
@@ -180,6 +181,13 @@ FORGE_ONCE int stack_column(const HWND* h, const HFONT* fonts, const Stacked* en
     i = last;
   }
   return y;
+}
+
+// What such a column needs.
+FORGE_ONCE SIZE stack_size(const HWND* h, const HFONT* fonts, const Stacked* entries, int count, int gap, int (*scale)(int)) {
+  int wide = 0;
+  const int end = stack_column(h, fonts, entries, count, 0, 0, 0, gap, 0, scale, -1, false, &wide);
+  return {wide, end - gap};
 }
 
 // The height of a text that wraps, `width` pixels wide.

@@ -197,6 +197,15 @@ export class Layout {
     const { node, name } = widget;
     const kids = this.shown(widget);
     if (kids.length === 0) return { w: () => '0', h: () => '0' };
+    const table = this.table(widget, kids);
+    if (table) {
+      const natural = (): string => {
+        const name = `stack_${widget.name}_0`;
+        this.declareTable(scope, name, table);
+        return scope.local(`n_${widget.name}`, `stack_size(h, fonts, ${name}, ${table.length}, ${value(node, 'gap', node.gap)}, S)`, 'SIZE');
+      };
+      return { w: () => `${natural()}.cx`, h: () => `${natural()}.cy` };
+    }
     let size: { along: string; across: string; row: string } | undefined;
     const measure = (): { along: string; across: string; row: string } => {
       if (size) return size;
@@ -240,6 +249,22 @@ export class Layout {
         return pick(row, across, along);
       },
     };
+  }
+
+  // A column that is one table and nothing else: its entries, or nothing.
+  private table(widget: Widget, kids: Widget[]): string[] | undefined {
+    const { node } = widget;
+    if (node.kind !== 'box' || node.horizontal || varies(node, 'horizontal') || kids.some(wrapsInside)) return undefined;
+    const rows = kids.map((child) => this.stacked(child) ?? this.stackedRow(child));
+    if (rows.some((row) => row === undefined)) return undefined;
+    const entries = rows.flatMap((row) => row!);
+    return entries.length >= (this.context.stackAt ?? STACK_AT) ? entries : undefined;
+  }
+
+  private declareTable(scope: Scope, name: string, entries: string[]): void {
+    if (scope.declared.has(name)) return;
+    scope.declared.set(name, '');
+    scope.add(`static constexpr Stacked ${name}[] = {${entries.join(', ')}};`);
   }
 
   // The size a widget wants, with its padding; a text that may wrap below it is measured for the width `available`.
@@ -505,7 +530,7 @@ export class Layout {
       const entries = waiting.flatMap(([, rows]) => rows);
       if (entries.length >= (this.context.stackAt ?? STACK_AT)) {
         const name = `stack_${widget.name}_${items.length}`;
-        scope.add(`static constexpr Stacked ${name}[] = {${entries.join(', ')}};`);
+        this.declareTable(scope, name, entries);
         items.push({ run: { name, count: entries.length } });
       } else items.push(...waiting.map(([child]) => ({ child })));
       waiting = [];

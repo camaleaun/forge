@@ -212,6 +212,11 @@ describe('given steps with many labels', () => {
     ir.states = [];
     ir.handlers = [];
     ir.commands = [];
-    assert.equal(generateWindowsUi(ir).match(/stack_column\(h, fonts, /g)?.length, 2);
+    const out = generateWindowsUi(ir);
+    assert.equal(out.match(/stack_column\(h, fonts, /g)?.length, 2);
+    // The size a step needs comes from the same table: nothing of it is measured control by control.
+    assert.equal(out.match(/stack_size\(h, fonts, stack_(one|two)_0, 10, /g)?.length, 2);
+    assert.doesNotMatch(out, /measure_text\(h\[/);
+    assert.equal(out.match(/static constexpr Stacked /g)?.length, 2);
   });
 });

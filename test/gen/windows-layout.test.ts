@@ -18,7 +18,7 @@ describe('given the layout written for a Windows window', { skip: !compiler && '
   after(() => rmSync(dir, { recursive: true, force: true }));
 
   const kit = readFileSync(join(RUNTIME_DIR, 'win_kit.hpp'), 'utf8');
-  const stacking = /struct Stacked \{[\s\S]*?int stack_column\([\s\S]*?\n}\n/.exec(kit)?.[0] ?? '';
+  const stacking = /struct Stacked \{[\s\S]*?int stack_column\([\s\S]*?\n}\n[\s\S]*?SIZE stack_size\([\s\S]*?\n}\n/.exec(kit)?.[0] ?? '';
 
   for (const [name, options] of [
     ['boxes and controls', {}],
