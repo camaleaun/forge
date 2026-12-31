@@ -2,14 +2,14 @@
 // are errors) and driven with win_probe.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
-import type { Ir } from '../../../src/ir/types.ts';
+import type { Ir, Node } from '../../../src/ir/types.ts';
 import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
 import { ROOT } from '../helpers.ts';
 import { menusIr } from '../windows-menus-app.ts';
@@ -59,6 +59,16 @@ function open(binary: string, env: Record<string, string> = {}) {
       return result.output.trim().split(/\r?\n/);
     },
   };
+}
+
+// The same app without the pieces, to say what they weigh.
+function without(ir: Ir): Ir {
+  const strip = (node: Node): Node => {
+    const { lines: _, ...kept } = node;
+    const { overflow: __, ...style } = kept.style;
+    return { ...kept, style, children: kept.children.filter((child) => child.kind !== 'menubar' && child.kind !== 'menu').map(strip) };
+  };
+  return { ...ir, root: strip(ir.root), windows: ir.windows?.map(({ name, root }) => ({ name, root: strip(root) })) };
 }
 
 // The state and text of each visible control, and where it is.
@@ -111,6 +121,11 @@ describe('given the menus and the views that scroll of a Windows app', { skip },
     for (const child of running) child.kill();
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
     rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  it('when they are built, then their weight is said', async () => {
+    const [noMenus, noScroll] = await Promise.all([build('menus-without', without(await menusIr())), build('scroll-without', without(await scrollIr()))]);
+    console.log(`Windows ${process.arch}: menus ${statSync(menus).size} bytes, without ${statSync(noMenus).size}; views that scroll and lines ${statSync(written).size} bytes, without ${statSync(noScroll).size}`);
   });
 
   for (const appearance of ['light', 'dark']) {
