@@ -362,7 +362,14 @@ void answer_dialog(const char* text, int button) {
 // Presses a button without waiting for what it does, which may be a dialog.
 void push(const std::string& text) {
   for (const HWND child : controls())
-    if (text_of(child) == text) PostMessageW(child, BM_CLICK, 0, 0);
+    if (text_of(child) == text) {
+      // BM_CLICK may do nothing in a window that is not active, as after a dialog or beside another test.
+      const DWORD theirs = GetWindowThreadProcessId(g_window, nullptr), ours = GetCurrentThreadId();
+      AttachThreadInput(ours, theirs, TRUE);
+      SetActiveWindow(g_window);
+      AttachThreadInput(ours, theirs, FALSE);
+      PostMessageW(child, BM_CLICK, 0, 0);
+    }
 }
 
 void shot(const char* file) {
