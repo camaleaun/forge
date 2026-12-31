@@ -418,15 +418,26 @@ export function programText(name: string, options: { texts?: ProgramTexts; previ
   return made;
 }
 
-const nothing = (): void => {};
+// What call() and when() give inside a handler, where they are recorded at once. Given to when(), or run, it moves
+// what was recorded to that place, so that when(ask, openQuestion, call('remove')) removes on one side only.
+function recorded(run: () => void): () => void {
+  const before = new Set(recorder);
+  run();
+  const effects = recorder!.filter((effect) => !before.has(effect));
+  return () => {
+    if (recorder === null) throw new Error('an action made inside a handler can only run inside a handler');
+    for (const effect of effects) {
+      const at = recorder.indexOf(effect);
+      if (at !== -1) recorder.splice(at, 1);
+    }
+    recorder.push(...effects.map((effect) => ({ ...effect })));
+  };
+}
 
 // Asks the program to do something: onClick={call('start')}, or call('start') as a step of a handler.
 export function call(name: string): () => void {
   programName('call', name);
-  if (recorder !== null) {
-    record({ op: 'call', name });
-    return nothing;
-  }
+  if (recorder !== null) return recorded(() => record({ op: 'call', name }));
   let handler = calls.get(name);
   if (!handler) {
     handler = () => record({ op: 'call', name });
@@ -449,9 +460,7 @@ export function when(on: Flag, action: () => void, otherwise?: () => void): () =
     }
     record({ op: 'end' });
   };
-  if (recorder === null) return act;
-  act();
-  return nothing;
+  return recorder === null ? act : recorded(act);
 }
 
 export function registeredRows(): ProgramRows[] {

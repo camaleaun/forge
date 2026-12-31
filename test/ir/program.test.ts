@@ -105,6 +105,28 @@ export default function App() { return (<window title="M"><checkbox checked={on}
     assert.deepEqual(ir.handlers[0].effects, [{ op: 'when', flag: 'f0' }, { op: 'quit' }, { op: 'end' }, { op: 'call', name: 'go' }]);
   });
 
+  it('when when() in a handler gets call() or another when() as an action, then each runs only on its own side', async () => {
+    const effects = async (body: string) => {
+      const ir = await app(`const on = state(true);
+const go = () => { ${body} };
+export default function App() { return (<window title="M"><button onClick={go}>g</button></window>); }
+`);
+      return ir.handlers[0].effects;
+    };
+    const ir = await app(`const on = state(true); const go = () => { when(on, quit); };
+export default function App() { return (<window title="M"><button onClick={go}>g</button></window>); }
+`);
+    const flag = (ir.handlers[0].effects[0] as { flag: string }).flag;
+    const [when, otherwise, end, a, b, c] = [{ op: 'when', flag }, { op: 'else' }, { op: 'end' }, ...['a', 'b', 'c'].map((name) => ({ op: 'call', name }))];
+    assert.deepEqual(await effects("when(on, quit, call('b'))"), [when, { op: 'quit' }, otherwise, b, end]);
+    assert.deepEqual(await effects("when(on, call('a'), call('b')); call('c')"), [when, a, otherwise, b, end, c]);
+    assert.deepEqual(await effects("call('c'); when(on, call('a'))"), [c, when, a, end]);
+    assert.deepEqual(await effects("when(on, quit, when(on, call('a'), call('b')))"), [when, { op: 'quit' }, otherwise, when, a, otherwise, b, end, end]);
+    assert.deepEqual(await effects("const b = call('b'); when(on, quit, () => b())"), [when, { op: 'quit' }, otherwise, b, end]);
+    assert.deepEqual(await effects("const a = call('a'); when(on, a); when(on, a)"), [when, a, end, when, a, end]);
+    assert.deepEqual(await effects("call('a')(); call('a')"), [a, a]);
+  });
+
   it('when an app uses none of it, then its IR has none of it', async () => {
     const ir = await app(`export default function App() { return (<window title="M"><text>x</text></window>); }\n`);
     assert.ok(!('program' in ir));
