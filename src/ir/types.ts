@@ -23,7 +23,7 @@ export type Variant = { query: MediaQuery; style: Style };
 export type Binding = TextValue | { kind: 'state'; state: string };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'input' | 'group' | 'select' | 'progress' | 'icon';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'progress' | 'icon';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -49,7 +49,7 @@ export type Node = {
   confirmClose?: { text: TextValue; yes: TextValue; no: TextValue };
   // An <input value={…}>: the state it shows and changes.
   value?: string;
-  // A <checkbox checked={…}>: which of Ir.flags it shows and changes.
+  // A <checkbox checked={…}> or <radio group value>: which of Ir.flags it shows and changes.
   checked?: string;
   // enabled={…} on a button or checkbox: usable only while that flag is on.
   enabledBy?: string;
@@ -77,7 +77,7 @@ export type Ir = {
   windows?: { name: string; root: Node }[];
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true }[];
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string } }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

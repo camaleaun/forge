@@ -4,6 +4,7 @@ import type { Effect, TextValue } from './types.ts';
 
 let states: State[] = [];
 let flags: Flag[] = [];
+let choices: Choice[] = [];
 let recorder: Effect[] | null = null;
 let tracingHandler = '';
 
@@ -104,6 +105,9 @@ export class Flag {
   // Whether the app is the default for what it opens while this is on.
   associate?: true;
 
+  // The choice this is one value of.
+  choice?: { group: string; value: string };
+
   constructor(id: string, initial: boolean, save?: string) {
     this.id = id;
     this.initial = initial;
@@ -115,6 +119,63 @@ export class Flag {
   }
 }
 
+// One of several: what the <radio> of a group show and change. Each of its values is a state that is on or off,
+// made when a <radio> or is() first asks for it.
+export class Choice {
+  id: string;
+  initial: string;
+  save?: string;
+  values = new Map<string, Flag>();
+
+  constructor(id: string, initial: string, save?: string) {
+    this.id = id;
+    this.initial = initial;
+    if (save !== undefined) this.save = save;
+  }
+
+  flag(value: string): Flag {
+    let flag = this.values.get(value);
+    if (!flag) {
+      flag = new Flag(`f${flags.length}`, value === this.initial, this.save);
+      flag.choice = { group: this.id, value };
+      this.values.set(value, flag);
+      flags.push(flag);
+    }
+    return flag;
+  }
+
+  toString(): string {
+    throw new Error('a choice cannot be read or shown as text: bind it with <radio group={…}> or is(…)');
+  }
+}
+
+const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const VALUE = /^[A-Za-z0-9_.-]+$/;
+
+function savedName(save: string | undefined, what: string): void {
+  if (save === undefined) return;
+  if (!NAME.test(save)) throw new Error(`${what}(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
+  if (flags.some((other) => other.save === save) || choices.some((other) => other.save === save)) throw new Error(`${what}(): "${save}" is used by two states`);
+}
+
+export function choice(initial: string, options?: { save?: string }): Choice {
+  if (typeof initial !== 'string' || !VALUE.test(initial)) throw new Error("choice() expects the value it starts with, e.g. choice('small')");
+  savedName(options?.save, 'choice');
+  const made = new Choice(`c${choices.length}`, initial, options?.save);
+  choices.push(made);
+  return made;
+}
+
+// Whether a choice has this value: for enabled={…}.
+export function is(of: Choice, value: string): Flag {
+  if (!(of instanceof Choice) || typeof value !== 'string' || !VALUE.test(value)) throw new Error("is() expects a choice and one of its values, e.g. is(size, 'big')");
+  return of.flag(value);
+}
+
+export function registeredChoices(): Choice[] {
+  return [...choices];
+}
+
 export function registeredFlags(): Flag[] {
   return [...flags];
 }
@@ -123,9 +184,9 @@ export function state(initial: boolean, options?: { save?: string; autostart?: b
 export function state(initial: string | Message | Raw): State;
 export function state(initial: boolean | string | Message | Raw, options?: { save?: string; autostart?: boolean; associate?: boolean }): State | Flag {
   const save = options?.save;
-  if (save !== undefined && !/^[A-Za-z][A-Za-z0-9_]*$/.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
+  if (save !== undefined && !NAME.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
   if (typeof initial === 'boolean') {
-    if (save !== undefined && flags.some((other) => other.save === save)) throw new Error(`state(): "${save}" is used by two states`);
+    savedName(save, 'state');
     const flag = new Flag(`f${flags.length}`, initial, save);
     if (options?.autostart) {
       if (save === undefined) throw new Error("state(): autostart needs save, e.g. { save: 'startWithSystem', autostart: true }");
@@ -147,6 +208,7 @@ export function state(initial: boolean | string | Message | Raw, options?: { sav
 export function resetStates(): void {
   states = [];
   flags = [];
+  choices = [];
 }
 
 export function registeredStates(): State[] {

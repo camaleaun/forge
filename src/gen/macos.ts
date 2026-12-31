@@ -1,3 +1,4 @@
+import { choiceNumber, choiceNumbers, choiceTable } from './choices.ts';
 import type { Ir, Node } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
@@ -414,10 +415,12 @@ class Emitter {
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
+  // A <checkbox>, or a <radio> of a choice.
   checkbox(node: LayoutNode, parent: LayoutNode): void {
     const v = `w_${node.id}`;
     const flag = flagIndex(this.ir, node.checked!);
-    this.emit(`NSButton* ${v} = [NSButton checkboxWithTitle:@"" target:target action:@selector(toggle:)];`);
+    const [made, action] = node.kind === 'radio' ? ['radioButtonWithTitle', `choose${choiceNumber(this.ir, flag)}:`] : ['checkboxWithTitle', 'toggle:'];
+    this.emit(`NSButton* ${v} = [NSButton ${made}:@"" target:target action:@selector(${action})];`);
     this.emit(`[${v} setTag:${flag}];`);
     this.font(node, v);
     this.content(node, v, true);
@@ -501,11 +504,23 @@ class Emitter {
     else if (node.kind === 'select' && parent) this.select(node, parent);
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
-    else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent);
+    else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent);
     else if (node.kind === 'input' && parent) this.input(node, parent);
     else this.container(node, parent);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `[w_${node.id} setHidden:YES];`);
   }
+}
+
+// One action for each choice: AppKit turns off the radios beside one that goes on, even from code, when they share
+// an action. What it turns off within a choice, sync_flags() sets again as the flags have it.
+function choiceActions(ir: Ir, saved: boolean): string {
+  return choiceNumbers(ir)
+    .map((n) => `- (void)choose${n}:(NSButton*)sender {
+  choose_flag(static_cast<int>(sender.tag));
+  sync_flags();${saved ? '\n  save_flags();' : ''}
+}
+`)
+    .join('');
 }
 
 // The states that are on or off: the boxes that show them and the controls they enable.
@@ -516,7 +531,7 @@ bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).joi
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
 
-void sync_flags() {
+${choiceTable(ir)}void sync_flags() {
   for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
 }
@@ -571,11 +586,19 @@ void set_default(bool on) {
   // Kept in the preferences of the program; a value of another kind is ignored.
   const stored = saved.length === 0 ? '' : `${associate}${autostart}void load_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-${saved.map(([name, i]) => `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`).join('')}}
+${saved.map(([name, i]) => {
+    const value = ir.flags![i].choice?.value;
+    return value === undefined
+      ? `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`
+      : `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSString class]]) {\n    if ([value isEqual:@"${value}"]) choose_flag(${i});\n  }\n`;
+  }).join('')}}
 
 void save_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
+${saved.map(([name, i]) => {
+    const value = ir.flags![i].choice?.value;
+    return value === undefined ? `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n` : `  if (g_flags[${i}]) [defaults setObject:@"${value}" forKey:@"${name}"];\n`;
+  }).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
@@ -586,7 +609,7 @@ ${saved.map(([name, i]) => `  [defaults setBool:g_flags[${i}] forKey:@"${name}"]
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
-`)
+${choiceActions(ir, saved.length > 0)}`)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
 }

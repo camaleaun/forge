@@ -320,7 +320,7 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
     translated && value.kind !== 'literal' ? `render(${textExpr(ir, value)}).c_str()` : cppString(plainText(textOf(value)));
   if (asked) ui = mac ? askingMac(ui, asked, words) : askingLinux(ui, asked, words);
   if (ir.flags?.some((flag) => flag.save !== undefined)) {
-    ui = ui.replace(mac ? 'sync_flags();\n  save_flags();' : 'sync_flags();\n  save_flags();', 'sync_flags();');
+    ui = ui.replaceAll('sync_flags();\n  save_flags();', 'sync_flags();');
   }
   const kept = ir.flags?.some((flag) => flag.save !== undefined) ? '  if (g_answer != SetupAnswer::Cancel) save_flags();\n' : '';
   const done = `${kept}${translated ? '  if (g_answer == SetupAnswer::Cancel) restore_language(before);\n' : ''}  return g_answer;\n}\n`;

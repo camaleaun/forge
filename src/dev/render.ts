@@ -187,9 +187,12 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const initial = ir.states.find((s) => s.id === node.value)!.initial;
       return `<input type="text"${attrs} data-field="${esc(node.value!)}"${enabledBy(ir, node)} value="${esc(shown(initial))}"${style}>`;
     }
-    case 'checkbox': {
-      const { initial, save } = ir.flags!.find((flag) => flag.id === node.checked)!;
-      return `<label${attrs}${style}><input type="checkbox" data-flag="${esc(node.checked!)}"${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
+    case 'checkbox':
+    case 'radio': {
+      const { initial, save, choice } = ir.flags!.find((flag) => flag.id === node.checked)!;
+      const type = choice ? `type="radio" name="${esc(choice.group)}"` : 'type="checkbox"';
+      const value = choice ? ` data-value="${esc(choice.value)}"` : '';
+      return `<label${attrs}${style}><input ${type} data-flag="${esc(node.checked!)}"${value}${save === undefined ? '' : ` data-save="${esc(save)}"`}${enabledBy(ir, node)}${initial ? ' checked' : ''}> <span${bound}>${text}</span></label>`;
     }
     case 'button': {
       if (node.link !== undefined) return `<a${attrs} href="${esc(node.link)}" target="_blank" rel="noopener noreferrer"${bound}${style}>${text}</a>`;
@@ -367,14 +370,17 @@ function flags(){
   var boxes=all('[data-flag]');
   for(var i=0;i<boxes.length;i++)(function(box){
     var save=box.getAttribute('data-save');
-    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept)box.checked=kept==='true';}catch(e){}
+    var value=box.getAttribute('data-value');
+    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept)box.checked=kept===(value||'true');}catch(e){}
     if(save)follow(box.getAttribute('data-flag'),box.checked);
     box.addEventListener('change',function(){
       var id=box.getAttribute('data-flag');
-      try{if(save)localStorage.setItem('forge-save-'+save,String(box.checked));}catch(e){}
+      try{if(save)localStorage.setItem('forge-save-'+save,value||String(box.checked));}catch(e){}
       var same=all('[data-flag="'+id+'"]');
       for(var j=0;j<same.length;j++)same[j].checked=box.checked;
       follow(id,box.checked);
+      // The radio that was on gets no event of its own: what depends on it follows here.
+      if(value){var others=all('input[name="'+box.name+'"]');for(var k=0;k<others.length;k++)follow(others[k].getAttribute('data-flag'),others[k].checked);}
     });
   })(boxes[i]);
 }

@@ -190,6 +190,18 @@ const autostart = state(false);
 <checkbox checked={state(true)} enabled={autostart}>{__('Start &minimized')}</checkbox>
 ```
 
+## Radios
+
+`choice('small', { save: 'size' })` is one of several values, starting with the one given. `<radio group={size} value="big">` shows one of them and picks it; the radios of a choice turn each other off, wherever they are. `is(size, 'big')` is on while that value is picked, for `enabled={…}`. With `save`, the value is remembered under that name; a stored value no radio has is ignored. macOS and Linux only for now.
+
+```tsx
+const size = choice('small');
+
+<radio group={size} value="small">{__('&Small')}</radio>
+<radio group={size} value="big">{__('&Big')}</radio>
+<checkbox checked={state(false)} enabled={is(size, 'big')}>{__('&Very big')}</checkbox>
+```
+
 ## More windows
 
 `export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out; Windows builds refuse a second window for now. The preview shows one with `?window=preferences`.

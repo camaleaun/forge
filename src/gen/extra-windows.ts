@@ -39,7 +39,7 @@ function reload(ir: Ir, indent: string): string {
   return [...starts, saves(ir) && 'load_flags();', ir.flags && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
 }
 
-const heldUntilSaved = (source: string): string => source.replace('sync_flags();\n  save_flags();', 'sync_flags();');
+const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags();\n  save_flags();', 'sync_flags();');
 
 export function asMacWindow(source: string, ir: Ir, name: string): string {
   return heldUntilSaved(source)

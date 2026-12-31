@@ -1,3 +1,4 @@
+import { choiceTable, hasChoices } from './choices.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 import { mimeTypes } from './opens.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
@@ -66,6 +67,8 @@ function hasSelect(node: Node): boolean {
 const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);
 
 class Emitter {
+  // The first radio of each choice: the others join its group.
+  private leaders = new Map<string, string>();
   readonly ir: Ir;
   readonly i18n: boolean;
   steps = false;
@@ -336,6 +339,7 @@ class Emitter {
     this.attach(node, v, parent, holder, first);
   }
 
+  // A <checkbox>, or a <radio> of a choice: GTK draws one that is in a group as a radio.
   checkbox(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
     const v = `w_${node.id}`;
     const flag = flagIndex(this.ir, node.checked!);
@@ -344,6 +348,12 @@ class Emitter {
     this.style(node, v);
     if (bound && node.content!.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Check, ${v}, ${textExpr(this.ir, node.content as TextValue)});`);
     this.emit(`g_checks.push_back({${v}, ${flag}});`);
+    const choice = this.ir.flags![flag].choice;
+    if (choice) {
+      const leader = this.leaders.get(choice.group);
+      if (leader) this.emit(`gtk_check_button_set_group(GTK_CHECK_BUTTON(${v}), GTK_CHECK_BUTTON(${leader}));`);
+      else this.leaders.set(choice.group, v);
+    }
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(${v}, "toggled", G_CALLBACK(on_toggle), GINT_TO_POINTER(${flag}));`);
     this.attach(node, v, parent, holder, first);
@@ -444,7 +454,7 @@ class Emitter {
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
-    else if (node.kind === 'checkbox' && parent) this.checkbox(node, parent, holder!, first);
+    else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent, holder!, first);
     else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
@@ -731,6 +741,8 @@ gboolean pulse_bar(gpointer bar) {
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  const plain = saved.filter(([, i]) => !ir.flags![i].choice);
+  const chosen = saved.flatMap(([name, i]) => (ir.flags![i].choice ? [[name, i, ir.flags![i].choice!.value] as const] : []));
   // Default for what the app opens: mimeapps.list of the person; the program that had each kind gets it back.
   const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
   const associate = associating < 0 ? '' : `void set_default(bool on) {
@@ -785,13 +797,13 @@ void load_flags() {
   g_autofree gchar* path = flags_path();
   g_autoptr(GKeyFile) file = g_key_file_new();
   if (!g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr)) return;
-  const std::pair<const char*, int> kept[] = {${saved.map(([name, i]) => `{"${name}", ${i}}`).join(', ')}};
+  const std::pair<const char*, int> kept[] = {${plain.map(([name, i]) => `{"${name}", ${i}}`).join(', ')}};
   for (const auto& entry : kept) {
     g_autoptr(GError) error = nullptr;
     const gboolean on = g_key_file_get_boolean(file, "values", entry.first, &error);
     if (!error) g_flags[entry.second] = on;
   }
-}
+${chosen.map(([name, i, value]) => `  if (g_autofree gchar* value = g_key_file_get_string(file, "values", "${name}", nullptr); g_strcmp0(value, "${value}") == 0) choose_flag(${i});\n`).join('')}}
 
 void save_flags() {
   g_autofree gchar* path = flags_path();
@@ -799,23 +811,31 @@ void save_flags() {
   g_mkdir_with_parents(folder, 0700);
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
-${saved.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
+${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}${chosen.map(([name, i, value]) => `  if (g_flags[${i}]) g_key_file_set_string(file, "values", "${name}", "${value}");\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
 ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled;
 
-void sync_flags() {
+${choiceTable(ir)}void sync_flags() {
   for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 }
 
 ${stored}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags
   const bool active = gtk_check_button_get_active(box);
-  if (g_flags[GPOINTER_TO_INT(data)] == active) return;  // sync_flags() set it
+${hasChoices(ir) ? `  const int flag = GPOINTER_TO_INT(data);
+  if (g_choice[flag] != 0) {
+    if (!active || g_flags[flag]) return;  // the radio that went off, or sync_flags() set it
+    choose_flag(flag);
+  } else {
+    if (g_flags[flag] == active) return;  // sync_flags() set it
+    g_flags[flag] = active;
+  }
+` : `  if (g_flags[GPOINTER_TO_INT(data)] == active) return;  // sync_flags() set it
   g_flags[GPOINTER_TO_INT(data)] = active;
-  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+`}  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 
 `;

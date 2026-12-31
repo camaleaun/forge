@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { Flag, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
+import { Flag, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
 
@@ -26,7 +26,7 @@ export type BuildInput = {
 
 type Handler = () => void;
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'input', 'group', 'select', 'progress', 'icon'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'progress', 'icon'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -230,7 +230,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const value = props[name];
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox') at(loc, 'checked is only supported on <checkbox>');
-      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'input' && kind !== 'group') at(loc, 'enabled is only supported on <button>, <checkbox>, <input> and <group>');
+      else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group') at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'checked') node.checked = value.id;
       else node.enabledBy = value.id;
@@ -242,6 +242,12 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
     if (kind === 'group' && props.title === undefined) at(loc, '<group> needs a title');
     if (kind === 'checkbox' && props.checked === undefined) at(loc, '<checkbox> needs checked={…}, a state(true) or state(false)');
+    if (kind === 'radio') {
+      const value = props.value;
+      if (!(props.group instanceof Choice)) at(loc, "<radio> needs group={…}, a choice('…')");
+      else if (typeof value !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(value)) at(loc, '<radio> needs value="…", letters, digits, "_", "-" and "."');
+      else node.checked = props.group.flag(value).id;
+    }
     if (kind === 'icon') {
       if (props.src instanceof SvgAsset) node.icon = iconNumber(props.src);
       else at(loc, "<icon> needs src={…}, an imported .svg file (import play from './play.svg')");
@@ -267,7 +273,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else node.select = { language: true };
     } else if (kind === 'progress') {
       node.progress = progressOf(props, vnode.children.length > 0, loc);
-    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox') {
+    } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio') {
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
       const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
@@ -316,7 +322,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     // A group that is off takes everything in it along.
     if (kind === 'group' && node.enabledBy !== undefined) {
       const enable = (child: Node): void => {
-        if (child.kind === 'button' || child.kind === 'checkbox' || child.kind === 'input') {
+        if (child.kind === 'button' || child.kind === 'checkbox' || child.kind === 'radio' || child.kind === 'input') {
           if (child.enabledBy !== undefined) at(child.loc, 'enabled inside a <group> that has enabled is not supported yet');
           child.enabledBy = node.enabledBy;
         }
@@ -405,11 +411,33 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   openFrom(root);
   if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
 
-  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.enabledBy !== undefined || node.children.some(usesFlags);
+  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.children.some(usesFlags);
   if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFlags) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
 
   const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
   if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFields) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
+
+  // Each choice has one <radio> for each of its values in a window, one of them the value it starts with.
+  const shown = new Set<string>();
+  for (const window of [root, ...(setup ? [setup] : []), ...windows.map((other) => other.root)]) {
+    const here = new Set<string>();
+    const collect = (node: Node): void => {
+      if (node.kind === 'radio' && node.checked !== undefined) {
+        const { value } = registeredFlags().find((flag) => flag.id === node.checked)!.choice!;
+        if (here.has(node.checked)) at(node.loc, `two <radio> of the same choice with the value "${value}"`);
+        here.add(node.checked);
+        shown.add(node.checked);
+      }
+      node.children.forEach(collect);
+    };
+    collect(window);
+  }
+  for (const made of registeredChoices()) {
+    const values = [...made.values];
+    if (values.length === 0) continue;
+    for (const [value, flag] of values) if (!shown.has(flag.id) && value !== made.initial) errors.push(`${file}: is(…, "${value}"): no <radio> has that value`);
+    if (!shown.has(made.values.get(made.initial)?.id ?? '')) errors.push(`${file}: choice "${made.save ?? made.id}": no <radio> has the value "${made.initial}" it starts with`);
+  }
 
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];
@@ -460,7 +488,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}) })) } : {}),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}) })) } : {}),
     messages: [],
     handlers,
     commands,
