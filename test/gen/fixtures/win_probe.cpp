@@ -26,6 +26,9 @@
 //   menuflags       the title of the menu bar and the first item: "right" when they read from right to left
 //   isolates        the width of a letter, alone and embedded as the app shows an argument (U+200F U+202A .. U+202C U+200F)
 // win_probe PID setup COMMAND... takes the same commands to the install wizard.
+// win_probe PID admin prints "yes" when that process can act as an administrator, else "no".
+// win_probe 0 limited PROGRAM ARG... runs the program as an administrator runs it before elevating: with a token where
+//   the Administrators group only denies. Prints "pid N", waits for it and ends with its exit code.
 // win_probe PID dialog COMMAND... does the same with the question of the setup (a task dialog):
 //   dump            the title and the text of each button
 //   press ID        presses the button with that id
@@ -34,6 +37,8 @@
 #include <windows.h>
 
 #include <commctrl.h>
+
+#pragma comment(lib, "advapi32.lib")  // the tokens of admin and limited
 
 #include <cstdio>
 #include <cstdlib>
@@ -265,10 +270,48 @@ int drive_dialog(int argc, char** argv) {
   return 0;
 }
 
+int print_admin(DWORD pid) {
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  HANDLE token = nullptr, copy = nullptr;
+  if (!process || !OpenProcessToken(process, TOKEN_DUPLICATE | TOKEN_QUERY, &token) || !DuplicateToken(token, SecurityIdentification, &copy)) return std::printf("error %lu\n", GetLastError()), 1;
+  SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+  PSID administrators = nullptr;
+  BOOL member = FALSE;
+  AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &administrators);
+  CheckTokenMembership(copy, administrators, &member);
+  std::puts(member ? "yes" : "no");
+  return 0;
+}
+
+int run_limited(int argc, wchar_t** argv) {
+  HANDLE token = nullptr, limited = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &token) ||
+      !CreateRestrictedToken(token, LUA_TOKEN, 0, nullptr, 0, nullptr, 0, nullptr, &limited)) {
+    return std::printf("limited: error %lu\n", GetLastError()), 1;
+  }
+  std::wstring command;
+  for (int i = 0; i < argc; ++i) command += std::wstring(i ? L" \"" : L"\"") + argv[i] + L"\"";
+  STARTUPINFOW startup = {};
+  startup.cb = sizeof(startup);
+  startup.dwFlags = STARTF_USESTDHANDLES;
+  startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+  startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+  PROCESS_INFORMATION process = {};
+  if (!CreateProcessAsUserW(limited, argv[0], command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process)) return std::printf("limited: error %lu\n", GetLastError()), 1;
+  std::printf("pid %lu\n", process.dwProcessId);
+  std::fflush(stdout);
+  WaitForSingleObject(process.hProcess, INFINITE);
+  DWORD code = 1;
+  GetExitCodeProcess(process.hProcess, &code);
+  return static_cast<int>(code);
+}
+
 int drive(int argc, char** argv) {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   if (argc < 3) return 2;
   g_pid = static_cast<DWORD>(std::strtoul(argv[1], nullptr, 10));
+  if (std::strcmp(argv[2], "admin") == 0) return print_admin(g_pid);
   const bool dialog = std::strcmp(argv[2], "dialog") == 0;
   const bool setup = std::strcmp(argv[2], "setup") == 0;
   if (dialog) g_class = L"#32770";
@@ -400,6 +443,7 @@ int drive(int argc, char** argv) {
 
 // The arguments as UTF-8, whatever the code page of the machine: texts are compared in it.
 int wmain(int argc, wchar_t** wide) {
+  if (argc > 3 && std::wcscmp(wide[2], L"limited") == 0) return run_limited(argc - 3, wide + 3);
   std::vector<std::string> values;
   std::vector<char*> argv;
   for (int i = 0; i < argc; ++i) values.push_back(utf8(wide[i]));

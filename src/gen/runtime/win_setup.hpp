@@ -1,4 +1,5 @@
-// A Windows app is a single file that installs, updates and removes itself for the current user, without an administrator.
+// A Windows app is a single file that installs, updates and removes itself: for all users, with the permission of an
+// administrator asked at that moment; the app itself never runs elevated.
 #pragma once
 
 #ifdef FORGE_SETUP_SCREENS
@@ -26,9 +27,12 @@ extern const SetupInfo SETUP;  // the generated setup.cpp
 
 // Runs first. True when the launch was about the setup and the program ends with `code`; false to go on as the app.
 //   <name>.exe                        always the app: it is installed, or the user gave it that name
-//   any other name, without arguments a downloaded release file: a wizard to install it, or just open
-//   --forge-install [--quiet]         installs or updates, and opens the app unless quiet
+//   any other name, without arguments a downloaded release file: a wizard to install it, or the question to update it
+//   --forge-install [--quiet]         installs for all users, or updates what is installed, and opens the app unless quiet
+//   --forge-install --current-user    (FORGE_PER_USER_INSTALL) installs for this account only, without an administrator
 //   --forge-uninstall [--quiet]       removes it; quiet asks nothing and keeps the settings
+//   --forge-elevated ...              the step that the program starts as an administrator; it takes no paths
+// Quiet never asks for permission: without an administrator, what needs one fails and says why.
 bool run_setup(int argc, char** argv, int& code);
 
 }  // namespace forge_app

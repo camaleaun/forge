@@ -3,7 +3,6 @@
 #include <windows.h>
 
 #include <commctrl.h>
-#include <shlobj.h>
 #include <uxtheme.h>
 #include <vssym32.h>
 
@@ -30,29 +29,51 @@ namespace {
 namespace theme = forge::win::theme;
 
 enum class Page { Language, Welcome, Location };
-enum Id { kNext = IDOK, kCancel = IDCANCEL, kBack = 100, kOpen, kBrowse, kLanguages, kFolder, kStartMenu, kDesktop, kHeader, kOther };
-constexpr UINT kRebuild = WM_APP;
+enum Id { kNext = IDOK, kCancel = IDCANCEL, kBack = 100, kRun, kOnlyMe, kLanguages, kFolder, kStartMenu, kDesktop, kHeader, kNote, kOther };
+constexpr UINT kRebuild = WM_APP, kElevate = WM_APP + 1;
 constexpr int kBand = 68;  // the white band at the top
 
 // {} is the app, {new} its version.
 struct Texts {
-  const wchar_t *language, *choose_language, *ok, *cancel, *back, *next, *install, *just_open;
-  const wchar_t *welcome, *welcome_note;
-  const wchar_t *location, *location_note, *location_group, *location_label, *browse, *start_menu, *desktop;
+  const wchar_t *language, *choose_language, *ok, *cancel, *back, *next, *install, *run;
+  const wchar_t *welcome, *welcome_note, *standard_note;
+  const wchar_t *location, *location_note, *location_group, *location_label, *start_menu, *desktop;
+  const wchar_t* refused;
+#ifdef FORGE_PER_USER_INSTALL
+  const wchar_t *only_me, *only_me_note;
+#endif
 };
 constexpr Texts kEnglish = {
-    L"Choose the language", L"Please choose your language", L"OK", L"Cancel", L"&Back", L"&Next", L"&Install", L"Just &open",
+    L"Choose the language", L"Please choose your language", L"OK", L"Cancel", L"&Back", L"&Next", L"&Install", L"Run &without installing",
     L"Welcome to the {} setup",
-    L"This wizard installs {} on this computer, only for you. It does not need an administrator.\n\nVersion: {new}\n\nClick Next to continue, or Just open to use {} without installing it.",
-    L"Choose the install location", L"Where {} is installed and which shortcuts it gets", L"Program location", L"Install {} in:", L"B&rowse...",
+    L"This wizard installs {} on this computer, for all users.\n\nVersion: {new}\n\nClick Next to continue.",
+#ifdef FORGE_STANDARD_RUN_ONLY
+    L"Only an administrator can install {}. You can use it without installing.\n\nVersion: {new}",
+#else
+    L"This wizard installs {} on this computer, for all users, which needs the password of an administrator. You can also use {} without installing it.\n\nVersion: {new}\n\nClick Next to continue.",
+#endif
+    L"Ready to install", L"Where {} is installed and which shortcuts it gets", L"Program location", L"{} is installed in:",
     L"Create a &Start menu entry", L"Create a &desktop icon",
+    L"Nothing was installed. Installing needs an administrator.",
+#ifdef FORGE_PER_USER_INSTALL
+    L"Install only for &me", L"Only for me: ",
+#endif
 };
 constexpr Texts kPortuguese = {
-    L"Escolha o idioma", L"Por favor, escolha o seu idioma", L"OK", L"Cancelar", L"&Voltar", L"&Avançar", L"&Instalar", L"Só a&brir",
+    L"Escolha o idioma", L"Por favor, escolha o seu idioma", L"OK", L"Cancelar", L"&Voltar", L"&Avançar", L"&Instalar", L"&Executar sem instalar",
     L"Bem-vindo à instalação do {}",
-    L"Este assistente instala o {} neste computador, só para você. Não precisa de administrador.\n\nVersão: {new}\n\nClique em Avançar para continuar, ou em Só abrir para usar o {} sem instalar.",
-    L"Escolha o local da instalação", L"Onde o {} fica instalado e quais atalhos ele ganha", L"Local do programa", L"Instalar o {} em:", L"P&rocurar...",
+    L"Este assistente instala o {} neste computador, para todos os usuários.\n\nVersão: {new}\n\nClique em Avançar para continuar.",
+#ifdef FORGE_STANDARD_RUN_ONLY
+    L"Só um administrador pode instalar o {}. Você pode usá-lo sem instalar.\n\nVersão: {new}",
+#else
+    L"Este assistente instala o {} neste computador, para todos os usuários, o que pede a senha de um administrador. Você também pode usar o {} sem instalar.\n\nVersão: {new}\n\nClique em Avançar para continuar.",
+#endif
+    L"Pronto para instalar", L"Onde o {} fica instalado e quais atalhos ele ganha", L"Local do programa", L"O {} é instalado em:",
     L"Criar um atalho no menu &Iniciar", L"Criar um ícone na área de &trabalho",
+    L"Nada foi instalado. Instalar precisa de um administrador.",
+#ifdef FORGE_PER_USER_INSTALL
+    L"Instalar só para &mim", L"Só para mim: ",
+#endif
 };
 
 // One window whose controls are made again for each page. Positions are in pixels at 96 DPI.
@@ -94,6 +115,15 @@ class Window {
  private:
   // Without WS_CLIPCHILDREN: a group box draws only its frame, and the window has to erase what is behind it.
   static constexpr DWORD kStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+
+  // Somebody who is not an administrator, in an app that offers them no installation.
+  bool run_only() const {
+#ifdef FORGE_STANDARD_RUN_ONLY
+    return wizard_.standard_user;
+#else
+    return false;
+#endif
+  }
 
   int px(int value) const { return MulDiv(value, static_cast<int>(dpi_), 96); }
   const Texts& texts() const { return _wcsnicmp(wizard_.language.c_str(), L"pt", 2) == 0 ? kPortuguese : kEnglish; }
@@ -156,10 +186,7 @@ class Window {
 
   // What the controls of the page say goes to the answers before they are destroyed.
   void collect() {
-    if (page_ != Page::Location || !GetDlgItem(window_, kFolder)) return;
-    std::wstring folder(static_cast<std::size_t>(GetWindowTextLengthW(GetDlgItem(window_, kFolder))) + 1, L'\0');
-    folder.resize(static_cast<std::size_t>(GetDlgItemTextW(window_, kFolder, folder.data(), static_cast<int>(folder.size()))));
-    wizard_.folder = folder;
+    if (page_ != Page::Location || !GetDlgItem(window_, kStartMenu)) return;
     wizard_.start_menu = IsDlgButtonChecked(window_, kStartMenu) == BST_CHECKED;
     wizard_.desktop = IsDlgButtonChecked(window_, kDesktop) == BST_CHECKED;
   }
@@ -215,7 +242,7 @@ class Window {
       const LRESULT index = SendMessageW(list, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(title.c_str()));
       if (tag == wizard_.language) SendMessageW(list, CB_SETCURSEL, static_cast<WPARAM>(index), 0);
     }
-    button(kOpen, 9, 113, 100, t.just_open);
+    if (wizard_.standard_user) button(kRun, 9, 113, 180, t.run);
     button(kNext, 215, 113, 88, t.ok);
     button(kCancel, 312, 113, 88, t.cancel);
   }
@@ -224,13 +251,12 @@ class Window {
     const bool welcome = page_ == Page::Welcome;
     label(12, 11, 490, 19, welcome ? t.welcome : t.location, kHeader, true);
     if (welcome) {
-      label(14, 86, 553, 248, t.welcome_note);
+      label(14, 86, 553, 248, wizard_.standard_user ? t.standard_note : t.welcome_note);
     } else {
       label(18, 32, 490, 30, t.location_note, kHeader);
       label(44, 112, 441, 20, t.location_label);
-      add(L"EDIT", kFolder, 44, 146, 376, 23, L"", WS_TABSTOP | ES_AUTOHSCROLL);
+      add(L"EDIT", kFolder, 44, 146, 488, 23, L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_READONLY);
       SetDlgItemTextW(window_, kFolder, wizard_.folder.c_str());
-      add(L"BUTTON", kBrowse, 436, 144, 96, 28, t.browse, WS_TABSTOP | BS_PUSHBUTTON);
       // The dark look of a group box has black text and a white frame: its title is a text, and paint() draws the frame.
       if (theme::dark()) text_on_frame(36, 88, t.location_group);
       else add(L"BUTTON", kOther, 26, 88, 523, 98, t.location_group, BS_GROUPBOX);
@@ -238,10 +264,47 @@ class Window {
       check(kDesktop, 234, t.desktop, wizard_.desktop);
     }
     if (!theme::dark()) add(L"STATIC", kOther, 0, 344, 581, 2, L"", SS_ETCHEDHORZ);  // in dark, paint() draws a line
-    if (welcome) button(kOpen, 14, 362, 100, t.just_open);
-    if (!welcome || !wizard_.languages.empty()) button(kBack, 291, 362, 88, t.back);
-    button(kNext, 378, 362, 88, welcome ? t.next : t.install);
-    button(kCancel, 480, 362, 88, t.cancel);
+    const bool me = !welcome && offers_only_me();
+    if (run_only()) {
+      button(kNext, 290, 362, 178, t.run);  // the default button: Enter runs it
+    } else if (wizard_.standard_user) {
+      button(kRun, me ? 12 : 14, 362, me ? 150 : 180, t.run);
+    }
+#ifdef FORGE_PER_USER_INSTALL
+    if (me) button(kOnlyMe, 166, 362, 142, t.only_me);
+#endif
+    if (!welcome || !wizard_.languages.empty()) button(kBack, me ? 312 : run_only() ? 196 : 291, 362, 80, t.back);
+    if (!run_only()) button(kNext, me ? 396 : 378, 362, me ? 84 : 88, welcome ? t.next : t.install);
+    button(kCancel, me ? 484 : 480, 362, me ? 86 : 88, t.cancel);
+    if (!welcome) {
+      // Installing asks for an administrator: the button has the shield of Windows.
+      Button_SetElevationRequiredState(GetDlgItem(window_, kNext), TRUE);
+#ifdef FORGE_PER_USER_INSTALL
+      if (me) label(14, 260, 553, 32, (t.only_me_note + wizard_.own_folder).c_str(), kOther);
+#endif
+      if (refused_) label(14, 296, 553, 48, wizard_.refusal.empty() ? t.refused : wizard_.refusal.c_str(), kNote, true);
+    }
+  }
+
+  bool offers_only_me() const {
+#ifdef FORGE_PER_USER_INSTALL
+    return wizard_.standard_user;
+#else
+    return false;
+#endif
+  }
+
+  // Asks for the administrator and installs, with the window there: without one, it stays.
+  void elevate() {
+    collect();
+    EnableWindow(window_, FALSE);
+    const bool done = wizard_.install(wizard_, window_);
+    EnableWindow(window_, TRUE);
+    SetForegroundWindow(window_);
+    elevating_ = false;
+    if (done) return finish(Wizard::Answer::Install);
+    refused_ = true;
+    show_page(Page::Location);
   }
 
   void finish(Wizard::Answer answer) {
@@ -252,45 +315,23 @@ class Window {
   }
 
   void next() {
+    if (run_only() && page_ == Page::Welcome) return finish(Wizard::Answer::Run);
     if (page_ == Page::Language) return show_page(Page::Welcome);
     if (page_ == Page::Welcome) return show_page(Page::Location);
-    collect();
-    std::wstring& folder = wizard_.folder;
-    while (folder.size() > 3 && (folder.back() == L'\\' || folder.back() == L' ')) folder.pop_back();
-    const bool full = folder.size() > 3 && ((folder[1] == L':' && folder[2] == L'\\') || folder.compare(0, 2, L"\\\\") == 0);
-    if (full) return finish(Wizard::Answer::Install);
-    MessageBeep(MB_ICONWARNING);
-    SetFocus(GetDlgItem(window_, kFolder));
-  }
-
-  void browse() {
-    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
-    IFileOpenDialog* dialog = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
-      dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
-      IShellItem* item = nullptr;
-      PWSTR path = nullptr;
-      if (SUCCEEDED(dialog->Show(window_)) && SUCCEEDED(dialog->GetResult(&item))) {
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-          std::wstring folder = path;
-          CoTaskMemFree(path);
-          if (folder.back() != L'\\') folder += L'\\';
-          SetDlgItemTextW(window_, kFolder, (folder + wizard_.folder_name).c_str());
-        }
-        item->Release();
-      }
-      dialog->Release();
-    }
-    if (com) CoUninitialize();
+    if (elevating_) return;
+    elevating_ = true;
+    PostMessageW(window_, kElevate, 0, 0);  // later: not while the click is handled
   }
 
   void command(int id, int event) {
     switch (id) {
       case kNext: return next();
       case kCancel: return finish(Wizard::Answer::Cancel);
-      case kOpen: return finish(Wizard::Answer::JustOpen);
+      case kRun: return finish(Wizard::Answer::Run);
+#ifdef FORGE_PER_USER_INSTALL
+      case kOnlyMe: return finish(Wizard::Answer::InstallForMe);
+#endif
       case kBack: return show_page(page_ == Page::Location ? Page::Welcome : Page::Language);
-      case kBrowse: return browse();
       case kLanguages:
         if (event != CBN_SELCHANGE) return;
         wizard_.language = wizard_.languages[static_cast<std::size_t>(SendDlgItemMessageW(window_, kLanguages, CB_GETCURSEL, 0, 0))].first;
@@ -404,6 +445,7 @@ class Window {
           if (LOWORD(wparam) == WA_INACTIVE) self->focus_ = GetFocus();
           else SetFocus(IsWindow(self->focus_) ? self->focus_ : GetDlgItem(window, kNext));
           return 0;
+        case kElevate: self->elevate(); return 0;
         case kRebuild:
           self->show_page(self->page_);
           if (self->page_ == Page::Language) SetFocus(GetDlgItem(window, kLanguages));
@@ -418,6 +460,8 @@ class Window {
   Page page_;
   Wizard::Answer answer_ = Wizard::Answer::Cancel;
   bool done_ = false;
+  bool elevating_ = false;
+  bool refused_ = false;  // an installation that did not happen: the page says why
   HWND window_ = nullptr;
   HWND focus_ = nullptr;
   UINT dpi_ = 96;
