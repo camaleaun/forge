@@ -1,0 +1,64 @@
+// The tray icon on macOS: an NSStatusItem. A click brings the window back, a right click or Control with a click opens
+// the menu. Include it once, in the file of the app's window.
+#pragma once
+#import <Cocoa/Cocoa.h>
+
+@interface ForgeTray : NSObject
+@property(strong) NSStatusItem* item;
+@property(strong) NSMenu* menu;
+@property(strong) NSWindow* window;
+@property(copy) BOOL (^keeps)(void);  // whether closing the window hides it
+- (void)show;
+- (void)click:(NSStatusBarButton*)button;
+@end
+
+@implementation ForgeTray
+- (void)show {
+  [NSApp unhide:nil];
+  if ([self.window isMiniaturized]) [self.window deminiaturize:nil];
+  [self.window makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)click:(NSStatusBarButton*)button {
+  NSEvent* event = [NSApp currentEvent];
+  if ([event type] == NSEventTypeRightMouseUp || ([event modifierFlags] & NSEventModifierFlagControl)) {
+    [self.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight([button bounds]) + 4) inView:button];
+  } else {
+    [self show];
+  }
+}
+@end
+
+namespace forge_tray {
+
+inline ForgeTray* g_tray = nil;
+
+inline void add(NSWindow* window, NSMenu* menu, NSString* title, BOOL (^keeps)(void)) {
+  g_tray = [[ForgeTray alloc] init];
+  g_tray.window = window;
+  g_tray.menu = menu;
+  g_tray.keeps = keeps;
+  g_tray.item = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+  NSImage* icon = [[NSApp applicationIconImage] copy];
+  [icon setSize:NSMakeSize(18, 18)];
+  NSStatusBarButton* button = [g_tray.item button];
+  [button setImage:icon];
+  [button setToolTip:title];
+  [button setAccessibilityLabel:title];
+  [button setTarget:g_tray];
+  [button setAction:@selector(click:)];
+  [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+}
+
+inline void show() { [g_tray show]; }
+inline BOOL keeps() { return g_tray.keeps && g_tray.keeps(); }
+
+// windowShouldClose: the app's window hides instead, while closing keeps the app in the tray.
+inline BOOL close(NSWindow* sender) {
+  if (sender != g_tray.window || !keeps()) return YES;
+  [sender orderOut:nil];
+  return NO;
+}
+
+}  // namespace forge_tray

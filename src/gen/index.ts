@@ -125,6 +125,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
   ]);
+  if (hasTray(ir)) files.set('tray_macos.hpp', readFileSync(join(RUNTIME_DIR, 'tray_macos.hpp'), 'utf8'));
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.mm', generateMacosUi(screensOf(ir), i18n && { ...i18n, menu: false }, options.appId ?? appIdFor(ir.app, 'macos')));
   for (const { name, root } of ir.windows ?? []) {

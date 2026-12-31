@@ -1,3 +1,4 @@
+import { withMacTray } from './macos-tray.ts';
 import { hasNumbers, numberTables } from './numbers.ts';
 import { choiceNumber, choiceNumbers, choiceTable, hasChoices, shows, tableFlags } from './choices.ts';
 import type { Ir, Node, Shortcut } from '../ir/types.ts';
@@ -546,6 +547,7 @@ class Emitter {
     let action = 'nil';
     let tag = flag;
     if (flag !== undefined) action = `@selector(${item.radio ? `choose${choiceNumber(this.ir, flag)}` : 'mark'}:)`;
+    else if (item.role === 'show') action = '@selector(showMain:)';
     else if (item.handler !== undefined) {
       action = '@selector(invoke:)';
       tag = this.buttonHandlers.push(item.handler) - 1;
@@ -554,7 +556,7 @@ class Emitter {
     out.push(`NSMenuItem* ${v} = [${menu} addItemWithTitle:@"" action:${action} keyEquivalent:${key}];`);
     this.title('MenuItem', v, item.text, out);
     if (item.shortcut) out.push(`[${v} setKeyEquivalentModifierMask:${modifiers(item.shortcut)}];`);
-    if (action !== 'nil') out.push(`[${v} setTag:${tag}];`, `[${v} setTarget:target];`);
+    if (action !== 'nil') out.push(...(tag === undefined ? [] : [`[${v} setTag:${tag}];`]), `[${v} setTarget:target];`);
     if (flag !== undefined) {
       if (item.radio) out.push(`[${v} setOnStateImage:forge_dot()];`);
       out.push(`g_marks.push_back({${v}, ${flag}});`);
@@ -631,6 +633,16 @@ class Emitter {
     this.mirror(`forge_rtl::menu(${menu}, rtl);`);
     if (!this.menuKey) this.emit(...MENU_KEY.split('\n'));
     this.menuKey = true;
+  }
+
+  // <tray>: the status item of the window, with a menu of its own.
+  tray(tray: NonNullable<LayoutNode['tray']>): void {
+    const out = ['NSMenu* trayMenu = [[NSMenu alloc] init];', '[trayMenu setAutoenablesItems:NO];'];
+    this.entries(tray.entries, 'trayMenu', out);
+    const { closeToTray } = tray;
+    const keeps = closeToTray === undefined ? 'NO' : closeToTray === true ? 'YES' : `g_flags[${flagIndex(this.ir, closeToTray)}]`;
+    this.emit(...out, `forge_tray::add(window, trayMenu, ${objcString(this.ir.app.displayName ?? this.ir.app.name)}, ^BOOL { return ${keeps}; });`);
+    this.mirror('forge_rtl::menu(trayMenu, rtl);');
   }
 
   emit(...lines: string[]): void {
@@ -1486,6 +1498,7 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   if (stepIds(ir).length === 0 && [...emitter.classes.keys()].some((name) => /^Forge(Clip|Table)_/.test(name))) {
     emitter.emit(`[[[content widthAnchor] constraintGreaterThanOrEqualToConstant:${width}] setActive:YES];`, `[[[content heightAnchor] constraintGreaterThanOrEqualToConstant:${height}] setActive:YES];`);
   }
+  if (layout.tray) emitter.tray(layout.tray);
   const cases = emitter.buttonHandlers
     .map((handler, tag) => {
       const does = handler === undefined ? emitter.chooses.get(tag) : `action_${handler}(g_surface);`;
@@ -1512,7 +1525,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
   const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
   const windowed = endingWithMain(withWindowMembers(window, ir, 'macos'), ir, 'macos');
-  return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : windowed;
+  const trayed = layout.tray ? withMacTray(windowed) : windowed;
+  return ir.icons ? trayed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_macos.hpp"\n') : trayed;
 }
 
 // @media variants: a block with the code that applies them runs at start and whenever the window is resized.
