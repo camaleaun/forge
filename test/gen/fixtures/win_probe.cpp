@@ -241,6 +241,85 @@ void pixel(int x, int y) {
   std::printf("%02x%02x%02x\n", GetRValue(color), GetGValue(color), GetBValue(color));
 }
 
+// The Nth visible list view (<table>), from 0.
+HWND list_at(int index) {
+  for (const HWND child : controls()) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    if (lstrcmpiA(type, WC_LISTVIEWA) == 0 && IsWindowVisible(child) && index-- == 0) return child;
+  }
+  return nullptr;
+}
+void print_list(int index) {
+  const HWND list = list_at(index);
+  if (!list) return static_cast<void>(std::puts("no list"));
+  std::printf("list %d %d\n", static_cast<int>(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), static_cast<int>(SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED)));
+}
+// A press on row `row` of it (past the last one: on no row), with the left or the right button.
+void press_row(int index, int row, bool right) {
+  const HWND list = list_at(index), header = reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0));
+  RECT top = {};
+  if (header && IsWindowVisible(header)) GetWindowRect(header, &top);
+  const auto tall = [list](int rows) { return static_cast<int>(HIWORD(SendMessageW(list, LVM_APPROXIMATEVIEWRECT, static_cast<WPARAM>(rows), MAKELPARAM(-1, -1)))); };
+  const int height = tall(2) - tall(1);
+  const LPARAM at = MAKELPARAM(height, top.bottom - top.top + height * row + height / 2);
+  PostMessageW(list, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, right ? MK_RBUTTON : MK_LBUTTON, at);
+  PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
+  Sleep(300);
+  // A right press opens the menu of the table: its items are said, and it is closed again.
+  if (!right) return;
+  HWND popup = FindWindowW(L"#32768", nullptr);
+  for (int left = 3000; left > 0 && !popup; left -= 20) Sleep(20), popup = FindWindowW(L"#32768", nullptr);  // a slow runner
+  if (!popup) return static_cast<void>(std::puts("no menu"));
+  const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
+  for (int i = 0; i < GetMenuItemCount(menu); ++i) {
+    const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
+    std::printf("item %s%s\n", state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
+  }
+  PostMessageW(g_window, WM_KEYDOWN, VK_ESCAPE, 1), Sleep(150);
+}
+
+// The system dialog the program has open: `text` goes into its field, then it is accepted or left.
+void answer_dialog(const char* text, int button) {
+  static HWND found;
+  found = nullptr;
+  for (int left = 10000; left > 0 && !found; left -= 50) {
+    Sleep(50);
+    EnumWindows([](HWND window, LPARAM) -> BOOL {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(window, &pid);
+      char type[16] = "";
+      GetClassNameA(window, type, 16);
+      if (pid != g_pid || !IsWindowVisible(window) || lstrcmpA(type, "#32770") != 0) return TRUE;
+      found = window;
+      return FALSE;
+    }, 0);
+  }
+  if (!found) return static_cast<void>(std::puts("no dialog"));
+  Sleep(1000);  // it fills itself after it shows
+  if (*text) {
+    static HWND field;
+    field = nullptr;
+    EnumChildWindows(found, [](HWND child, LPARAM) -> BOOL {
+      char type[16] = "";
+      GetClassNameA(child, type, 16);
+      if (lstrcmpiA(type, "Edit") != 0 || !IsWindowVisible(child)) return TRUE;
+      field = child;
+      return FALSE;
+    }, 0);
+    SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+  }
+  PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
+  for (int left = 10000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  std::puts(IsWindow(found) && IsWindowVisible(found) ? "dialog open" : "dialog closed");
+}
+
+// Presses a button without waiting for what it does, which may be a dialog.
+void push(const std::string& text) {
+  for (const HWND child : controls())
+    if (text_of(child) == text) PostMessageW(child, BM_CLICK, 0, 0);
+}
+
 void shot(const char* file) {
   RECT r;
   GetWindowRect(g_window, &r);
@@ -528,6 +607,13 @@ int drive(int argc, char** argv) {
     } else if (command == "context") {
       const int x = std::atoi(argv[++i]), y = std::atoi(argv[++i]);
       context(x, y, std::atoi(argv[++i]));
+    } else if (command == "push") push(argv[++i]);
+    else if (command == "accept") answer_dialog(argv[++i], IDOK);
+    else if (command == "leave") answer_dialog("", IDCANCEL);
+    else if (command == "list") print_list(std::atoi(argv[++i]));
+    else if (command == "row" || command == "rightrow") {
+      const int index = std::atoi(argv[++i]);
+      press_row(index, std::atoi(argv[++i]), command == "rightrow");
     } else if (command == "wheel") wheel(std::atoi(argv[++i]));
     else if (command == "directions") directions();
     else if (command == "menuflags") menu_flags();

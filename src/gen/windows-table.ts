@@ -4,7 +4,7 @@ import type { LayoutNode, Padding } from './layout.ts';
 import { isWrapLeaf, wrapsInside } from './windows-layout.ts';
 import type { Context, Widget } from './windows-layout.ts';
 
-const KINDS = ['kBox', 'kGroup', 'kText', 'kButton', 'kIconButton', 'kRow', 'kToggle', 'kSelect', 'kProgress', 'kIcon', 'kInput'] as const;
+const KINDS = ['kBox', 'kGroup', 'kText', 'kButton', 'kIconButton', 'kRow', 'kToggle', 'kSelect', 'kProgress', 'kIcon', 'kInput', 'kTable'] as const;
 type Kind = (typeof KINDS)[number];
 const ALIGN = ['start', 'center', 'end', 'stretch'];
 const JUSTIFY = ['start', 'center', 'end', 'space-between'];
@@ -20,6 +20,7 @@ function kindOf(widget: Widget): Kind {
   if (node.kind === 'progress') return 'kProgress';
   if (node.kind === 'icon') return 'kIcon';
   if (node.kind === 'input') return 'kInput';
+  if (node.kind === 'table') return 'kTable';
   return widget.frame ? 'kGroup' : 'kBox';
 }
 

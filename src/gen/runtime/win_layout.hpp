@@ -6,7 +6,7 @@
 
 namespace forge::win::nodes {
 
-enum Kind : unsigned char { kBox, kGroup, kText, kButton, kIconButton, kRow, kToggle, kSelect, kProgress, kIcon, kInput };
+enum Kind : unsigned char { kBox, kGroup, kText, kButton, kIconButton, kRow, kToggle, kSelect, kProgress, kIcon, kInput, kTable };
 enum : unsigned char {
   kHorizontal = 1,  // a box that is a row
   kGrow = 2,        // takes a share of the free space
@@ -130,6 +130,7 @@ FORGE_ONCE SIZE content_size(const Window& window, int i) {
     }
     case kProgress: return {scale(150), scale(15)};
     case kIcon: return {scale(24), scale(24)};
+    case kTable: return {scale(240), scale(120)};  // it scrolls itself: its rows never size it
     case kInput:  // `gap` is its number of lines, of a field of several
       return {scale(150), node.gap ? measure_text(window.h[node.control], window.fonts[node.font], L" ", DT_NOPREFIX).cy * node.gap + scale(8) : scale(23)};
     default: break;

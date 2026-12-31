@@ -3,7 +3,7 @@
 // decides is a constant here, and only what an @media rule or the direction of the window changes stays in the program.
 import type { MediaQuery } from '../ir/types.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
-import { effective, queryCondition, varies } from './layout.ts';
+import { effective, queryCondition, TABLE_HEIGHT, TABLE_WIDTH, varies } from './layout.ts';
 import type { LayoutNode } from './layout.ts';
 
 export type Widget = {
@@ -205,6 +205,7 @@ export class Layout {
       return { w: () => 'S(150)', h: () => `${line()}.cy * ${node.lines} + S(8)` };
     }
     if (node.kind === 'input') return { w: () => 'S(150)', h: () => 'S(23)' };
+    if (node.kind === 'table') return { w: () => `S(${TABLE_WIDTH})`, h: () => `S(${TABLE_HEIGHT})` };
     const inside = this.boxContent(scope, widget);
     // A view that scrolls takes the height its parent gives, not that of its content; its bar takes room beside it.
     if (node.scroll) return { w: () => `${inside.w()} + S(17)`, h: () => '0' };
