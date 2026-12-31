@@ -14,6 +14,7 @@ import { withBuiltinMessages } from '../i18n/builtin.ts';
 import type { Ir } from '../ir/types.ts';
 import { appIdFor } from '../project/app-id.ts';
 import { opensHeader } from './opens.ts';
+import { checkPieces } from './pieces.ts';
 import { generateActionsCpp } from './actions-cpp.ts';
 import { generateAppHeader } from './app-header.ts';
 import { generateCliRouter } from './cli-router.ts';
@@ -101,6 +102,7 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   // forge's own help texts become messages in i18n mode so the packs can translate them.
   let ir = i18nMode ? withBuiltinMessages(source) : source;
   if (!TARGETS.includes(target)) throw new Error(`unsupported target "${target}" (supported: ${TARGETS.join(', ')})`);
+  checkPieces(ir, target);
   if (ir.app.icon && options.iconSvg === undefined) throw new Error('the app has an icon but no icon.svg source was given');
   const i18n = hasPacks(options.i18n) ? options.i18n : undefined;
   // Shortcut letters: the loader reads them in the translations; without packs the English texts lose them here.
