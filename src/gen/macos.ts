@@ -59,6 +59,153 @@ const LINK_BOX = `@interface ForgeLink : NSButton
 }
 @end
 `;
+// A <radio row> is still a radio (its group, what a screen reader says); only its drawing changes: flat, without a
+// circle, filled while picked. The arrows move among the rows of its choice. Each file of the program names its own.
+const rowClasses = (name: string): string => {
+  const [row, count] = [`ForgeRow_${name}`, `ForgeCount_${name}`];
+  return `// The count of a row: a label that the row draws over, and measures again when its text changes.
+@interface ${count} : NSTextField
+@end
+@implementation ${count}
+- (void)setStringValue:(NSString*)value {
+  [super setStringValue:value];
+  [(NSButton*)[self superview] setTitle:[(NSButton*)[self superview] title]];  // measured and said again
+}
+- (NSView*)hitTest:(NSPoint)point {
+  return nil;  // a click on it is a click on the row
+}
+@end
+
+@interface ${row} : NSButton
+@property(nonatomic, copy) NSImage* (^icon)(NSColor* color);
+@property(nonatomic, strong) NSTextField* count;
+@property(nonatomic, strong) NSColor* ink;
+@property(nonatomic) int order;  // where it is in the source, for the arrows
+@end
+@implementation ${row}
+- (BOOL)wantsUpdateLayer {
+  return NO;
+}
+- (NSEdgeInsets)alignmentRectInsets {
+  return NSEdgeInsetsMake(0, 0, 0, 0);
+}
+- (void)setTitle:(NSString*)title {
+  [super setTitle:title];
+  [self invalidateIntrinsicContentSize];
+  [self setNeedsLayout:YES];
+  [self setNeedsDisplay:YES];
+  [self sayCount];
+}
+// A screen reader says the count with the title.
+- (void)sayCount {
+  [[self cell] setAccessibilityTitle:[[_count stringValue] length] == 0 ? [self title] : [NSString stringWithFormat:@"%@, %@", [self title], [_count stringValue]]];
+}
+- (void)setState:(NSControlStateValue)state {
+  [super setState:state];
+  [self setNeedsDisplay:YES];
+}
+- (void)setEnabled:(BOOL)enabled {
+  [super setEnabled:enabled];
+  [_count setAlphaValue:enabled ? 1 : 0.5];
+  [self setNeedsDisplay:YES];
+}
+- (void)setCount:(NSTextField*)count {
+  _count = count;
+  [count setTranslatesAutoresizingMaskIntoConstraints:YES];
+  [self addSubview:count];
+  [self sayCount];
+}
+- (CGFloat)countWidth {
+  return [[_count stringValue] length] == 0 ? 0 : ceil([[_count cell] cellSize].width);
+}
+- (NSSize)intrinsicContentSize {
+  const NSSize text = [[self title] sizeWithAttributes:@{NSFontAttributeName : [self font]}];
+  const CGFloat counted = [self countWidth];
+  return NSMakeSize(8 + (_icon ? 22 : 0) + ceil(text.width) + (counted > 0 ? 6 + counted : 0) + 8, MAX(ceil(text.height), 16) + 8);
+}
+- (void)layout {
+  [super layout];
+  const NSSize size = [[_count cell] cellSize];
+  const BOOL rtl = [self userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+  [_count setFrame:NSMakeRect(rtl ? 8 : NSWidth([self bounds]) - 8 - ceil(size.width), floor((NSHeight([self bounds]) - size.height) / 2), ceil(size.width), size.height)];
+}
+- (void)setFrameSize:(NSSize)size {
+  [super setFrameSize:size];
+  [self setNeedsLayout:YES];
+}
+- (void)drawRect:(NSRect)dirty {
+  const NSRect bounds = [self bounds];
+  if ([self state] == NSControlStateValueOn) {
+    [[NSColor separatorColor] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:bounds xRadius:4 yRadius:4] fill];
+  }
+  const BOOL rtl = [self userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+  const CGFloat alpha = [self isEnabled] ? 1 : 0.5;
+  NSColor* ink = _ink ?: [NSColor labelColor];
+  CGFloat start = 8;
+  CGContextSaveGState([[NSGraphicsContext currentContext] CGContext]);
+  CGContextSetAlpha([[NSGraphicsContext currentContext] CGContext], alpha);
+  if (_icon) {
+    [_icon(ink) drawInRect:NSMakeRect(rtl ? NSWidth(bounds) - start - 16 : start, floor((NSHeight(bounds) - 16) / 2), 16, 16)
+                  fromRect:NSZeroRect
+                 operation:NSCompositingOperationSourceOver
+                  fraction:alpha
+            respectFlipped:YES
+                     hints:nil];
+    start += 22;
+  }
+  NSMutableParagraphStyle* style = [[NSMutableParagraphStyle alloc] init];
+  [style setLineBreakMode:NSLineBreakByTruncatingTail];
+  [style setBaseWritingDirection:rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight];
+  NSDictionary* attributes = @{NSFontAttributeName : [self font], NSForegroundColorAttributeName : ink, NSParagraphStyleAttributeName : style};
+  const CGFloat height = ceil([[self title] sizeWithAttributes:attributes].height);
+  const CGFloat counted = [self countWidth];
+  const CGFloat width = MAX(NSWidth(bounds) - start - 8 - (counted > 0 ? 6 + counted : 0), 0);
+  [[self title] drawInRect:NSMakeRect(rtl ? NSWidth(bounds) - start - width : start, floor((NSHeight(bounds) - height) / 2), width, height) withAttributes:attributes];
+  CGContextRestoreGState([[NSGraphicsContext currentContext] CGContext]);
+}
+// The whole row takes the click: AppKit takes it only on the title of a radio.
+- (void)mouseDown:(NSEvent*)event {
+  if (![self isEnabled]) return;
+  NSEvent* next = event;
+  while ([next type] != NSEventTypeLeftMouseUp) next = [[self window] nextEventMatchingMask:NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged];
+  if (NSPointInRect([self convertPoint:[next locationInWindow] fromView:nil], [self bounds])) [self performClick:nil];
+}
+- (NSRect)focusRingMaskBounds {
+  return [self bounds];
+}
+- (void)drawFocusRingMask {
+  [[NSBezierPath bezierPathWithRoundedRect:[self bounds] xRadius:4 yRadius:4] fill];
+}
+// The rows of this choice that can be picked now.
+- (void)collectRows:(NSView*)view into:(NSMutableArray<${row}*>*)rows {
+  if ([view isKindOfClass:[${row} class]] && [(${row}*)view action] == [self action] && [(${row}*)view isEnabled] && ![view isHiddenOrHasHiddenAncestor]) [rows addObject:(${row}*)view];
+  for (NSView* child in [view subviews]) [self collectRows:child into:rows];
+}
+- (void)keyDown:(NSEvent*)event {
+  const BOOL rtl = [self userInterfaceLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft;
+  NSString* typed = [event charactersIgnoringModifiers];
+  const unichar key = [typed length] > 0 ? [typed characterAtIndex:0] : 0;
+  NSInteger step = 0;
+  if (key == NSUpArrowFunctionKey || key == (rtl ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey)) step = -1;
+  if (key == NSDownArrowFunctionKey || key == (rtl ? NSLeftArrowFunctionKey : NSRightArrowFunctionKey)) step = 1;
+  NSMutableArray<${row}*>* rows = [NSMutableArray array];
+  if (step != 0) [self collectRows:[[self window] contentView] into:rows];
+  [rows sortUsingComparator:^NSComparisonResult(${row}* a, ${row}* b) {
+    return a.order < b.order ? NSOrderedAscending : NSOrderedDescending;
+  }];
+  const NSUInteger at = [rows indexOfObjectIdenticalTo:self];
+  if (at == NSNotFound) {
+    [super keyDown:event];
+    return;
+  }
+  ${row}* next = rows[(at + rows.count + step) % rows.count];
+  [[self window] makeFirstResponder:next];
+  [next performClick:nil];
+}
+@end
+`;
+};
 const systemBackground = (node: LayoutNode): boolean => isSystem(node.paint.background) || (node.variants ?? []).some((variant) => isSystem(variant.set.background));
 
 function colorExpr(hex: string): string {
@@ -115,9 +262,11 @@ function descendants(node: LayoutNode): LayoutNode[] {
   return node.children.flatMap((child) => [child, ...descendants(child)]);
 }
 
-function hasSelect(node: Node): boolean {
-  return node.kind === 'select' || node.children.some(hasSelect);
+function hasLanguageSelect(node: Node): boolean {
+  return (node.select !== undefined && 'language' in node.select) || node.children.some(hasLanguageSelect);
 }
+
+const hasLists = (node: Node): boolean => (node.select !== undefined && 'group' in node.select) || node.children.some(hasLists);
 
 // Where a flag is in g_flags.
 const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => flag.id === id);
@@ -125,6 +274,9 @@ const flagIndex = (ir: Ir, id: string): number => ir.flags!.findIndex((flag) => 
 class Emitter {
   readonly ir: Ir;
   stepsSeen = 0;
+  // What the classes of the <radio row>s of this file are named after: the first one, which no other file has.
+  rowsName: string | undefined;
+  rows = 0;
   readonly lines: string[] = [];
   // The body of the block that applies @media variants for a window of w by h (see apply()).
   readonly variantLines: string[] = [];
@@ -421,6 +573,10 @@ class Emitter {
   checkbox(node: LayoutNode, parent: LayoutNode): void {
     const v = `w_${node.id}`;
     const flag = flagIndex(this.ir, node.checked!);
+    if (node.row) {
+      this.row(node, parent, flag);
+      return;
+    }
     const [made, action] = node.kind === 'radio' ? ['radioButtonWithTitle', `choose${choiceNumber(this.ir, flag)}:`] : ['checkboxWithTitle', 'toggle:'];
     this.emit(`NSButton* ${v} = [NSButton ${made}:@"" target:target action:@selector(${action})];`);
     this.emit(`[${v} setTag:${flag}];`);
@@ -429,6 +585,48 @@ class Emitter {
     this.mirror(`forge_rtl::control(${v}, rtl);`);
     this.emit(`g_checks.push_back({${v}, ${flag}});`);
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+  }
+
+  row(node: LayoutNode, parent: LayoutNode, flag: number): void {
+    const v = `w_${node.id}`;
+    const name = (this.rowsName ??= node.id);
+    this.emit(`ForgeRow_${name}* ${v} = [ForgeRow_${name} radioButtonWithTitle:@"" target:target action:@selector(choose${choiceNumber(this.ir, flag)}:)];`);
+    this.emit(`[${v} setTag:${flag}];`, `${v}.order = ${this.rows++};`);
+    this.font(node, v);
+    if (node.paint.color !== undefined) this.emit(`${v}.ink = ${colorExpr(node.paint.color)};`);
+    this.content(node, v, true);
+    if (node.icon !== undefined) this.emit(`${v}.icon = ^(NSColor* color) { return forge_icons::image(forge_icons::icon_${node.icon}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE}, color); };`);
+    this.mirror(`forge_rtl::control(${v}, rtl);`);
+    if (node.count !== undefined) {
+      const count = `count_${node.id}`;
+      this.emit(`NSTextField* ${count} = [ForgeCount_${name} labelWithString:@""];`);
+      this.font(node, count);
+      this.emit(`[${count} setTextColor:[NSColor secondaryLabelColor]];`, `[[${count} cell] setAccessibilityElement:NO];`);
+      this.content({ ...node, content: node.count }, count, false);
+      this.emit(`${v}.count = ${count};`);
+      this.mirror(`forge_rtl::control(${count}, rtl);`);
+    }
+    this.emit(`g_checks.push_back({${v}, ${flag}});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+  }
+
+  // <select group={choice}>: a pop-up with an item per value, tagged with the state it turns on.
+  list(node: LayoutNode, parent: LayoutNode): void {
+    const v = `w_${node.id}`;
+    this.emit(`NSPopUpButton* ${v} = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];`);
+    this.emit(`[[${v} menu] setAutoenablesItems:NO];`);
+    this.font(node, v);
+    this.textVariants(node, v);
+    for (const option of node.options!) {
+      // Into the menu: the pop-up's own addItemWithTitle: takes away an item that has the same title.
+      this.emit('{', `  NSMenuItem* item = [[${v} menu] addItemWithTitle:@"" action:nil keyEquivalent:@""];`, `  [item setTag:${flagIndex(this.ir, option.flag)}];`);
+      this.emit(this.i18n && option.text.kind !== 'literal' ? `  g_surface.bind_text(Kind::MenuItem, item, ${textExpr(this.ir, option.text)});` : `  [item setTitle:${objcString(textOf(option.text))}];`, '}');
+    }
+    this.emit(`[${v} setTarget:target];`, `[${v} setAction:@selector(pick:)];`, `g_lists.push_back(${v});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.mirror(`forge_rtl::direction(${v}, rtl);`, `forge_rtl::menu([${v} menu], rtl);`);
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
@@ -515,6 +713,7 @@ class Emitter {
   node(node: LayoutNode, parent: LayoutNode | undefined): void {
     if (node.kind === 'icon' && parent) this.icon(node, parent);
     else if (node.kind === 'progress' && parent) this.progress(node, parent);
+    else if (node.options && parent) this.list(node, parent);
     else if (node.kind === 'select' && parent) this.select(node, parent);
     else if (node.kind === 'text' && parent) this.text(node, parent);
     else if (node.kind === 'button' && parent) this.button(node, parent);
@@ -539,16 +738,27 @@ function choiceActions(ir: Ir, saved: boolean): string {
 
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir): string {
+  const lists = hasLists(ir.root);
+  // In their order: what a state is made of always comes before it.
+  const computed = ir.flags!.flatMap((flag, i) => {
+    if (!flag.derived) return [];
+    const at = (id: string) => `g_flags[${flagIndex(ir, id)}]`;
+    return [`  g_flags[${i}] = ${flag.derived.op === 'not' ? `!${at(flag.derived.of)}` : flag.derived.of.map(at).join(' && ')};\n`];
+  }).join('');
   const globals = `namespace {
 
 bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
-${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
+${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
+${computed}  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
+${lists ? `  for (NSPopUpButton* list : g_lists) {
+    for (NSMenuItem* item in [list itemArray])
+      if (g_flags[item.tag]) [list selectItem:item];
+  }
+` : ''}${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (field.first.currentEditor) continue;  // being typed in
     long typed = 0;  // a field that is right, or marked wrong, is left as it is
     if (g_flags[field.second] || (read_number(field.first.stringValue.UTF8String, field.second, &typed) && typed == g_number[field.second])) continue;
@@ -658,7 +868,11 @@ ${ir.flags!.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being ty
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
-${choiceActions(ir, saved.length > 0)}`)
+${choiceActions(ir, saved.length > 0)}${lists ? `- (void)pick:(NSPopUpButton*)sender {
+  choose_flag(static_cast<int>(sender.selectedTag));
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+` : ''}`)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
 }
@@ -704,7 +918,7 @@ ${list}      if (![[field.second stringValue] isEqualToString:value]) [field.sec
 
 export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: string): string {
   const { root } = ir;
-  if (hasSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
+  if (hasLanguageSelect(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   checkProgressSources(root, i18n !== undefined);
   const layout = layoutOf(root, languageChoices(i18n));
   const rootWidth = layout.width ?? DEFAULT_WIDTH;
@@ -725,7 +939,8 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const boxed = mirrored.includes('[[ForgeBox alloc]') ? mirrored.replace('@interface ForgeTarget', `${SYSTEM_BOX}\n@interface ForgeTarget`) : mirrored;
   const source = boxed.includes('forge_shade(') ? boxed.replace('@interface ForgeTarget', `${SHADE}\n@interface ForgeTarget`) : boxed;
   const linked = source.includes('[[ForgeLink alloc]') ? source.replace('@interface ForgeTarget', `${LINK_BOX}\n@interface ForgeTarget`) : source;
-  const flagged = ir.flags ? withFlags(linked, ir) : linked;
+  const rowed = emitter.rowsName === undefined ? linked : linked.replace('@interface ForgeTarget', `${rowClasses(emitter.rowsName)}\n@interface ForgeTarget`);
+  const flagged = ir.flags ? withFlags(rowed, ir) : rowed;
   const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;

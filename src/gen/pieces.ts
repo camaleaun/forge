@@ -7,7 +7,7 @@ export type Piece = 'radio-row' | 'select-group' | 'derived-state';
 // Each generator adds here what it has: one entry per target, far enough apart to be changed at the same time.
 export const PIECES: Record<string, readonly Piece[]> = {
   // Cocoa, src/gen/macos.ts
-  macos: [],
+  macos: ['radio-row', 'select-group', 'derived-state'],
 
   // GTK, src/gen/linux.ts
   linux: [],
