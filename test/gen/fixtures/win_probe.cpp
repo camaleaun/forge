@@ -525,7 +525,8 @@ int drive(int argc, char** argv) {
     // The close button and a click on the icon of the tray, as Windows sends them.
     else if (command == "syscommand-close") PostMessageW(g_window, WM_SYSCOMMAND, SC_CLOSE, 0);
     else if (command == "tray-click") PostMessageW(g_window, WM_APP + 2, 0, WM_USER);  // NIN_SELECT
-    else if (command == "visible") std::printf("visible %d\n", IsWindowVisible(g_window) ? 1 : 0);
+    else if (command == "visible") std::printf(IsWindow(g_window) ? "visible %d\n" : "gone\n", IsWindowVisible(g_window) ? 1 : 0);
+    else if (command == "taskbar") std::printf("taskbar %d\n", FindWindowW(L"Shell_TrayWnd", nullptr) ? 1 : 0);
     else return std::printf("unknown command: %s\n", command.c_str()), 2;
     std::fflush(stdout);
   }

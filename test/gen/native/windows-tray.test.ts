@@ -76,7 +76,16 @@ describe('given the tray of a Windows app', { skip }, () => {
 
   it('when closing keeps it in the tray, then the window hides, the icon brings it back and Quit ends it', async () => {
     const app = open(kept);
-    assert.deepEqual(await app.drive('wait', '500', 'visible', 'syscommand-close', 'wait', '500', 'visible', 'tray-click', 'wait', '500', 'visible'), ['visible 1', 'visible 0', 'visible 1']);
+    const [shown, bar] = await app.drive('wait', '500', 'visible', 'taskbar');
+    assert.equal(shown, 'visible 1');
+    console.log(`Windows ${process.arch}: ${bar}`);
+    // Without a taskbar there is no icon, and a window hidden there could not be brought back: closing quits.
+    if (bar === 'taskbar 0') {
+      await app.drive('syscommand-close');
+      assert.ok(await app.exited());
+      return;
+    }
+    assert.deepEqual(await app.drive('syscommand-close', 'wait', '500', 'visible', 'tray-click', 'wait', '500', 'visible'), ['visible 0', 'visible 1']);
     await app.drive('close');  // WM_CLOSE: what Quit posts
     assert.ok(await app.exited());
   });
