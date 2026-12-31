@@ -596,15 +596,26 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (translated) {
       const rendered = menus.rows.flatMap((row, i) => {
         const value = valueOf(row.entry);
-        return value && !inTable(value) ? [`  case ${i}: text = ${words(value, app.mnemonics).replace(/\.c_str\(\)$/, '')}; break;`] : [];
+        return value && !inTable(value) ? [{ row: i, text: words(value, app.mnemonics).replace(/\.c_str\(\)$/, '') }] : [];
       });
-      functions.push(rendered.length === 0 ? 'void menu_text(int, wchar_t*, int) {}\n' : fn('void menu_text(int row, wchar_t* out, int size)', [
+      // Rows that are only a message, all marked or none, are a table and one call; else each has its case.
+      const messages = rendered.map(({ text }) => /^(render(?:_marked)?)\(Text::msg\((\d+)\)\)$/.exec(text));
+      const plain = messages.every((found) => found !== null && found[1] === messages[0]![1]);
+      const wide = 'if (!MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out, size)) out[size - 1] = L\'\\0\';';
+      functions.push(rendered.length === 0 ? 'void menu_text(int, wchar_t*, int) {}\n' : fn('void menu_text(int row, wchar_t* out, int size)', plain ? [
+        `static constexpr unsigned short kWords[][2] = {${rendered.map(({ row }, i) => `{${row}, ${messages[i]![2]}}`).join(', ')}};`,
+        'for (const auto& item : kWords) {',
+        '  if (item[0] != row) continue;',
+        `  const std::string text = ${messages[0]![1]}(Text::msg(item[1]));`,
+        `  ${wide}`,
+        '}',
+      ] : [
         'std::string text;',
         'switch (row) {',
-        ...rendered,
+        ...rendered.map(({ row, text }) => `  case ${row}: text = ${text}; break;`),
         '  default: return;',
         '}',
-        'if (!MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, out, size)) out[size - 1] = L\'\\0\';',
+        wide,
       ]));
     }
     const actions = menus.rows.flatMap((row, i) => (row.entry.kind === 'item' && row.entry.handler !== undefined ? [`  case ${i}: ${checked ? 'g_refused = false; ' : ''}action_${row.entry.handler}(g_surface); return;`] : []));

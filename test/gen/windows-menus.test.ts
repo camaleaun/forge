@@ -78,7 +78,10 @@ describe('given an app with a menu bar and context menus', () => {
     assert.match(translated, /fill_bar\(bar, kMenu, \d+, menu_text\);/);
     assert.match(translated, /set_menu\(g_window, GetMenu\(g_window\), [^\n]*, kFirstMenuItem, false, 3\);/);
     assert.match(translated, /if \(g_menu_language != active_language\(\)\) \{/);
-    assert.match(translated, /case 0: text = render_marked\(Text::msg\(\d+\)\); break;/);
+    // Rows that are only a message are a table and one call: a case for each would be most of a long menu's code.
+    assert.match(translated, /static constexpr unsigned short kWords\[\]\[2\] = \{\{0, \d+\}/);
+    assert.match(translated, /render_marked\(Text::msg\(item\[1\]\)\)/);
+    assert.doesNotMatch(translated.slice(translated.indexOf('void menu_text(int row, wchar_t* out, int size) {')).split('\n}')[0], /switch/);
     assert.doesNotMatch(translated, /theme_menu\(|draw_menu_title\(/);
   });
   it('when an app has no menu of its own, then none of this is in the program', () => {
