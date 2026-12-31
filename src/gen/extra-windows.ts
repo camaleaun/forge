@@ -2,6 +2,8 @@
 // into a function of the running one. It is built the first time, shown again afterwards, and keeps what is ticked
 // in it until saveSettings().
 import type { Ir, Node } from '../ir/types.ts';
+import { textOf } from '../ir/text.ts';
+import { cppString } from './escape.ts';
 import { hasChoices } from './choices.ts';
 import { hasNumbers } from './numbers.ts';
 
@@ -33,24 +35,37 @@ export function windowFlags(ir: Ir, root: Node): Ir['flags'] {
   return used.size > 0 ? flags.filter((flag) => used.has(flag.id)) : undefined;
 }
 
+// The stored texts a window shows or changes, in the order its g_text numbers them.
+export function savedTexts(ir: Ir, root: Node): Ir['states'] {
+  const used = new Set<string | undefined>();
+  for (const node of nodesOf(root)) {
+    used.add(node.value).add(node.choose?.state);
+    for (const binding of [node.content, node.count]) if (binding?.kind === 'state') used.add(binding.state);
+    for (const effect of ir.handlers.find((handler) => handler.id === node.on?.click)?.effects ?? []) if (effect.op === 'set') used.add(effect.state);
+  }
+  return ir.states.filter((state) => state.save !== undefined && used.has(state.id));
+}
+
 // Each window keeps its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
 // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
+// Stored texts, for a generator that has 'saved-text': `std::string g_text[K]`, numbered as savedTexts() lists them,
+// holds what each field holds (updated as it is typed, followed by sync_flags()); load_flags() and save_flags() read
+// and write it, and sync_flags() puts it in the fields.
 function sharingSaved(source: string, ir: Ir, flavor: 'macos' | 'linux', drafting: boolean): string {
-  const flags = ir.flags!;
+  const flags = ir.flags ?? [];
   const n = flags.length;
+  const t = savedTexts(ir, ir.root).length;
   const numbers = hasNumbers(ir);
-  const each = (lines: string) => `  for (int i = 0; i < ${n}; ++i) {\n${lines}  }\n`;
+  const each = (lines: string, count = n) => (count === 0 ? '' : `  for (int i = 0; i < ${count}; ++i) {\n${lines}  }\n`);
   const helpers = `
-bool g_base[${n}];
-${numbers ? `long g_base_number[${n}];\n` : ''}
+${n ? `bool g_base[${n}];\n` : ''}${t ? `std::string g_base_text[${t}];\n` : ''}${numbers ? `long g_base_number[${n}];\n` : ''}
 void keep_base() {
-${each(`    g_base[i] = g_flags[i];\n${numbers ? '    g_base_number[i] = g_number[i];\n' : ''}`)}}
+${each(`    g_base[i] = g_flags[i];\n${numbers ? '    g_base_number[i] = g_number[i];\n' : ''}`)}${each('    g_base_text[i] = g_text[i];\n', t)}}
 
 void refresh_saved() {
-  bool mine[${n}], before[${n}];
-${numbers ? `  long typed[${n}], old[${n}];\n` : ''}${each(`    mine[i] = g_flags[i];\n    g_flags[i] = before[i] = g_base[i];\n${numbers ? '    typed[i] = g_number[i];\n    g_number[i] = old[i] = g_base_number[i];\n' : ''}`)}  load_flags();
+${n ? `  bool mine[${n}], before[${n}];\n` : ''}${t ? `  std::string mine_text[${t}], before_text[${t}];\n` : ''}${numbers ? `  long typed[${n}], old[${n}];\n` : ''}${each(`    mine[i] = g_flags[i];\n    g_flags[i] = before[i] = g_base[i];\n${numbers ? '    typed[i] = g_number[i];\n    g_number[i] = old[i] = g_base_number[i];\n' : ''}`)}${each('    mine_text[i] = g_text[i];\n    g_text[i] = before_text[i] = g_base_text[i];\n', t)}  load_flags();
   keep_base();
-${each(`    if (mine[i] != before[i]) g_flags[i] = mine[i];\n${numbers ? '    if (typed[i] != old[i]) g_number[i] = typed[i];\n' : ''}`)}${hasChoices(ir) ? each('    if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);\n') : ''}}
+${each(`    if (mine[i] != before[i]) g_flags[i] = mine[i];\n${numbers ? '    if (typed[i] != old[i]) g_number[i] = typed[i];\n' : ''}`)}${each('    if (mine_text[i] != before_text[i]) g_text[i] = mine_text[i];\n', t)}${hasChoices(ir) ? each('    if (g_choice[i] != 0 && mine[i] && !before[i]) choose_flag(i);\n') : ''}}
 
 void save_and_tell() {
   refresh_saved();
@@ -68,7 +83,10 @@ void save_and_tell() {
   if (waiting < 0 || !drafting) return whole;
   // unsaved(): what is stored against what the window has, including a number still being typed.
   const kept = flags.map((flag, i) => [flag, i] as const).filter(([flag]) => flag.save !== undefined);
-  const changed = kept.filter(([flag]) => !flag.number).map(([, i]) => `g_flags[${i}] != g_base[${i}]`).join(' || ') || 'false';
+  const changed = [
+    ...kept.filter(([flag]) => !flag.number).map(([, i]) => `g_flags[${i}] != g_base[${i}]`),
+    ...Array.from({ length: t }, (_, i) => `g_text[${i}] != g_base_text[${i}]`),
+  ].join(' || ') || 'false';
   const text = flavor === 'macos' ? 'field.first.stringValue.UTF8String' : 'gtk_editable_get_text(GTK_EDITABLE(field.first))';
   const typed = kept.some(([flag]) => flag.number)
     ? `  for (const auto& field : g_number_fields) {
@@ -96,7 +114,7 @@ void forge_app::saved_changed() {
 `;
 
 const pascal = (name: string): string => name[0].toUpperCase() + name.slice(1);
-const saves = (ir: Ir): boolean => ir.flags?.some((flag) => flag.save !== undefined) === true;
+const saves = (ir: Ir): boolean => ir.flags?.some((flag) => flag.save !== undefined) === true || savedTexts(ir, ir.root).length > 0;
 const effects = (ir: Ir) => ir.handlers.flatMap((handler) => handler.effects);
 
 // The members of a Surface for openWindow, closeWindow and saveSettings. `own` is the window the surface belongs to.
@@ -156,7 +174,8 @@ export function endingWithMain(source: string, ir: Ir, flavor: 'macos' | 'linux'
 // What is read again when a window that was closed comes back: the changes it did not save are gone.
 function reload(ir: Ir, indent: string): string {
   const starts = (ir.flags ?? []).flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]);
-  return [...starts, saves(ir) && 'load_flags();', saves(ir) && 'keep_base();', ir.flags && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
+  const texts = savedTexts(ir, ir.root).map((state, i) => `g_text[${i}] = ${cppString(textOf(state.initial))};`);
+  return [...starts, ...texts, saves(ir) && 'load_flags();', saves(ir) && 'keep_base();', (ir.flags || texts.length > 0) && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
 }
 
 const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags();\n  save_and_tell();', 'sync_flags();');

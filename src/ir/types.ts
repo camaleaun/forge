@@ -73,6 +73,9 @@ export type Node = {
   enabledBy?: string;
   // visible={…}: shown only while that flag is on.
   visibleBy?: string;
+  // A <button onClick={chooseFile(…)}> or chooseFolder(…): the system dialog it opens, instead of a handler. What is
+  // picked goes into `state` as if typed there. `filter` is the only kind of file it offers.
+  choose?: { what: 'file' | 'folder'; state: string; filter?: { name: TextValue; extensions: string[] } };
   // A <button primary> is the default button (Enter); a <button cancel> answers Escape. One of each per screen.
   primary?: true;
   cancel?: true;
@@ -103,7 +106,8 @@ export type Ir = {
   setup?: Node;
   // export const windows: the windows the app opens with openWindow(name). Absent when it opens none.
   windows?: { name: string; root: Node }[];
-  states: { id: string; initial: TextValue }[];
+  // `save`: the name a text is stored under.
+  states: { id: string; initial: TextValue; save?: string }[];
   // The states that are on or off. Absent when the app has none.
   flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.

@@ -6,6 +6,7 @@ import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
 import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening, allOf } from './state.ts';
+import type { Chooser } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, Shortcut, TextValue } from './types.ts';
 
@@ -186,6 +187,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     return (tag === 'only' ? listed : !listed) ? children : [];
   };
 
+  const asText = (value: unknown): TextValue | undefined =>
+    typeof value === 'string' ? literalOrMessage(value) : value instanceof Message || value instanceof Raw ? toTextValue(value) : undefined;
+
   // A group that is off takes everything in it along: a control inside enabled groups needs every one of them.
   const enableInGroups = (node: Node, outer: string[]): void => {
     const own = node.enabledBy;
@@ -361,7 +365,11 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     else if (props.title instanceof Message || props.title instanceof Raw) node.title = toTextValue(props.title);
     if (props.onClick !== undefined) {
       if (kind !== 'button' && kind !== 'item') at(loc, 'onClick is only supported on <button> and <item>');
-      else if (typeof props.onClick === 'function') node.on = { click: handlerFor(props.onClick as Handler) };
+      else if (typeof props.onClick === 'function' && 'choose' in props.onClick) {
+        const { what, into, filter } = (props.onClick as Chooser).choose;
+        if (kind !== 'button' || isLink) at(loc, `choose${what === 'file' ? 'File' : 'Folder'}() is the whole onClick of a <button>`);
+        else node.choose = { what, state: into.id, ...(filter === undefined ? {} : { filter: { name: asText(filter.name)!, extensions: [...filter.extensions] } }) };
+      } else if (typeof props.onClick === 'function') node.on = { click: handlerFor(props.onClick as Handler) };
       else at(loc, 'onClick must be a function');
     }
     if (node.link !== undefined) node.on = { click: handlerFor(opening(node.link)) };
@@ -448,8 +456,6 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     return node;
   };
 
-  const asText = (value: unknown): TextValue | undefined =>
-    typeof value === 'string' ? literalOrMessage(value) : value instanceof Message || value instanceof Raw ? toTextValue(value) : undefined;
   const confirmClose = (asks: VNode[]): Node['confirmClose'] => {
     const [ask, extra] = asks;
     const where = (vnode: VNode): Loc => (vnode.props?.['forge:loc'] as Loc | undefined) ?? [0, 0];
@@ -565,7 +571,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const found = uses(window);
       if (found) at(found.loc, 'unsaved() only works in a window of export const windows');
     }
-    if (!registeredFlags().some((flag) => flag.save !== undefined)) errors.push(`${file}: unsaved() needs a state with save`);
+    if (![...registeredFlags(), ...registeredStates()].some((made) => made.save !== undefined)) errors.push(`${file}: unsaved() needs a state with save`);
   }
 
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
@@ -643,7 +649,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     root,
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
-    states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
+    states: registeredStates().map((s) => ({ id: s.id, initial: s.initial, ...(s.save === undefined ? {} : { save: s.save }) })),
     ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
     messages: [],
     handlers,

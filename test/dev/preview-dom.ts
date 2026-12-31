@@ -70,7 +70,8 @@ function parse(html: string): El {
   return body;
 }
 
-export type Browser = { storage: Map<string, string>; pages: Page[] };
+// `answer` is what the person types in a prompt(); nothing is Cancel.
+export type Browser = { storage: Map<string, string>; pages: Page[]; answer?: (message: string) => string | null };
 export const browser = (): Browser => ({ storage: new Map(), pages: [] });
 
 export type Page = {
@@ -115,6 +116,7 @@ export function open(html: string, shared: Browser = browser(), options: { searc
         for (const other of shared.pages) if (other !== page) other.dispatch('storage', { key });
       },
     },
+    prompt: (message: string) => shared.answer?.(message) ?? null,
     EventSource: class {},
     location,
     addEventListener: (type: string, listener: Listener) => (listeners[type] ??= []).push(listener),

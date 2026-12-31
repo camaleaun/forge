@@ -14,6 +14,9 @@ export class State {
   id: string;
   initial: TextValue;
 
+  // The name the text is stored under, so that it comes back the next time.
+  save?: string;
+
   constructor(id: string, initial: TextValue) {
     this.id = id;
     this.initial = initial;
@@ -90,6 +93,28 @@ export function goTo(id: string): () => void {
   if (typeof id !== 'string' || id === '') throw new Error('goTo() expects a step id, e.g. goTo("hello")');
   return () => record({ op: 'go', to: { step: id } });
 }
+
+// onClick={chooseFile(path)} or onClick={chooseFolder(dir)}: the button opens the system's dialog, and what is picked
+// there goes into the state as if it had been typed. Cancelling changes nothing.
+export type ChooseFilter = { name: string | Message | Raw; extensions: string[] };
+export type Chooser = (() => void) & { choose: { what: 'file' | 'folder'; into: State; filter?: ChooseFilter } };
+
+function chooser(what: 'file' | 'folder', into: State, filter?: ChooseFilter): Chooser {
+  const name = what === 'file' ? 'chooseFile' : 'chooseFolder';
+  const only = `${name}() is the whole onClick of a <button>: onClick={${name}(path)}`;
+  if (recorder !== null) throw new Error(only);
+  if (!(into instanceof State)) throw new Error(`${name}() takes a state with a text, e.g. state('')`);
+  if (filter !== undefined) {
+    const { name: label, extensions } = filter;
+    if (!(typeof label === 'string' || label instanceof Message || label instanceof Raw) || !Array.isArray(extensions) || extensions.length === 0 || !extensions.every((extension) => /^[a-z0-9]{1,16}$/.test(extension))) {
+      throw new Error(`${name}(): a filter is { name: __('Torrent files'), extensions: ['torrent'] }, where extensions are letters and digits`);
+    }
+  }
+  return Object.assign(() => { throw new Error(only); }, { choose: { what, into, ...(filter === undefined ? {} : { filter }) } });
+}
+
+export const chooseFile = (into: State, filter?: ChooseFilter): Chooser => chooser('file', into, filter);
+export const chooseFolder = (into: State): Chooser => chooser('folder', into);
 
 // A state that is on or off: what a checkbox shows and changes, and what enables controls.
 export class Flag {
@@ -230,7 +255,7 @@ const VALUE = /^[A-Za-z0-9_.-]+$/;
 function savedName(save: string | undefined, what: string): void {
   if (save === undefined) return;
   if (!NAME.test(save)) throw new Error(`${what}(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
-  if (flags.some((other) => other.save === save) || choices.some((other) => other.save === save)) throw new Error(`${what}(): "${save}" is used by two states`);
+  if ([...flags, ...choices, ...states].some((other) => other.save === save)) throw new Error(`${what}(): "${save}" is used by two states`);
 }
 
 export function choice(initial: string, options?: { save?: string }): Choice {
@@ -257,13 +282,12 @@ export function registeredFlags(): Flag[] {
 
 export function state(initial: boolean, options?: { save?: string; autostart?: boolean; associate?: boolean }): Flag;
 export function state(initial: number, options: NumberOptions): Amount;
-export function state(initial: string | Message | Raw): State;
+export function state(initial: string | Message | Raw, options?: { save?: string }): State;
 export function state(initial: boolean | number | string | Message | Raw, options?: NumberOptions & { autostart?: boolean; associate?: boolean }): State | Flag | Amount {
   if (typeof initial === 'number') return amount(initial, options ?? {});
   const save = options?.save;
-  if (save !== undefined && !NAME.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
+  savedName(save, 'state');
   if (typeof initial === 'boolean') {
-    savedName(save, 'state');
     const flag = new Flag(`f${flags.length}`, initial, save);
     if (options?.autostart) {
       if (save === undefined) throw new Error("state(): autostart needs save, e.g. { save: 'startWithSystem', autostart: true }");
@@ -276,8 +300,10 @@ export function state(initial: boolean | number | string | Message | Raw, option
     flags.push(flag);
     return flag;
   }
-  if (save !== undefined) throw new Error('state(): only a state that is on or off can be saved for now');
+  // What is stored must not change with the language: that would look like something the person typed.
+  if (save !== undefined && initial instanceof Message) throw new Error("state(): a saved text starts with a plain string, not a message, e.g. state('', { save: 'folder' })");
   const created = new State(`s${states.length}`, toTextValue(initial));
+  if (save !== undefined) created.save = save;
   states.push(created);
   return created;
 }

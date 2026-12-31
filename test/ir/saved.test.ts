@@ -34,7 +34,7 @@ describe('given a box that is remembered', () => {
   it('when the name is not plain, is used twice or is on a text, then the build says so', async () => {
     assert.match((await build("const on = state(false, { save: 'a b' });")).errors.join('\n'), /save must be a name of letters, digits and _/);
     assert.match((await build(`${SAVED}\nconst other = state(true, { save: 'startWithSystem' });`)).errors.join('\n'), /"startWithSystem" is used by two states/);
-    assert.match((await build(`${SAVED}\nconst other = state('x', { save: 'y' });`)).errors.join('\n'), /only a state that is on or off can be saved for now/);
+    assert.deepEqual((await build(`${SAVED}\nconst other = state('x', { save: 'y' });`)).errors, []);
   });
   it('when the preview is rendered, then the box carries the name', async () => {
     assert.match(renderPage((await build(SAVED)).ir!), /data-save="startWithSystem"/);

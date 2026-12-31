@@ -30,6 +30,7 @@ function textValuesOf(ir: Ir): TextValue[] {
     const content: Binding | undefined = node.content;
     if (content && content.kind !== 'state') values.push(content);
     if (node.count && node.count.kind !== 'state') values.push(node.count);
+    if (node.choose?.filter) values.push(node.choose.filter.name);
     node.children.forEach(visit);
   };
   visit(ir.root);
@@ -87,6 +88,7 @@ export function englishIr(ir: Ir): Ir {
     ...(n.title ? { title: literal(n.title) } : {}),
     ...(n.content && n.content.kind !== 'state' ? { content: literal(n.content) } : {}),
     ...(n.count && n.count.kind !== 'state' ? { count: literal(n.count) } : {}),
+    ...(n.choose?.filter ? { choose: { ...n.choose, filter: { ...n.choose.filter, name: literal(n.choose.filter.name) } } } : {}),
     children: n.children.map(node),
   });
   return {
@@ -94,7 +96,7 @@ export function englishIr(ir: Ir): Ir {
     root: node(ir.root),
     ...(ir.setup ? { setup: node(ir.setup) } : {}),
     ...(ir.windows ? { windows: ir.windows.map((window) => ({ name: window.name, root: node(window.root) })) } : {}),
-    states: ir.states.map((s) => ({ id: s.id, initial: literal(s.initial) })),
+    states: ir.states.map((s) => ({ ...s, initial: literal(s.initial) })),
     handlers: ir.handlers.map((h) => ({ id: h.id, effects: h.effects.map((e) => (e.op === 'set' ? { ...e, value: literal(e.value) } : e)) })),
     commands: ir.commands.map((c) => ({ ...c, description: literal(c.description) })),
   };

@@ -266,7 +266,10 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
     }
     case 'button': {
       if (node.link !== undefined) return `<a${attrs} href="${esc(node.link)}" target="_blank" rel="noopener noreferrer"${bound}${style}>${text}</a>`;
-      const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : '';
+      // The system's dialog is stood in for by a prompt: a browser does not tell the path of what is picked.
+      const { what, state, filter } = node.choose ?? {};
+      const choose = node.choose ? ` data-choose="${esc(state!)}" data-what="${what}"${filter ? ` data-filter="${esc(`${shown(filter.name)} (${filter.extensions.map((extension) => `.${extension}`).join(', ')})`)}"` : ''}` : '';
+      const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : choose;
       const waits = node.disabledDuringDownload ? ' data-waits-download' : '';
       const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '') + enabledBy(ir, node);
       if (node.icon === undefined) return `<button type="button"${attrs}${bound}${click}${waits}${marks}${style}>${text}</button>`;
@@ -346,6 +349,9 @@ var handlers={};
 data.handlers.forEach(function(h){handlers[h.id]=h;});
 var values={};
 data.states.forEach(function(s){values[s.id]=s.initial;});
+// The texts that are stored, and what each one was when last read or stored.
+var texts_=data.states.filter(function(s){return s.save!==undefined;});
+var baseText={};
 var pack=null;
 var active='en';
 var request=0;
@@ -456,6 +462,7 @@ function run(id){
     if(e.op!=='set')return;
     values[e.state]=e.value;
     renderState(e.state);
+    textChanged(e.state);
     printed.push(tr(e.value));
   });
   return printed;
@@ -506,6 +513,7 @@ function good(field){var text=field.value;return /^[0-9]{1,10}$/.test(text)&&+te
 function differs(){
   return flagList.some(function(f){return kept(f)&&on[f.id]!==base[f.id];})||
     numberFields.some(function(field){var id=field.getAttribute('data-number');return field.getAttribute('data-save')!==null&&good(field)&&field.value!==baseNumber[id];})||
+    texts_.some(textDiffers)||
     languageChanged();
 }
 // Every control shows what is on, and what depends on it follows.
@@ -528,6 +536,24 @@ function sync(){
     flagList.forEach(function(f){if(f.choice&&f.choice.group===list.getAttribute('data-select')&&on[f.id])list.value=f.choice.value;});
   }
 }
+function textChanged(id){
+  texts_.forEach(function(s){
+    if(s.id!==id)return;
+    if(!held)write(s.save,tr(values[id]));
+    sync();
+  });
+}
+// What storage holds of the texts; in a window that keeps its changes, one changed here stays.
+function readTexts(){
+  texts_.forEach(function(s){
+    var value=read(s.save);
+    if(value===null||(held&&textDiffers(s)))return;
+    values[s.id]={kind:'literal',value:value};
+    baseText[s.id]=value;
+    renderState(s.id);
+  });
+}
+function textDiffers(s){return baseText[s.id]!==undefined&&tr(values[s.id])!==baseText[s.id];}
 function changed(id){
   var f=flags[id];
   if(!held&&kept(f)){
@@ -587,6 +613,10 @@ function save(){
       baseNumber[id]=field.value;
     });
     flagList.forEach(function(f){base[f.id]=on[f.id];});
+    texts_.forEach(function(s){
+      if(textDiffers(s))write(s.save,tr(values[s.id]));
+      baseText[s.id]=tr(values[s.id]);
+    });
     saveLanguage();
   }
   sync();
@@ -605,6 +635,7 @@ function reload(){
     if(!value||(held&&field.value!==baseNumber[id]))return;
     field.value=baseNumber[id]=value;
   });
+  readTexts();
   sync();
 }
 flagList.forEach(function(f){if(kept(f))on[f.id]=base[f.id]=stored(f);});
@@ -728,10 +759,28 @@ function fields(){
       var id=input.getAttribute('data-field');
       values[id]={kind:'literal',value:input.value};
       renderState(id);
+      textChanged(id);
     });
   })(inputs[i]);
 }
+// A file or folder button: what is picked goes into the text as if typed.
+function choosers(){
+  each('[data-choose]',function(button){
+    button.addEventListener('click',function(){
+      var id=button.getAttribute('data-choose');
+      var kind=button.getAttribute('data-what')==='folder'?'Folder':(button.getAttribute('data-filter')||'File');
+      var picked=prompt(kind+' (the app opens the system dialog here):',tr(values[id]));
+      if(picked===null)return;
+      values[id]={kind:'literal',value:picked};
+      renderState(id);
+      textChanged(id);
+    });
+  });
+}
 fields();
+choosers();
+texts_.forEach(function(s){baseText[s.id]=tr(values[s.id]);});
+readTexts();
 showAll();
 function storedLanguage(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
