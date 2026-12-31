@@ -61,7 +61,7 @@ describe('given radios of two choices', () => {
     assert.match(page, /<input type="radio" name="c1" data-flag="f3" data-value="dark" checked>/);
   });
   it('when the preview has a stored value no radio has, then it is ignored', async () => {
-    assert.match(renderPage((await build()).ir!), /kept&&value&&!document\.querySelector\('input\[name="'\+box\.name\+'"\]\[data-value="'\+kept\+'"\]'\)\)kept=null/);
+    assert.match(renderPage((await build()).ir!), /kept&&value&&!all\('input\[name="'\+box\.name\+'"\]\[data-value="'\+kept\+'"\]'\)\.length\)kept=null/);
   });
   it('when the macOS project is generated, then a click turns the others of the choice off and the value is kept', async () => {
     const code = await source('macos', 'ui_macos.mm');

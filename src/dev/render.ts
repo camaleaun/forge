@@ -377,7 +377,7 @@ function flags(){
   for(var i=0;i<boxes.length;i++)(function(box){
     var save=box.getAttribute('data-save');
     var value=box.getAttribute('data-value');
-    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept&&value&&!document.querySelector('input[name="'+box.name+'"][data-value="'+kept+'"]'))kept=null;if(kept)box.checked=kept===(value||'true');}catch(e){}
+    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept&&value&&!all('input[name="'+box.name+'"][data-value="'+kept+'"]').length)kept=null;if(kept)box.checked=kept===(value||'true');}catch(e){}
     if(save)follow(box.getAttribute('data-flag'),box.checked);
     box.addEventListener('change',function(){
       var id=box.getAttribute('data-flag');
@@ -407,6 +407,15 @@ function numbers(){
   })(fields[i]);
 }
 numbers();
+// The page stores at once, so anything changed in a window is what an Apply button waits for.
+function waiting(){
+  var mark=all('[data-unsaved]')[0];
+  if(!mark)return;
+  var changed=function(){follow(mark.getAttribute('data-unsaved'),true);};
+  document.addEventListener('change',changed);
+  document.addEventListener('input',changed);
+}
+waiting();
 // Typing in a field changes its state.
 function fields(){
   var inputs=all('[data-field]');
@@ -522,6 +531,8 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const languages = options.languages ?? [];
   const texts: Texts = [];
   const card = renderNode(ir.root, { ir, texts, languages, gradients: { next: 0 } });
+  const apply = own ? ir.flags?.find((flag) => flag.unsaved) : undefined;
+  const mark = apply ? `<span hidden data-unsaved="${esc(apply.id)}"></span>` : '';
   const cli = ir.commands.length
     ? `<section id="forge-cli"><strong>CLI</strong><p>${ir.commands
         .map(
@@ -538,7 +549,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const tools = select || cli ? `<div id="forge-tools">${select}${cli}</div>` : '';
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
-  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${notice}${tools}`;
+  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${mark}${notice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT);

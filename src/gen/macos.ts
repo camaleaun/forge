@@ -634,7 +634,7 @@ ${saved.map(([name, i]) => {
 @implementation ForgeNumber
 - (void)controlTextDidChange:(NSNotification*)note {
   NSTextField* field = note.object;
-  long typed = 0;
+${ir.flags!.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being typed counts as unsaved\n' : ''}  long typed = 0;
   if (!g_flags[field.tag] || !read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
   g_flags[field.tag] = false;  // only the message goes: a part of a number is not taken
   sync_flags();

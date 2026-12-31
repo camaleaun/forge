@@ -105,6 +105,9 @@ export class Flag {
   // Whether the app is the default for what it opens while this is on.
   associate?: true;
 
+  // Whether this is unsaved().
+  unsaved?: true;
+
   // The number whose field this says is wrong.
   number?: { initial: number; min: number; max: number };
 
@@ -182,6 +185,17 @@ function amount(initial: number, { min, max, save }: NumberOptions): Amount {
   flag.number = { initial, min, max };
   flags.push(flag);
   return new Amount(flag);
+}
+
+// On while a window of export const windows has something that is not what is stored: for an Apply button.
+export function unsaved(): Flag {
+  let flag = flags.find((other) => other.unsaved);
+  if (!flag) {
+    flag = new Flag(`f${flags.length}`, false);
+    flag.unsaved = true;
+    flags.push(flag);
+  }
+  return flag;
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;

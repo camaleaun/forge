@@ -850,7 +850,7 @@ ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
 ${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
 void on_number(GtkEditable* field, gpointer data) {
   const int flag = GPOINTER_TO_INT(data);
-  long typed = 0;
+${ir.flags!.some((flag) => flag.unsaved) ? '  // What is being typed counts as unsaved. Only then: a field being set by the program is not to be set again.\n  if (gtk_widget_get_state_flags(GTK_WIDGET(field)) & GTK_STATE_FLAG_FOCUS_WITHIN) sync_flags();\n' : ''}  long typed = 0;
   if (!g_flags[flag] || !read_number(gtk_editable_get_text(field), flag, &typed)) return;
   g_flags[flag] = false;  // only the message goes: a part of a number is not taken
   sync_flags();

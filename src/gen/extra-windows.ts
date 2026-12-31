@@ -7,7 +7,7 @@ import { hasNumbers } from './numbers.ts';
 
 // Each window keeps its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
 // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.
-function sharingSaved(source: string, ir: Ir): string {
+function sharingSaved(source: string, ir: Ir, flavor: 'macos' | 'linux', drafting: boolean): string {
   const flags = ir.flags!;
   const n = flags.length;
   const numbers = hasNumbers(ir);
@@ -35,7 +35,23 @@ void save_and_tell() {
     .replace(/^( +)load_flags\(\);\n/gm, (line, indent: string) => `${line}${indent}keep_base();\n${indent}forge_app::add_saved_hook([] {\n${indent}  refresh_saved();\n${indent}  sync_flags();\n${indent}});\n`)
     .replaceAll('sync_flags();\n  save_flags();', 'sync_flags();\n  save_and_tell();');
   const end = called.indexOf('\n}\n', called.indexOf('void save_flags() {')) + 3;
-  return called.slice(0, end) + helpers + called.slice(end);
+  const whole = called.slice(0, end) + helpers + called.slice(end);
+  const waiting = flags.findIndex((flag) => flag.unsaved);
+  if (waiting < 0 || !drafting) return whole;
+  // unsaved(): what is stored against what the window has, including a number still being typed.
+  const kept = flags.map((flag, i) => [flag, i] as const).filter(([flag]) => flag.save !== undefined);
+  const changed = kept.filter(([flag]) => !flag.number).map(([, i]) => `g_flags[${i}] != g_base[${i}]`).join(' || ') || 'false';
+  const text = flavor === 'macos' ? 'field.first.stringValue.UTF8String' : 'gtk_editable_get_text(GTK_EDITABLE(field.first))';
+  const typed = kept.some(([flag]) => flag.number)
+    ? `  for (const auto& field : g_number_fields) {
+    long typed = 0;
+    if ((read_number(${text}, field.second, &typed) ? typed : g_number[field.second]) != g_base_number[field.second]) return true;
+  }
+`
+    : '';
+  const differs = `\nbool differs() {\n${typed}  return ${changed};\n}\n`;
+  const at = whole.indexOf('\nvoid save_and_tell() {');
+  return (whole.slice(0, at) + differs + whole.slice(at)).replace('void sync_flags() {\n', `bool differs();\n\nvoid sync_flags() {\n  g_flags[${waiting}] = differs();\n`);
 }
 
 // Where the windows hear that something was stored.
@@ -81,7 +97,7 @@ export function withWindowMembers(source: string, ir: Ir, flavor: 'macos' | 'lin
     .replace('\n private:', `${members}\n private:`)
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <cstring>\n');
   if (!saves(ir)) return out;
-  out = sharingSaved(out, ir);
+  out = sharingSaved(out, ir, flavor, own !== undefined);
   if (checked) {
     const at = out.indexOf('\nvoid save_and_tell() {');
     out = `${out.slice(0, at)}\nbool wrong_number() {\n  for (const auto& field : g_number_fields) {\n    if (g_flags[field.second]) return true;\n  }\n  return false;\n}\n${out.slice(at)}`;

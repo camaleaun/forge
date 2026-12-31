@@ -445,6 +445,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     if (!shown.has(made.values.get(made.initial)?.id ?? '')) errors.push(`${file}: choice "${made.save ?? made.id}": no <radio> has the value "${made.initial}" it starts with`);
   }
 
+  // Only a window of export const windows keeps changes back: elsewhere nothing is ever unsaved.
+  const waiting = registeredFlags().find((flag) => flag.unsaved);
+  if (waiting) {
+    const uses = (node: Node): Node | undefined => (node.enabledBy === waiting.id || node.visibleBy === waiting.id ? node : node.children.map(uses).find(Boolean));
+    for (const window of [root, ...(setup ? [setup] : [])]) {
+      const found = uses(window);
+      if (found) at(found.loc, 'unsaved() only works in a window of export const windows');
+    }
+    if (!registeredFlags().some((flag) => flag.save !== undefined)) errors.push(`${file}: unsaved() needs a state with save`);
+  }
+
   const commandNavigates = (id: string) => handlers.find((handler) => handler.id === id)?.effects.some((effect) => effect.op === 'go');
   const commands: Ir['commands'] = [];
   for (const [flag, command] of Object.entries(input.commands ?? {})) {
@@ -494,7 +505,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}) })) } : {}),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}) })) } : {}),
     messages: [],
     handlers,
     commands,
