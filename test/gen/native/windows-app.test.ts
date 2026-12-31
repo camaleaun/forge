@@ -45,7 +45,7 @@ function start(command: string, args: string[], env = process.env): Promise<{ st
 }
 
 // Generates and builds an app. NMake is the quickest generator; the default one is what users get.
-async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; windowsTables?: boolean } = {}, generator: string[] = ['-G', 'NMake Makefiles']): Promise<string> {
   const source = join(base, `${name} source`);
   const out = join(base, `${name} build`);
   ir.app.icon = 'AppIcon.icns';
@@ -673,6 +673,71 @@ describe('given generated Windows apps', { skip }, () => {
       app.stop();
       await app.exit;
     }
+  });
+
+  // The same window twice: laid out by the code written for it and from its table (windows-table.ts).
+  it('when a window is laid out from its table, then every control is where the written code puts it', async () => {
+    const [navigation, preferences] = [await navIr(), await prefsIr()];
+    const fixtures: [string, () => Ir, { i18n?: I18nGenOptions }, string[][]][] = [
+      // Hidden pages, a group inside a group, rows: first as it opens, then with the other page and the list picked.
+      ['nav', () => structuredClone(navigation), {}, [[], ['tick', 'Network\t3'], ['select', '1']]],
+      ['prefs', () => structuredClone(preferences), {}, [[]]],
+      ['wrapped', wrapIr, {}, [[], ['resize', '420', '300']]],
+      // Buttons that hug their text, a footer, two steps and a language of long texts.
+      ['footer', footerIr, {}, [[]]],
+      ['everything', everythingIr, { i18n: optionsFor({ appId: APP_ID }) }, [[], ['click', 'Next']]],
+    ];
+    for (const [name, ir, options, steps] of fixtures) {
+      const binaries = await Promise.all([false, true].map((windowsTables) => build(`${name}-${windowsTables ? 'table' : 'code'}`, ir(), { ...options, windowsTables })));
+      for (const dpi of ['96', '144']) {
+        const [written, table] = await Promise.all(binaries.map(async (binary) => {
+          const app = open(binary, { FORGE_LOCALE_PREFERENCE: 'en' });
+          const dumps = [await app.drive('wait', '200', 'dpi', dpi, 'wait', '100', 'dump')];
+          if (name === 'prefs') dumps.push(await app.drive('click', 'Preferences', 'wait', '200', 'title', 'Preferences', 'dpi', dpi, 'wait', '100', 'dump'));
+          else for (const step of steps) if (step.length) dumps.push(await app.drive(...step, 'wait', '150', 'dump'));
+          app.stop();
+          await app.exit;
+          // Where the keyboard is depends on which window Windows brought to the front.
+          return dumps.map((dump) => dump.map((line) => line.replace('+focus', '')));
+        }));
+        assert.deepEqual(table, written, `${name} at ${dpi}`);
+      }
+    }
+  });
+
+  // What the tables of a large window do besides placing (runtime/win_table.hpp): the same steps on both builds.
+  it('when a window written as tables is used, then it shows, keeps and reads back what the written one does', async () => {
+    const step = (...commands: string[]) => [...commands, 'wait', '150', 'dump'];
+    const prefs = (...commands: string[]) => step('title', 'Preferences', ...commands);
+    const fixtures: [string, () => Ir, { i18n?: I18nGenOptions }, string, string[][], string[][]][] = [
+      ['flags', flagsIr, {}, APP_ID, [step(), step('tick', 'More', 'tick', 'Big'), step('tick', 'Very big', 'tick', 'Kept')], [step()]],
+      ['fields', fieldsIr, {}, APP_ID, [step(), step('key', 'tab', 'fill', '0', '70000', 'key', 'enter'), step('fill', '0', '51413', 'wait', '100', 'key', 'tab'), step('fill', '1', 'abc')], [step()]],
+      ['window', windowIr, {}, APP_ID, [
+        step('click', 'Preferences'), prefs(), prefs('tick', 'Big'), prefs('click', 'Apply'), step('title', 'Main'),
+        prefs('fill', '0', '42'), prefs('tick', 'Big', 'click', 'Cancel'), step('title', 'Main', 'click', 'Preferences'), prefs(),
+      ], [step('click', 'Preferences'), prefs()]],
+      ['draft', draftIr, { i18n: optionsFor({ appId: `${APP_ID}.draft`, menu: false, bundle: { tag: 'pt-BR', text: PT_PACK } }) }, `${APP_ID}.draft`, [
+        step('click', 'Greet'), prefs(), prefs('select', '1'), prefs('click', 'Cancel'),
+      ], [step('click', 'Greet'), prefs()]],
+    ];
+    for (const [name, ir, options, appId, first, again] of fixtures) {
+      const [written, table] = await Promise.all([false, true].map((windowsTables) => build(`${name}-used-${windowsTables ? 'table' : 'code'}`, ir(), { ...options, windowsTables })));
+      // One after the other: both keep their values under the same key.
+      const used = async (binary: string): Promise<string[][]> => {
+        spawnSync('reg', ['delete', `HKCU\\Software\\${appId}`, '/f']);
+        const dumps: string[][] = [];
+        for (const steps of [first, again]) {
+          const app = open(binary, { FORGE_LOCALE_PREFERENCE: 'en', FORGE_APPEARANCE: 'light' });
+          await app.drive('wait', '300');
+          for (const commands of steps) dumps.push((await app.drive(...commands)).map((line) => line.replace('+focus', '')));
+          app.stop();
+          await app.exit;
+        }
+        return dumps;
+      };
+      assert.deepEqual(await used(table), await used(written), name);
+    }
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
   });
 
   it('when setup screens ask before they are left, then No stays, Yes leaves and finishing asks nothing', async () => {

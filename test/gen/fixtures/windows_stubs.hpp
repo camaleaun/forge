@@ -13,10 +13,12 @@ struct SIZE {
 };
 using HWND = int;
 using HFONT = decltype(nullptr);
+using UINT = unsigned;
 using WPARAM = long long;
 constexpr int TRUE = 1;
 constexpr int CB_SETITEMHEIGHT = 0;
 constexpr unsigned DT_NOPREFIX = 0;
+constexpr int SW_HIDE = 0, SW_SHOWNA = 8;
 
 inline int natural_widths[256];
 inline forge::win::Rect placed[256];
@@ -27,6 +29,10 @@ inline SIZE text_size(HWND control, HFONT, unsigned) { return {natural_widths[co
 inline SIZE choices_size(HWND control, HFONT) { return {natural_widths[control], 15}; }
 inline int wrapped_height(HWND control, HFONT, int width, unsigned) { return (natural_widths[control] + width - 1) / width * 15; }
 inline int paragraph(const void* natural, int width) { return (*static_cast<const int*>(natural) + width - 1) / width * 15; }
+inline SIZE row_size(HWND control, HFONT, unsigned, bool icon, unsigned dpi) { return {natural_widths[control] + (icon ? 20 : 8), static_cast<int>(dpi) / 4}; }
+inline SIZE icon_button_size(SIZE text, unsigned) { return {text.cx + 30, text.cy + 10}; }
+inline int showing[256];
+inline void ShowWindow(HWND control, int how) { showing[control] = how; }
 inline void MoveWindow(HWND control, int x, int y, int w, int h, int) { placed[control] = {x, y, w, h}; }
 inline void SendMessageW(HWND, int, WPARAM, long long) {}
 
