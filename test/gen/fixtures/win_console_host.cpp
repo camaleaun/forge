@@ -24,10 +24,13 @@ int wmain(int argc, wchar_t** argv) {
   const HANDLE screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
   FILE* out = nullptr;
   if (_wfopen_s(&out, argv[1], L"wb") != 0) return 5;
+  CONSOLE_SCREEN_BUFFER_INFO info = {};
+  if (!GetConsoleScreenBufferInfo(screen, &info)) return 6;
+  const DWORD width = info.dwSize.X < 200 ? info.dwSize.X : 200;
   for (SHORT row = 0; row < 40; ++row) {
     wchar_t line[200];
     DWORD read = 0;
-    if (!ReadConsoleOutputCharacterW(screen, line, 200, {0, row}, &read)) break;
+    if (!ReadConsoleOutputCharacterW(screen, line, width, {0, row}, &read)) break;
     while (read > 0 && line[read - 1] == L' ') --read;
     char text[800];
     const int length = WideCharToMultiByte(CP_UTF8, 0, line, static_cast<int>(read), text, sizeof text, nullptr, nullptr);

@@ -4,8 +4,8 @@
 #include "win_payload.hpp"
 
 #ifdef FORGE_XZ
-#include "lzma/Bra.h"
-#include "lzma/LzmaEnc.h"
+#include "../lzma/Bra.h"
+#include "../lzma/LzmaEnc.h"
 #else
 #include <compressapi.h>
 #endif
@@ -86,6 +86,7 @@ int main(int argc, char** argv) {
   header.size = static_cast<DWORD>(program.size());
   Bytes packed;
   if (!forge_pack::sha256(program.data(), header.size, header.hash) || !compress(program, packed, header)) return fail("cannot compress", argv[1]);
+  if (!forge_pack::sha256(packed.data(), static_cast<DWORD>(packed.size()), header.packed)) return fail("cannot compress", argv[1]);
   FILE* out = std::fopen(argv[2], "wb");
   if (!out) return fail("cannot write", argv[2]);
   const bool written = std::fwrite(&header, sizeof header, 1, out) == 1 && std::fwrite(packed.data(), 1, packed.size(), out) == packed.size();

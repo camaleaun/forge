@@ -166,6 +166,47 @@ The install wizard then has a check box, **Add a Windows Firewall exception**, t
 
 The program uses the Universal C Runtime of Windows, so it needs Windows 10 or newer. An app with [`"forge": { "install": false }`](../writing-an-app/) has none of this: its `.exe` is portable and only the program.
 
+### Compressing the download
+
+The `.exe` that is downloaded can be compressed. It is off by default, and only the Windows target reads it:
+
+```json
+"forge": { "windows": { "compress": "lzms" } }
+```
+
+The values are `"upx"`, `"xz"` and `"lzms"`; absent or `false` compresses nothing, and anything else stops the build. Only the release file changes: its name, its icon, manifest and version information are the same, `forge manifest` writes the checksum and size of the compressed file, and the `.msi` carries the program as it is.
+
+| | `"upx"` | `"xz"` | `"lzms"` |
+|---|---|---|---|
+| What the download is | the program packed by [UPX](https://upx.github.io/) | a small program of forge's that carries the app compressed with LZMA (the method of xz) | the same, compressed with LZMS, the Compression API of Windows |
+| The installed app | stays packed | as built, not compressed | as built, not compressed |
+| Starts, when run without installing | as fast as the program, about | about 0.1 s later | about 0.1 s later |
+| Processes while it runs | one | two (the small one waits, with no window) | two |
+| The build needs | UPX 5.3 or later on the machine | only Visual C++ | only Visual C++ |
+| Antivirus | packers are often looked at with suspicion | a program that writes a program to `Temp` and starts it | the same |
+| License of the code that goes into your app | GPL with an exception that lets any program packed by an unmodified UPX be distributed, open or closed, with no notice | public domain (LZMA SDK) | none: Windows has it |
+
+Measured with a mid-sized app (about 370 KB) on the CI runners of GitHub, with Microsoft Defender's real-time protection on:
+
+| | x64 | arm64 | window shows, x64 | window shows, arm64 |
+|---|---|---|---|---|
+| not compressed | 376,832 | 364,544 | 49 ms | 63 ms |
+| `"upx"` | 144,384 | 124,928 | 52 ms | 79 ms |
+| `"xz"` | 197,632 | 175,616 | 131 ms | 148 ms |
+| `"lzms"` | 196,096 | 186,880 | 132 ms | 146 ms |
+
+The times are medians of ten runs after the first. A custom scan by Defender found nothing in any of them. That says nothing certain about other machines: an unsigned download can be stopped by SmartScreen or by another antivirus, compressed or not, and packed programs more often than others. A very small app gains little or loses: the small program of `"xz"` and `"lzms"` weighs some tens of KB with the icon.
+
+**UPX is not downloaded by forge.** Get it from its [releases](https://github.com/upx/upx/releases) (or `winget install upx.upx`) and put it on `PATH`, or pass `-DFORGE_UPX=<path to upx.exe>` to CMake. Without it, or with an older one, the build stops and says so. With forge-action, add a step that installs it before the action; `"xz"` and `"lzms"` need no step.
+
+**How `"xz"` and `"lzms"` run.** The download writes the program to `%LOCALAPPDATA%\Temp\forge-<app id>-<hash of the program>` and starts it with the same arguments, folder, input and output, then waits and ends with its exit code. The file keeps the name of the download, so a release file opens the wizard and `<app>.exe` opens the app, as before; installing writes the program itself, not compressed. When it ends, the file and the folder are removed; what a stopped run leaves is removed by the next one. Ending the small program from outside ends the app too, not what the app started.
+
+- The folder is written only by the account and the administrators; run as an administrator, it is a new one that only administrators write. The SHA-256 of the program is checked through a handle that lets nobody change the file while it runs. This finds a damaged or changed file; it does not prove who made the download, which only a signature would.
+- The DLLs of both programs come from `System32`, not from the folder they are in, as for an app that installs itself.
+- Run without installing, the app registers the download (not the copy in `Temp`) to start with Windows or to open files.
+- A policy that forbids running programs from `AppData` (AppLocker, WDAC) stops them; the installed app is not affected.
+- The packing tool runs while the app is built, so the app must be built on a machine that can run programs of the architecture it is built for.
+
 ## Language variants
 
 The default packages are English: they detect the system language and download the matching language pack on first use. A language variant is the same app for one locale `<tag>` (for example `pt-BR`) that works in that language out of the box:

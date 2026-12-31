@@ -153,7 +153,7 @@ for (const method of ['lzms', 'xz'] as const) {
 
     it('when it is damaged, then it says so, ends with 1 and leaves nothing', () => {
       const bytes = readFileSync(download);
-      const at = bytes.indexOf('FPK1');
+      const at = bytes.lastIndexOf('FPK1'); // the code of the stub has the mark too
       assert.ok(at > 0);
       bytes.fill(0x5a, at + 200, at + 264);
       const damaged = join(base, `${method} damaged.exe`);

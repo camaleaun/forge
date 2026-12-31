@@ -15,6 +15,7 @@ struct Header {
   DWORD magic;
   DWORD size;              // of the program
   unsigned char hash[32];  // SHA-256 of the program
+  unsigned char packed[32];  // SHA-256 of what follows: a damaged file never reaches the decompressor
   unsigned char props[8];  // what the decoder of LZMA asks for (5 bytes); zero with LZMS
 };
 

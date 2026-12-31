@@ -16,16 +16,15 @@
 #include <shlobj.h>
 
 #ifdef FORGE_XZ
-#include "lzma/Bra.h"
-#include "lzma/LzmaDec.h"
+#include "../lzma/Bra.h"
+#include "../lzma/LzmaDec.h"
 #else
 #include <compressapi.h>
 #endif
 
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <string>
+#include <cwchar>
+#include <initializer_list>
 
 #ifndef FORGE_APP_ID
 #error FORGE_APP_ID names the folders of the app
@@ -37,10 +36,20 @@ namespace {
 
 constexpr wchar_t kPrefix[] = L"forge-" FORGE_WIDE(FORGE_APP_ID) L"-";
 
-std::wstring own_path() {
-  std::wstring path(32768, L'\0');
-  path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
-  return path;
+// Paths without std::wstring, which would more than double the size of this program.
+constexpr int kLong = 1024;
+using Path = wchar_t[kLong];
+
+bool join(Path& out, std::initializer_list<const wchar_t*> parts) {
+  int length = 0;
+  for (const wchar_t* part : parts) {
+    const int more = lstrlenW(part);
+    if (length + more >= kLong) return false;
+    std::memcpy(out + length, part, static_cast<std::size_t>(more) * sizeof(wchar_t));
+    length += more;
+  }
+  out[length] = L'\0';
+  return true;
 }
 
 bool administrator() {
@@ -55,36 +64,37 @@ bool administrator() {
 }
 
 // Who owns the folders of this run, as text: the administrators, or this account.
-std::wstring owner() {
-  if (administrator()) return L"S-1-5-32-544";
+bool owner(Path& out) {
+  if (administrator()) return join(out, {L"S-1-5-32-544"});
   HANDLE token = nullptr;
   alignas(TOKEN_USER) unsigned char user[256];
   DWORD size = 0;
-  std::wstring out;
-  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return out;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return false;
   LPWSTR text = nullptr;
+  bool ok = false;
   if (GetTokenInformation(token, TokenUser, user, sizeof user, &size) && ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user)->User.Sid, &text)) {
-    out = text;
+    ok = join(out, {text});
     LocalFree(text);
   }
   CloseHandle(token);
-  return out;
+  return ok;
 }
 
-bool create_folder(const std::wstring& path, const std::wstring& sid, bool elevated) {
+bool create_folder(const wchar_t* path, const wchar_t* sid, bool elevated) {
   // Nothing inherited from the folder above: TEMP may be anywhere.
-  const std::wstring rules = L"O:" + sid + L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" + (elevated ? std::wstring(L"(A;OICI;0x1200a9;;;BU)") : L"(A;OICI;FA;;;" + sid + L")");
+  Path rules;
+  if (!join(rules, {L"O:", sid, L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;", elevated ? L"0x1200a9;;;BU" : L"FA;;;", elevated ? L"" : sid, L")"})) return false;
   SECURITY_ATTRIBUTES security = {sizeof security, nullptr, FALSE};
-  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(rules.c_str(), SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) return false;
-  const bool made = CreateDirectoryW(path.c_str(), &security) != FALSE;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(rules, SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) return false;
+  const bool made = CreateDirectoryW(path, &security) != FALSE;
   LocalFree(security.lpSecurityDescriptor);
   return made;
 }
 
 // A folder that is what it says: not a link to somewhere else, and of the expected owner. The handle keeps anybody from
 // renaming or deleting it. INVALID_HANDLE_VALUE otherwise.
-HANDLE hold_folder(const std::wstring& path, const std::wstring& sid) {
-  const HANDLE folder = CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+HANDLE hold_folder(const wchar_t* path, const wchar_t* sid) {
+  const HANDLE folder = CreateFileW(path, READ_CONTROL | FILE_READ_ATTRIBUTES | FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                                     FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
   if (folder == INVALID_HANDLE_VALUE) return folder;
   BY_HANDLE_FILE_INFORMATION info = {};
@@ -93,7 +103,7 @@ HANDLE hold_folder(const std::wstring& path, const std::wstring& sid) {
   LPWSTR text = nullptr;
   const bool ours = GetFileInformationByHandle(folder, &info) && (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY &&
                     GetSecurityInfo(folder, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &found, nullptr, nullptr, nullptr, &descriptor) == ERROR_SUCCESS &&
-                    ConvertSidToStringSidW(found, &text) && sid == text;
+                    ConvertSidToStringSidW(found, &text) && lstrcmpW(sid, text) == 0;
   LocalFree(text);
   LocalFree(descriptor);
   if (ours) return folder;
@@ -102,34 +112,36 @@ HANDLE hold_folder(const std::wstring& path, const std::wstring& sid) {
 }
 
 // The folders that other versions and stopped runs left. What is running stays: Windows does not delete it.
-void sweep(const std::wstring& base, const std::wstring& keep, const std::wstring& sid) {
+void sweep(const wchar_t* base, const wchar_t* keep, const wchar_t* sid) {
+  Path pattern, path, inside;
   WIN32_FIND_DATAW entry;
-  const HANDLE search = FindFirstFileW((base + L"\\" + kPrefix + L"*").c_str(), &entry);
+  if (!join(pattern, {base, L"\\", kPrefix, L"*"})) return;
+  const HANDLE search = FindFirstFileW(pattern, &entry);
   if (search == INVALID_HANDLE_VALUE) return;
   do {
-    const std::wstring path = base + L"\\" + entry.cFileName;
     // The id of another app may start as this one does: only 16 hexadecimal digits follow.
-    const wchar_t* rest = entry.cFileName + wcslen(kPrefix);
-    if (path == keep || wcslen(rest) != 16 || wcsspn(rest, L"0123456789abcdef") != 16) continue;
+    const wchar_t* rest = entry.cFileName + lstrlenW(kPrefix);
+    if (std::wcslen(rest) != 16 || std::wcsspn(rest, L"0123456789abcdef") != 16) continue;
+    if (!join(path, {base, L"\\", entry.cFileName}) || lstrcmpiW(path, keep) == 0 || !join(inside, {path, L"\\*"})) continue;
     const HANDLE folder = hold_folder(path, sid);
     if (folder == INVALID_HANDLE_VALUE) continue;
     WIN32_FIND_DATAW file;
-    const HANDLE files = FindFirstFileW((path + L"\\*").c_str(), &file);
+    const HANDLE files = FindFirstFileW(inside, &file);
     if (files != INVALID_HANDLE_VALUE) {
       do {
-        if (!(file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((path + L"\\" + file.cFileName).c_str());
+        if (!(file.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && join(inside, {path, L"\\", file.cFileName})) DeleteFileW(inside);
       } while (FindNextFileW(files, &file));
       FindClose(files);
     }
     CloseHandle(folder);
-    RemoveDirectoryW(path.c_str());
+    RemoveDirectoryW(path);
   } while (FindNextFileW(search, &entry));
   FindClose(search);
 }
 
 // The file, opened so that it cannot change, when it is the program; INVALID_HANDLE_VALUE otherwise.
-HANDLE hold_program(const std::wstring& path, const forge_pack::Header& header, unsigned char* buffer) {
-  const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+HANDLE hold_program(const wchar_t* path, const forge_pack::Header& header, unsigned char* buffer) {
+  const HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
   if (file == INVALID_HANDLE_VALUE) return file;
   unsigned char hash[32];
   DWORD done = 0;
@@ -172,15 +184,18 @@ bool expand(const forge_pack::Header& header, const unsigned char* data, SIZE_T 
 #endif
 
 // Writes beside and renames, so the file is never there in half.
-bool write_program(const std::wstring& path, const unsigned char* bytes, DWORD size) {
-  const std::wstring fresh = path + L"." + std::to_wstring(GetCurrentProcessId()) + L".tmp";
-  const HANDLE file = CreateFileW(fresh.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+bool write_program(const wchar_t* path, const unsigned char* bytes, DWORD size) {
+  wchar_t id[16];
+  wsprintfW(id, L".%lu.tmp", GetCurrentProcessId());
+  Path fresh;
+  if (!join(fresh, {path, id})) return false;
+  const HANDLE file = CreateFileW(fresh, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (file == INVALID_HANDLE_VALUE) return false;
   DWORD done = 0;
   const bool ok = WriteFile(file, bytes, size, &done, nullptr) && done == size;
   CloseHandle(file);
-  if (ok && MoveFileExW(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-  DeleteFileW(fresh.c_str());
+  if (ok && MoveFileExW(fresh, path, MOVEFILE_REPLACE_EXISTING)) return true;
+  DeleteFileW(fresh);
   return false;
 }
 
@@ -200,7 +215,7 @@ int fail(const wchar_t* reason, bool quiet) {
 }
 
 // Starts the program as this one was started, waits for it and returns its exit code.
-int run(const std::wstring& program, const std::wstring& outer, bool quiet) {
+int run(const wchar_t* program, const wchar_t* outer, bool quiet) {
   STARTUPINFOW startup = {};
   GetStartupInfoW(&startup);
   const HANDLE input = GetStdHandle(STD_INPUT_HANDLE), output = GetStdHandle(STD_OUTPUT_HANDLE), error = GetStdHandle(STD_ERROR_HANDLE);
@@ -217,10 +232,14 @@ int run(const std::wstring& program, const std::wstring& outer, bool quiet) {
   startup.hStdOutput = output;
   startup.hStdError = error;
   // For what the program writes about itself, such as the start with Windows: the download, not the copy in Temp.
-  SetEnvironmentVariableW(L"FORGE_PACKED", (program + L"|" + outer).c_str());
-  std::wstring command = GetCommandLineW();  // untouched: every argument as it came
+  static wchar_t packed[33800];
+  lstrcpyW(packed, program);
+  lstrcatW(packed, L"|");
+  lstrcatW(packed, outer);
+  SetEnvironmentVariableW(L"FORGE_PACKED", packed);
   PROCESS_INFORMATION process = {};
-  if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process)) return fail(L"The program could not be started.", quiet);
+  // The command line goes untouched: every argument as it came.
+  if (!CreateProcessW(program, GetCommandLineW(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &startup, &process)) return fail(L"The program could not be started.", quiet);
   // Ending this one ends the program, as if they were one; what the program starts goes on.
   const HANDLE job = CreateJobObjectW(nullptr, nullptr);
   JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
@@ -244,7 +263,10 @@ int run(const std::wstring& program, const std::wstring& outer, bool quiet) {
 int main(int argc, char** argv) {
   bool quiet = false;
   for (int i = 1; i < argc; ++i) quiet = quiet || std::strcmp(argv[i], "--quiet") == 0;
-  const std::wstring outer = own_path(), name = outer.substr(outer.rfind(L'\\') + 1);
+  static wchar_t outer[32768];
+  const DWORD written = GetModuleFileNameW(nullptr, outer, 32768);
+  if (written == 0 || written >= 32768) return fail(L"The program could not be started.", quiet);
+  const wchar_t* name = std::wcsrchr(outer, L'\\') + 1;
 
   const HRSRC resource = FindResourceW(nullptr, MAKEINTRESOURCEW(forge_pack::kResource), RT_RCDATA);
   const HGLOBAL loaded = resource ? LoadResource(nullptr, resource) : nullptr;
@@ -253,34 +275,38 @@ int main(int argc, char** argv) {
   forge_pack::Header header = {};
   if (length > sizeof header) std::memcpy(&header, payload, sizeof header);
   constexpr DWORD kLargest = 256u << 20;
-  if (header.magic != forge_pack::kMagic || header.size == 0 || header.size > kLargest) return fail(L"This file is damaged. Download it again.", quiet);
+  unsigned char checked[32];
+  if (header.magic != forge_pack::kMagic || header.size == 0 || header.size > kLargest ||
+      !forge_pack::sha256(payload + sizeof header, static_cast<DWORD>(length - sizeof header), checked) || std::memcmp(checked, header.packed, sizeof checked) != 0) {
+    return fail(L"This file is damaged. Download it again.", quiet);
+  }
 
   auto* bytes = static_cast<unsigned char*>(VirtualAlloc(nullptr, header.size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
   if (!bytes) return fail(L"Not enough memory.", quiet);
 
   const bool elevated = administrator();
-  const std::wstring sid = owner();
+  Path sid, base;
   PWSTR local = nullptr;
-  std::wstring base;
-  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) base = std::wstring(local) + L"\\Temp";
+  const bool found = SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && join(base, {local, L"\\Temp"});
   CoTaskMemFree(local);
-  if (base.empty() || sid.empty()) return fail(L"The temporary folder of this account was not found.", quiet);
-  CreateDirectoryW(base.c_str(), nullptr);
+  if (!found || !owner(sid)) return fail(L"The temporary folder of this account was not found.", quiet);
+  CreateDirectoryW(base, nullptr);
 
-  const auto hex = [](const unsigned char* from) {
-    std::wstring out;
-    for (int i = 0; i < 8; ++i) out += {L"0123456789abcdef"[from[i] >> 4], L"0123456789abcdef"[from[i] & 15]};
-    return out;
-  };
   // The same folder for the same program, so what Windows keeps by path (the firewall) is asked once. A new one for an
   // administrator, and when the usual one cannot be used.
-  std::wstring folder_path, program;
+  Path folder_path, program;
   HANDLE folder = INVALID_HANDLE_VALUE, held = INVALID_HANDLE_VALUE;
   for (int attempt = 0; attempt < 4 && held == INVALID_HANDLE_VALUE; ++attempt) {
     unsigned char random[8] = {};
-    if (elevated || attempt >= 2) BCryptGenRandom(nullptr, random, sizeof random, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    folder_path = base + L"\\" + kPrefix + hex(elevated || attempt >= 2 ? random : header.hash);
-    program = folder_path + L"\\" + name;
+    const bool fresh = elevated || attempt >= 2;
+    if (fresh) BCryptGenRandom(nullptr, random, sizeof random, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    const unsigned char* from = fresh ? random : header.hash;
+    wchar_t hex[17] = L"";
+    for (int i = 0; i < 8; ++i) {
+      hex[2 * i] = L"0123456789abcdef"[from[i] >> 4];
+      hex[2 * i + 1] = L"0123456789abcdef"[from[i] & 15];
+    }
+    if (!join(folder_path, {base, L"\\", kPrefix, hex}) || !join(program, {folder_path, L"\\", name})) break;
     create_folder(folder_path, sid, elevated);
     folder = hold_folder(folder_path, sid);
     if (folder == INVALID_HANDLE_VALUE) continue;
@@ -289,7 +315,7 @@ int main(int argc, char** argv) {
       unsigned char hash[32];
       if (!expand(header, payload + sizeof header, length - sizeof header, bytes) || !forge_pack::sha256(bytes, header.size, hash) || std::memcmp(hash, header.hash, sizeof hash) != 0) {
         CloseHandle(folder);
-        RemoveDirectoryW(folder_path.c_str());
+        RemoveDirectoryW(folder_path);
         return fail(L"This file is damaged. Download it again.", quiet);
       }
       if (write_program(program, bytes, header.size)) held = hold_program(program, header, bytes);
@@ -304,8 +330,8 @@ int main(int argc, char** argv) {
 
   CloseHandle(held);
   // Windows keeps a program that just ended busy for a moment. What stays is removed by the next run.
-  for (int tries = 0; tries < 10 && !DeleteFileW(program.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND; ++tries) Sleep(50);
+  for (int tries = 0; tries < 10 && !DeleteFileW(program) && GetLastError() != ERROR_FILE_NOT_FOUND; ++tries) Sleep(50);
   CloseHandle(folder);
-  RemoveDirectoryW(folder_path.c_str());
+  RemoveDirectoryW(folder_path);
   return code;
 }
