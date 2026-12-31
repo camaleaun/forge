@@ -62,6 +62,10 @@ describe('given a stored text in a Windows app', () => {
     assert.match(main, /if \(id == StateId::\w+\) return text_set\(0, render\(text\)\);/);
     assert.doesNotMatch(main, /on_typed|g_typed|kTextState/);
   });
+  it('when a large window with languages has stored texts only, then it keeps no other', async () => {
+    const { main } = gen(await textsIr(`<input value={dir} /><button onClick={() => dir.set(__('Name'))}>D</button>`), { i18n: helloI18nOptions(), windowsTables: true });
+    assert.doesNotMatch(main, /g_states|kHeld|= \{\};/);
+  });
   it('when the window is large, then it is the same', async () => {
     const { main } = gen(await textsIr('<input value={dir} lines={2} />'), { windowsTables: true });
     assert.match(main, /\{0, 0, kShownLines\}/);

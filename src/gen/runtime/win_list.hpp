@@ -94,6 +94,18 @@ FORGE_ONCE void follow_list(HWND list) {
   if (table.values && picked_flags(table.values, table.flags, table.flag_count, ListView_GetNextItem(list, -1, LVNI_SELECTED))) table.changed();
 }
 
+// In dark the selection of the theme can hardly be told from the rows around it: forge colors the selected row.
+FORGE_ONCE LRESULT draw_dark_list(NMLVCUSTOMDRAW& draw) {
+  if (draw.nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+  const HWND list = draw.nmcd.hdr.hwndFrom;
+  if (draw.nmcd.dwDrawStage != CDDS_ITEMPREPAINT || !ListView_GetItemState(list, static_cast<int>(draw.nmcd.dwItemSpec), LVIS_SELECTED)) return CDRF_DODEFAULT;
+  const bool focused = GetFocus() == list;
+  draw.clrText = focused ? GetSysColor(COLOR_HIGHLIGHTTEXT) : theme::color(COLOR_WINDOWTEXT);
+  draw.clrTextBk = focused ? GetSysColor(COLOR_HIGHLIGHT) : RGB(0x50, 0x50, 0x50);
+  draw.nmcd.uItemState &= ~static_cast<UINT>(CDIS_SELECTED | CDIS_FOCUS | CDIS_HOT);
+  return CDRF_NEWFONT;
+}
+
 // What the window hears of its tables, which none of its own code sees.
 FORGE_ONCE LRESULT CALLBACK lists_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR) {
   if (message == kTableMessage) {
@@ -102,6 +114,8 @@ FORGE_ONCE LRESULT CALLBACK lists_procedure(HWND window, UINT message, WPARAM wp
   }
   DWORD_PTR data = 0;
   if (message == WM_NOTIFY && GetWindowSubclass(reinterpret_cast<const NMHDR*>(lparam)->hwndFrom, list_procedure, 1, &data)) {
+    if (reinterpret_cast<const NMHDR*>(lparam)->code == static_cast<UINT>(NM_CUSTOMDRAW))
+      return theme::dark() ? draw_dark_list(*reinterpret_cast<NMLVCUSTOMDRAW*>(lparam)) : CDRF_DODEFAULT;
     const NMLISTVIEW& item = *reinterpret_cast<const NMLISTVIEW*>(lparam);
     const bool selecting = (item.uNewState & LVIS_SELECTED) != 0;
     if (item.hdr.code == static_cast<UINT>(LVN_ITEMCHANGING)) return selecting && !reinterpret_cast<const Table*>(data)->selectable;

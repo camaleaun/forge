@@ -134,6 +134,9 @@ describe('given the tables of a Windows app', { skip }, () => {
       assert.equal((await app.drive('row', '1', '0', 'list', '1'))[0], 'list 1 -1');
       const table = controls(await app.drive('dump')).find((c) => c.type === 'SysListView32')!;
       const [background] = await app.drive('pixel', String(table.x + table.w - 6), String(table.y + table.h - 6));
+      // The selected row, the second one, can be told from the rows around it.
+      const [selected] = await app.drive('pixel', String(table.x + 6), String(table.y + 50));
+      assert.notEqual(selected, background, 'the selection shows');
       if (how !== 'rtl') assert.equal(background, appearance === 'dark' && how !== 'light' ? '2b2b2b' : 'ffffff');
       if (shots) await app.drive('shot', join(shots, `table-${how}-${appearance}.bmp`));
       app.stop();

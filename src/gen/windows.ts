@@ -519,8 +519,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     const room = held?.length ?? app.states.length;
     functions.push(room === 0 && app.saved.length === 0 ? 'void set_state(StateId, const Text&) {}\n' : fn('void set_state(StateId id, const Text& text)', [
       ...storedSet('render(text)'),
-      ...(held ? [`static constexpr StateId kHeld[] = {${held.map((id) => `StateId::${id}`).join(', ')}};`, `for (int i = 0; i < ${room}; ++i)`, '  if (kHeld[i] == id) g_states[i] = text;'] : ['g_states[static_cast<std::size_t>(id)] = text;']),
-      'refresh_all();',
+      // A window whose texts are all stored ones holds no other.
+      ...(room === 0 ? [] : held ? [`static constexpr StateId kHeld[] = {${held.map((id) => `StateId::${id}`).join(', ')}};`, `for (int i = 0; i < ${room}; ++i)`, '  if (kHeld[i] == id) g_states[i] = text;', 'refresh_all();'] : ['g_states[static_cast<std::size_t>(id)] = text;', 'refresh_all();']),
     ]));
   } else {
     const cases = app.states.filter((id) => !app.saved.includes(id)).flatMap((id) => {
