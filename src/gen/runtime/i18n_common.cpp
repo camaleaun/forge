@@ -473,10 +473,15 @@ void set_refresh_hook(void (*hook)()) { g_hook = hook; }
 
 void add_refresh_hook(void (*hook)()) {
   static void (*first)();
-  static void (*more[4])();
+#ifdef FORGE_PROGRAM
+  constexpr int most = 5;  // the refresh of what the program gives is one of them
+#else
+  constexpr int most = 4;
+#endif
+  static void (*more[most])();
   static int count;
   if (count == 0) first = g_hook;
-  if (count < 4) more[count++] = hook;
+  if (count < most) more[count++] = hook;
   g_hook = [] {
     if (first) first();
     for (int i = 0; i < count; ++i) more[i]();

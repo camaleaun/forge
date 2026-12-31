@@ -17,6 +17,8 @@ import { opensHeader } from './opens.ts';
 import { checkPieces } from './pieces.ts';
 import { generateActionsCpp } from './actions-cpp.ts';
 import { generateAppHeader } from './app-header.ts';
+import { generateProgramCpp, generateProgramHeader, isCompiled } from './program.ts';
+import type { NativeFile } from '../project/native.ts';
 import { generateCliRouter } from './cli-router.ts';
 import { generateCmake } from './cmake.ts';
 import { generateCmakeLinux } from './cmake-linux.ts';
@@ -61,6 +63,8 @@ export const I18N_RUNTIME_FILES_WINDOWS = ['i18n_loader.hpp', 'i18n.hpp', 'i18n.
 export const ICON_RUNTIME_FILES = { macos: ['icon_data.hpp', 'icon_macos.hpp'], linux: ['icon_data.hpp', 'icon_linux.hpp'], windows: ['icon_data.hpp', 'win_icon.hpp', 'win_icon.cpp'] };
 // Only apps with a right-to-left language pack carry the code that mirrors their windows.
 export const RTL_RUNTIME_FILES = { macos: ['rtl_macos.hpp'] };
+// What an app fed by its program has (src/gen/program.ts).
+export const PROGRAM_RUNTIME_FILES = ['rows.hpp', 'program_ui.hpp', 'program_ui.cpp', 'program_main.cpp'];
 export function hasIcons(ir: Ir | undefined): boolean {
   return (ir?.icons?.length ?? 0) > 0;
 }
@@ -85,7 +89,7 @@ export function runtimeFilesFor(i18n?: I18nGenOptions, target = 'macos', ir?: Ir
   // Starting with Windows and offering to open things: only for apps that do one of them.
   const system = target === 'windows' && (ir?.app.opens !== undefined || ir?.flags?.some((flag) => flag.autostart)) ? ['win_system.hpp'] : [];
   const tabled = target === 'macos' && ir !== undefined && savesByTable(ir) ? ['saved_macos.hpp'] : [];
-  return [...mirroring, ...tabled, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons];
+  return [...mirroring, ...tabled, ...RUNTIME_FILES, ...ui.filter((name) => !omitted.includes(name)), ...system, ...(hasPacks(i18n) ? loader : []), ...(needsHttp(ir, i18n) ? http : []), ...screens, ...icons, ...(ir?.program ? PROGRAM_RUNTIME_FILES : [])];
 }
 // What "forge": { "install": false } and { "darkMode": false } leave out on Windows.
 const SETUP_FILES = ['win_setup.hpp', 'win_setup.cpp', 'win_wizard.hpp', 'win_wizard.cpp'];
@@ -100,8 +104,18 @@ function dmgBackground(scale: 1 | 2): Uint8Array {
   return encodePng(width, height, rgba);
 }
 
+// The C++ files of the app, and what is generated for them to define.
+function addProgram(files: ProjectFiles, ir: Ir, i18n: boolean, native: NativeFile[]): ProjectFiles {
+  if (ir.program) {
+    files.set('forge_program.hpp', generateProgramHeader(ir));
+    files.set('program.cpp', generateProgramCpp(ir, i18n, native.some(isCompiled)));
+  }
+  for (const { name, content } of native) files.set(name, content);
+  return files;
+}
+
 // Returns relative path -> file content for the generated (not runtime) files.
-export function generateProject(source: Ir, target: string, options: { iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta; windowsTables?: boolean } = {}): ProjectFiles {
+export function generateProject(source: Ir, target: string, options: { native?: NativeFile[]; iconSvg?: string; glassLayers?: GlassLayers; i18n?: I18nGenOptions; appId?: string; meta?: PackageMeta; windowsTables?: boolean } = {}): ProjectFiles {
   const i18nMode = hasPacks(options.i18n);
   // forge's own help texts become messages in i18n mode so the packs can translate them.
   let ir = i18nMode ? withBuiltinMessages(source) : source;
@@ -113,14 +127,16 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   const mnemonics = hasMnemonics(ir.messages);
   if (mnemonics && !i18nMode) ir = englishIr(ir);
   const http = needsHttp(ir, i18n);
-  if (target === 'linux') return generateLinuxProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'linux'), options.iconSvg, options.meta ?? {});
-  if (target === 'windows') return generateWindowsProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'windows'), options.iconSvg, options.meta ?? {}, options.windowsTables);
+  const native = (options.native ?? []).map(({ name }) => name);
+  const whole = (files: ProjectFiles) => addProgram(files, ir, !!i18n, options.native ?? []);
+  if (target === 'linux') return whole(generateLinuxProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'linux'), options.iconSvg, options.meta ?? {}, native));
+  if (target === 'windows') return whole(generateWindowsProject(ir, i18n, http, options.appId ?? appIdFor(ir.app, 'windows'), options.iconSvg, options.meta ?? {}, options.windowsTables, native));
   const files: ProjectFiles = new Map([
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_macos.mm', generateMacosUi(ir, i18n)],
-    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, mnemonics: !!i18n && mnemonics, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos'), setupScreens: ir.setup !== undefined })],
+    ['CMakeLists.txt', generateCmake(ir, !!i18n, { glassIcon: options.glassLayers !== undefined, http, mnemonics: !!i18n && mnemonics, rtl: hasRtlPack(i18n), appId: options.appId ?? appIdFor(ir.app, 'macos'), setupScreens: ir.setup !== undefined, native })],
     ['dmg/setup.applescript', generateDmgSetupScript(ir)],
     ['dmg/background.png', dmgBackground(1)],
     ['dmg/background@2x.png', dmgBackground(2)],
@@ -139,16 +155,16 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (options.glassLayers) for (const [name, content] of buildGlassIcon(options.glassLayers)) files.set(name, content);
   if (ir.app.icon && options.iconSvg !== undefined) files.set(ir.app.icon, buildIcns(options.iconSvg, undefined, { paired: ir.windows !== undefined }));
-  return files;
+  return whole(files);
 }
 
-function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta): ProjectFiles {
+function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta, native: string[]): ProjectFiles {
   const files: ProjectFiles = new Map([
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_linux.cpp', generateLinuxUi(ir, appId, i18n)],
-    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: ir.setup !== undefined })],
+    ['CMakeLists.txt', generateCmakeLinux(ir, !!i18n, { http, appId, icon: !!ir.app.icon, meta, rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: ir.setup !== undefined, native })],
     [`${appId}.desktop`, generateDesktopEntry(ir, appId, meta)],
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
@@ -189,14 +205,14 @@ function hasSetupScreens(ir: Ir): boolean {
   return ir.setup !== undefined && ir.app.install !== false;
 }
 
-function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta, tables?: boolean): ProjectFiles {
+function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: boolean, appId: string, iconSvg: string | undefined, meta: PackageMeta, tables: boolean | undefined, native: string[]): ProjectFiles {
   const icon = ir.app.icon !== undefined && iconSvg !== undefined;
   const files: ProjectFiles = new Map([
     ['forge_app.hpp', generateAppHeader(ir, !!i18n, http, !!i18n?.bundle, true)],
     ['actions.cpp', generateActionsCpp(ir, !!i18n)],
     ['cli_router.cpp', generateCliRouter(ir, !!i18n)],
     ['ui_windows.cpp', generateWindowsUi(ir, i18n, false, appId, ir.windows && { windows: ir.windows.map((other) => other.name) }, tables)],
-    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir) })],
+    ['CMakeLists.txt', generateCmakeWindows(ir, !!i18n, { http, meta, appId, icon, icons: hasIcons(ir), rtl: hasRtlPack(i18n), mnemonics: !!i18n && hasMnemonics(ir.messages), setupScreens: hasSetupScreens(ir), native })],
     ['app.rc', generateResources(ir, icon, meta)],
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],

@@ -7,6 +7,7 @@ import { loadProjectI18n } from '../i18n/project.ts';
 import type { Ir } from '../ir/types.ts';
 import { appIdFor } from '../project/app-id.ts';
 import { buildProjectIr } from '../project/build.ts';
+import { loadNative } from '../project/native.ts';
 import { projectPaths } from '../project/paths.ts';
 import { unionMessages } from '../project/messages.ts';
 import { readPackageMeta } from '../project/package-meta.ts';
@@ -27,6 +28,11 @@ export async function build(options: BuildOptions): Promise<number> {
   const { ir, errors, iconSvg, glassLayers, pkg } = await buildProjectIr(resolve(options.project), options.target);
   if (!ir || !pkg) {
     for (const error of errors) console.error(`error: ${error}`);
+    return 1;
+  }
+  const native = loadNative(options.project, ir.app.version);
+  if (native.errors.length > 0) {
+    for (const error of native.errors) console.error(`error: ${error}`);
     return 1;
   }
   const i18n = loadProjectI18n(resolve(options.project), ir, pkg, await unionMessages(resolve(options.project), { target: options.target, ir }));
@@ -67,7 +73,7 @@ export async function build(options: BuildOptions): Promise<number> {
   };
   let files: ProjectFiles;
   try {
-    files = generateProject(ir, options.target, { iconSvg, glassLayers, appId, meta: readPackageMeta(resolve(options.project)), ...(i18nOptions ? { i18n: i18nOptions } : {}) });
+    files = generateProject(ir, options.target, { iconSvg, glassLayers, native: native.files, appId, meta: readPackageMeta(resolve(options.project)), ...(i18nOptions ? { i18n: i18nOptions } : {}) });
   } catch (error) {
     console.error(`error: ${(error as Error).message}`);
     return 1;
