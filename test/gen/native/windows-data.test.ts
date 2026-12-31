@@ -1,7 +1,7 @@
 // The tables, stored texts and file dialogs of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -185,13 +185,14 @@ describe('given the tables of a Windows app', { skip }, () => {
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
     const torrent = join(base, 'one.torrent');
     writeFileSync(torrent, '');
+    const long = () => realpathSync.native(torrent);  // the runner's temporary folder has a short 8.3 name
     const app = open(made.choose);
     const texts = (out: string[]) => controls(out.slice(out.findIndex((line) => line.startsWith('window '))))
       .filter((c) => c.type === 'Static').map((c) => c.text);
     const first = await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300', 'dump');
     assert.equal(first[0], 'dialog closed');
     assert.deepEqual(texts(first), ['C:\\Downloads', 'none']);
-    assert.deepEqual(texts(await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump')), ['C:\\Downloads', torrent]);
+    assert.deepEqual(texts(await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump')), ['C:\\Downloads', long()]);
     // A folder dialog accepted as it opens gives the folder it shows.
     const [folder] = texts(await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump'));
     assert.notEqual(folder, 'C:\\Downloads');
