@@ -29,6 +29,13 @@ describe('given a tray app with a one-colour tray icon', async () => {
       assert.equal(alpha[0], 0, 'outside the disc');
     }
   });
+  it('when a second shape lies over the first, then the two are drawn together', () => {
+    const over = RING.replace('</svg>', '<path fill="#000000" d="M0 8H12V10H0Z"/></svg>');
+    const alpha = alphas(generateProject(ir, 'macos', { traySvg: over }).get('forge_tray_template.hpp') as string, 'kTrayTemplate2x');
+    assert.equal(alpha[18 * 36 + 4], 255, 'where both are');
+    assert.equal(alpha[18 * 36 + 18], 255, 'the second one over the hole of the first');
+    assert.equal(alpha[14 * 36 + 18], 0, 'the rest of the hole');
+  });
   it('when the app starts, then the status item takes it as a template image', () => {
     assert.match(code, /#include "forge_tray_template\.hpp"/);
     assert.match(code, /forge_tray::add\([^\n]*\n[ \t]*forge_tray::use_template\(kTrayTemplate, kTrayTemplate2x\);/);
