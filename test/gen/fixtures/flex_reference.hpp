@@ -76,6 +76,14 @@ struct Item {
   const void* wrap_context = nullptr;
 };
 
+// Is it a text that wraps, or a box that holds one?
+inline bool holds_wrap(const Item& item) {
+  if (item.wrap) return true;
+  for (const Item* child : item.children)
+    if (holds_wrap(*child)) return true;
+  return false;
+}
+
 // `available` is the width the parent has for the item (kAuto: no limit); it only matters where a text wraps.
 inline Size measure(const Item& item, int available = kAuto) {
   const Style& style = item.style;
@@ -86,15 +94,17 @@ inline Size measure(const Item& item, int available = kAuto) {
   int along = 0, across = 0, count = 0;
   int left_over = room;  // in a row, what the texts that wrap can still take
   if (style.horizontal && room != kAuto) {
+    int shares = 0;
     for (const Item* child : item.children)
-      if (!child->hidden && !child->wrap) left_over -= measure(*child).w;
+      if (!child->hidden && holds_wrap(*child)) ++shares;
+      else if (!child->hidden) left_over -= measure(*child).w;
     for (const Item* child : item.children)
       if (!child->hidden) left_over -= style.gap;
-    left_over = std::max(0, left_over + style.gap);
+    left_over = std::max(0, left_over + style.gap) / std::max(1, shares);
   }
   for (const Item* child : item.children) {
     if (child->hidden) continue;
-    const Size inner = measure(*child, !style.horizontal ? room : child->wrap ? left_over : kAuto);
+    const Size inner = measure(*child, !style.horizontal ? room : holds_wrap(*child) ? left_over : kAuto);
     along += style.horizontal ? inner.w : inner.h;
     across = std::max(across, style.horizontal ? inner.h : inner.w);
     ++count;
@@ -125,14 +135,14 @@ inline void arrange(Item& item, const Rect& rect) {
   if (row) {
     for (const Item* child : item.children) {
       if (child->hidden) continue;
-      if (child->wrap) ++wrapping;
+      if (holds_wrap(*child)) ++wrapping;
       else taken += measure(*child).w;
       taken += style.gap;
     }
     taken = std::max(0, taken - style.gap);
   }
   const auto size_of = [&](const Item& child) {
-    return measure(child, !row ? width : child.wrap ? std::max(0, width - taken) / wrapping : kAuto);
+    return measure(child, !row ? width : holds_wrap(child) ? std::max(0, width - taken) / wrapping : kAuto);
   };
   int used = 0, count = 0;
   int growing = 0;

@@ -333,14 +333,16 @@ export class Layout {
       scope.add(`if (available != -1 && size.cx > available) size = {available, ${this.wrapped(widget)}};`);
     } else {
       const row = this.horizontal(scope, widget);
+      const framed = widget.frame !== undefined;
       const limit = !width ? 'available' : width.auto ? scope.local('limit', `${scope.local('set_w', width.expr)} < 0 ? available : set_w`) : width.expr;
-      scope.add(`const int room = ${limit} == -1 ? -1 : ${atLeastZero(minus(limit, left, right), true)};`);
+      scope.add(`const int room = ${limit} == -1 ? -1 : ${atLeastZero(minus(limit, left, right, ...(framed ? ['S(18)'] : [])), true)};`);
       const kids = this.shown(widget);
       const gap = value(node, 'gap', node.gap);
-      const held = kids.filter((child) => !isWrapLeaf(child));
+      const held = kids.filter((child) => !wrapsInside(child));
+      const wrapping = kids.filter(wrapsInside);
       let leftOver = '-1';
-      if (row !== 'false' && kids.some(isWrapLeaf)) {
-        // In a row, what the texts that wrap can still take.
+      if (row !== 'false' && wrapping.length > 0) {
+        // In a row, what those that hold a text that wraps can still take, in equal parts.
         scope.add('int left_over = room;');
         const inner = new Scope();
         for (const child of held) {
@@ -349,17 +351,25 @@ export class Layout {
         }
         if (gap !== '0') for (const child of kids) inner.add(child.flag === undefined ? `left_over -= ${gap};` : `if (${child.flag}) left_over -= ${gap};`);
         inner.add(`left_over = larger(0, left_over${gap === '0' ? '' : ` + ${gap}`});`);
+        if (wrapping.length > 1) {
+          inner.add(`int wrapping = 0;`, ...wrapping.map((child) => (child.flag === undefined ? '++wrapping;' : `if (${child.flag}) ++wrapping;`)), 'left_over /= larger(1, wrapping);');
+        }
         scope.add(`if (${row === 'true' ? '' : `${row} && `}room != -1) {`, ...inner.lines.map((line) => `  ${line}`), '}');
         leftOver = 'left_over';
       }
       scope.add('int along = 0, across = 0, count = 0;');
       for (const child of kids) {
-        const dim = this.dims(scope, child, pick(row, isWrapLeaf(child) ? leftOver : '-1', 'room'));
+        const dim = this.dims(scope, child, pick(row, wrapsInside(child) ? leftOver : '-1', 'room'));
         const body = `along += ${pick(row, dim.w(), dim.h())}; across = larger(across, ${pick(row, dim.h(), dim.w())}); ++count;`;
         scope.add(child.flag === undefined ? body : `if (${child.flag}) { ${body} }`);
       }
       if (gap !== '0') scope.add(`if (count > 0) along += ${gap} * (count - 1);`);
       scope.add(`SIZE size = {${pick(row, 'along', 'across')}, ${pick(row, 'across', 'along')}};`);
+      if (framed) {
+        // The group box: its title on the line at the top, and its border around the rest.
+        const title = scope.local(`t_${name}`, `text_size(h[${widget.frame!.control}], ${this.context.font(widget.frame!)}, DT_NOPREFIX)`, 'SIZE');
+        scope.add(`size.cx = larger(size.cx + S(18), ${title}.cx + S(24));`, 'size.cy += S(26);');
+      }
     }
     const [wide, tall] = [sum(left, right), sum(top, bottom)];
     if (wide !== '0') scope.add(`size.cx += ${wide};`);
@@ -435,11 +445,11 @@ export class Layout {
 
     // In a row, what the texts that wrap share is what the others leave.
     let share = '-1';
-    if (wraps && row !== 'false' && kids.some(isWrapLeaf)) {
+    if (wraps && row !== 'false') {
       this.needsLarger = true;
       scope.add(`int taken_${name} = 0, wrapping_${name} = 0;`);
       for (const child of kids) {
-        const body = `${isWrapLeaf(child) ? `++wrapping_${name};` : `taken_${name} += ${this.dims(scope, child).w()};`}${gap === '0' ? '' : ` taken_${name} += ${gap};`}`;
+        const body = `${wrapsInside(child) ? `++wrapping_${name};` : `taken_${name} += ${this.dims(scope, child).w()};`}${gap === '0' ? '' : ` taken_${name} += ${gap};`}`;
         scope.add(child.flag === undefined ? body : `if (${child.flag}) { ${body} }`);
       }
       if (gap !== '0') scope.add(`taken_${name} = larger(0, taken_${name} - ${gap});`);
@@ -447,7 +457,7 @@ export class Layout {
     }
     const sizes = items.map(({ child }) => {
       if (!child) return undefined;
-      const available = wrapsInside(child) ? pick(row, isWrapLeaf(child) ? share : '-1', innerW()) : '-1';
+      const available = wrapsInside(child) ? pick(row, share, innerW()) : '-1';
       return this.dims(scope, child, available);
     });
     // Only what is used gets measured.
