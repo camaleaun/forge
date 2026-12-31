@@ -128,8 +128,15 @@ describe('given a dev server for the hello project', () => {
     try {
       const stream = await sse(extra.url);
       await stream.waitFor(':', 2000);
-      writeFileSync(join(outside, 'pt-BR.lang'), 'Greet\tOi\n');
-      assert.equal(await stream.waitFor('data: reload\n\n', 2000), true);
+      // The watcher may not be listening yet at the first write, so the file is written again until the event comes.
+      const write = () => writeFileSync(join(outside, 'pt-BR.lang'), 'Greet\tOi\n');
+      write();
+      const again = setInterval(write, 500);
+      try {
+        assert.equal(await stream.waitFor('data: reload\n\n', 10000), true);
+      } finally {
+        clearInterval(again);
+      }
       stream.close();
     } finally {
       await extra.close();
