@@ -25,6 +25,10 @@ describe('given a Windows app with states that are on or off', () => {
     assert.match(code, /load_flags\(\);\n  sync_flags\(\);\n  layout\(\);/);
     assert.match(code, /sync_flags\(\);\n  save_flags\(\);/);
   });
+  it('when Enter is pressed on a box, then the default button answers, in apps with boxes only', () => {
+    assert.match(window(), /handle_key<true>\(/);
+    assert.doesNotMatch(window(helloIr()), /handle_key<true>/);
+  });
   it('when an app has none, then nothing of it is in the program', () => {
     assert.doesNotMatch(window(helloIr()), /g_flags|sync_flags|BS_CHECKBOX|draw_check/);
   });

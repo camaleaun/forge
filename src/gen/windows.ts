@@ -685,7 +685,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     'while (GetMessageW(&message, nullptr, 0, 0) > 0) {',
   );
   if (ownKeys) {
-    run.push(`  if (handle_key(message, g_window, primary_button(), ${cancel})) continue;`);
+    run.push(`  if (handle_key${toggles.length > 0 ? '<true>' : ''}(message, g_window, primary_button(), ${cancel})) continue;`);
   } else {
     run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && (message.lParam & (1 << 30))) continue;  // held down: once');
   }

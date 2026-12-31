@@ -280,12 +280,15 @@ inline void set_enabled(HWND window, HWND control, bool enabled, HWND primary) {
   if (enabled && GetFocus() == window) focus_default(window, primary);
 }
 
-// A button that Enter presses: not a check box or a radio, which the default button answers for.
 inline bool is_button(HWND control) {
   wchar_t type[8] = L"";
   GetClassNameW(control, type, 8);
+  return lstrcmpiW(type, L"Button") == 0;
+}
+// A check box or a radio: Enter leaves it as it is and presses the default button.
+inline bool is_toggle(HWND control) {
   const LONG kind = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK;
-  return lstrcmpiW(type, L"Button") == 0 && (kind <= BS_DEFPUSHBUTTON || kind == BS_OWNERDRAW);
+  return kind == BS_AUTOCHECKBOX || kind == BS_AUTORADIOBUTTON;
 }
 
 inline bool dropped_down(HWND focus) {
@@ -296,12 +299,13 @@ inline bool dropped_down(HWND focus) {
 
 // Enter presses the focused button or else the default one, Escape the cancel button; a key held down must not walk
 // through the screens. True when the key was one of these (an open dropdown keeps them).
+template <bool kToggles = false>
 inline bool handle_key(const MSG& message, HWND window, HWND primary, HWND cancel) {
   if (message.message != WM_KEYDOWN || (message.wParam != VK_RETURN && message.wParam != VK_ESCAPE)) return false;
   const HWND focus = GetFocus();
   if (focus && dropped_down(focus)) return false;
   HWND target = cancel;
-  if (message.wParam == VK_RETURN) target = focus && GetParent(focus) == window && is_button(focus) ? focus : primary;
+  if (message.wParam == VK_RETURN) target = focus && GetParent(focus) == window && is_button(focus) && !(kToggles && is_toggle(focus)) ? focus : primary;
   if (target && !(message.lParam & (1 << 30)) && IsWindowEnabled(target))
     SendMessageW(window, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(target), BN_CLICKED), reinterpret_cast<LPARAM>(target));
   return true;
