@@ -13,6 +13,10 @@ export type TextValue = { kind: 'literal'; value: string } | MessageText;
 export type GoTarget = 'next' | 'back' | { step: string };
 export type Effect = { op: 'set'; state: string; value: TextValue } | { op: 'go'; to: GoTarget } | { op: 'quit' } | { op: 'open'; url: string } | { op: 'window'; name: string } | { op: 'close' } | { op: 'save' } | { op: 'finish' } | { op: 'open-app' } | { op: 'language'; action: 'retry' | 'english' };
 
+// A state computed from others: not(a), or all of them (enabled inside a <group> that is enabled too). What it is made
+// of always comes before it in Ir.flags.
+export type Derived = { op: 'not'; of: string } | { op: 'all'; of: string[] };
+
 // `file` is set only for a file other than the entry (App.tsx or App.css), relative to the app folder.
 export type Loc = [line: number, column: number, file?: string];
 export type Style = Record<string, string | number | number[]>;
@@ -81,7 +85,7 @@ export type Ir = {
   windows?: { name: string; root: Node }[];
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true }[];
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number }; unsaved?: true; derived?: Derived }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

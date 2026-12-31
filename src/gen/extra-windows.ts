@@ -1,9 +1,37 @@
 // export const windows: each one is generated like the app, from its own <window>, and then turned from a program
 // into a function of the running one. It is built the first time, shown again afterwards, and keeps what is ticked
 // in it until saveSettings().
-import type { Ir } from '../ir/types.ts';
+import type { Ir, Node } from '../ir/types.ts';
 import { hasChoices } from './choices.ts';
 import { hasNumbers } from './numbers.ts';
+
+const nodesOf = (node: Node): Node[] => [node, ...node.children.flatMap(nodesOf)];
+
+// The states a window of export const windows carries: the ones it uses, every value of a choice it uses, what a
+// derived state is made of, and unsaved(). Every window reads, stores and compares its own, so the others would cost
+// code in each of them.
+export function windowFlags(ir: Ir, root: Node): Ir['flags'] {
+  const flags = ir.flags ?? [];
+  const byId = new Map(flags.map((flag) => [flag.id, flag]));
+  const used = new Set<string>();
+  const use = (id: string | undefined): void => {
+    if (id === undefined || used.has(id)) return;
+    used.add(id);
+    const { choice, derived } = byId.get(id)!;
+    if (choice) flags.filter((other) => other.choice?.group === choice.group).forEach((other) => use(other.id));
+    if (derived) (derived.op === 'not' ? [derived.of] : derived.of).forEach(use);
+  };
+  const nodes = nodesOf(root);
+  for (const node of nodes) [node.checked, node.enabledBy, node.visibleBy, node.number].forEach(use);
+  // A language chosen in a window that saves is put back when the window is left without saving. That is written
+  // with what saving needs, so a window with no saved state of its own keeps the ones of the app.
+  const saves = nodes.some((node) => ir.handlers.find((handler) => handler.id === node.on?.click)?.effects.some((effect) => effect.op === 'save'));
+  if (saves && nodes.some((node) => node.select && 'language' in node.select) && ![...used].some((id) => byId.get(id)!.save !== undefined)) {
+    flags.filter((flag) => flag.save !== undefined).forEach((flag) => use(flag.id));
+  }
+  if (used.size > 0) flags.filter((flag) => flag.unsaved).forEach((flag) => use(flag.id));
+  return used.size > 0 ? flags.filter((flag) => used.has(flag.id)) : undefined;
+}
 
 // Each window keeps its own copy of the states. Before saving, it takes what is stored now and keeps what it changed
 // itself (g_base is what it last read), so it never writes back an old copy; then the others read again.

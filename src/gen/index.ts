@@ -1,4 +1,4 @@
-import { asLinuxWindow, asMacWindow, withWindowMembers } from './extra-windows.ts';
+import { asLinuxWindow, asMacWindow, windowFlags, withWindowMembers } from './extra-windows.ts';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,8 +122,11 @@ export function generateProject(source: Ir, target: string, options: { iconSvg?:
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.mm', generateMacosUi(screensOf(ir), i18n && { ...i18n, menu: false }, options.appId ?? appIdFor(ir.app, 'macos')));
   for (const { name, root } of ir.windows ?? []) {
-    const own = generateMacosUi(windowOf(ir, root), i18n && { ...i18n, menu: false });
-    files.set(`ui_window_${name}.mm`, asMacWindow(withWindowMembers(own, ir, 'macos', name), ir, name));
+    // The members are written with the same states as the window: they find them by number.
+    const view = windowOf(ir, root);
+    const members = { ...view, windows: ir.windows };
+    const own = generateMacosUi(view, i18n && { ...i18n, menu: false });
+    files.set(`ui_window_${name}.mm`, asMacWindow(withWindowMembers(own, members, 'macos', name), members, name));
   }
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
@@ -146,8 +149,10 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.cpp', generateLinuxUi(screensOf(ir), appId, i18n && { ...i18n, menu: false }, true));
   for (const { name, root } of ir.windows ?? []) {
-    const own = generateLinuxUi(windowOf(ir, root), appId, i18n && { ...i18n, menu: false });
-    files.set(`ui_window_${name}.cpp`, asLinuxWindow(withWindowMembers(own, ir, 'linux', name), ir, name));
+    const view = windowOf(ir, root);
+    const members = { ...view, windows: ir.windows };
+    const own = generateLinuxUi(view, appId, i18n && { ...i18n, menu: false });
+    files.set(`ui_window_${name}.cpp`, asLinuxWindow(withWindowMembers(own, members, 'linux', name), members, name));
   }
   if (i18n) files.set('messages.cpp', generateMessagesCpp(ir, i18n));
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
@@ -161,7 +166,7 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   return files;
 }
 
-const windowOf = (ir: Ir, root: Ir['root']): Ir => ({ ...ir, root, setup: undefined, windows: undefined });
+const windowOf = (ir: Ir, root: Ir['root']): Ir => ({ ...ir, root, setup: undefined, windows: undefined, flags: windowFlags(ir, root) });
 
 // The screens of setup are generated like the app, from their own window.
 const screensOf = (ir: Ir): Ir => ({ ...ir, root: ir.setup!, setup: undefined, windows: undefined });

@@ -63,7 +63,10 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   const handlerFor = (fn: Handler): string => {
     const known = handlerIds.get(fn);
     if (known) return known;
-    const id = fn.name || `handler_${handlers.length}`;
+    // Two handlers written in place have the same name (onClick): each needs its own.
+    const name = fn.name || `handler_${handlers.length}`;
+    let id = name;
+    for (let n = 2; handlers.some((handler) => handler.id === id); n++) id = `${name}_${n}`;
     handlerIds.set(fn, id);
     try {
       handlers.push({ id, effects: traceHandler(id, fn) });
