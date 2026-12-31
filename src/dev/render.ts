@@ -292,7 +292,7 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const choose = node.choose ? ` data-choose="${esc(state!)}" data-what="${what}"${filter ? ` data-filter="${esc(`${shown(filter.name)} (${filter.extensions.map((extension) => `.${extension}`).join(', ')})`)}"` : ''}` : '';
       const click = node.on?.click ? ` data-click="${esc(node.on.click)}"` : choose;
       const waits = node.disabledDuringDownload ? ' data-waits-download' : '';
-      const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '') + enabledBy(ir, node);
+      const marks = (node.primary ? ' data-primary' : '') + (node.cancel ? ' data-cancel' : '') + (node.shield ? ' data-shield' : '') + enabledBy(ir, node);
       if (node.icon === undefined) return `<button type="button"${attrs}${bound}${click}${waits}${marks}${style}>${text}</button>`;
       // The text has an element of its own: the script replaces the content of what is bound.
       const icon = iconSvg(ir.icons![node.icon], '', [BUTTON_ICON_SIZE, BUTTON_ICON_SIZE], page.gradients);
@@ -490,6 +490,7 @@ function run(id){
     if(e.op==='go'){showStep(e.to);return;}
     if(e.op==='quit'){showStep(0);notice(true);return;}
     if(e.op==='language')return;
+    if(e.op==='install'||e.op==='uninstall'){pretendInstall();return;}
     if(e.op==='window'){openWindow(e.name);return;}
     if(e.op==='save'){save();return;}
     if(e.op==='close'){if(!refused)closeWindow();return;}
@@ -764,6 +765,34 @@ function shortcut(e){
   found.click();
   return true;
 }
+// Setup screens that drive the installation (only the app knows the handlers): nothing is installed. ?install=failed or
+// refused ends it that way, and ?situation=update, same, older or remove opens the screen of that situation.
+function asked(name){var m=new RegExp('[?&]'+name+'=([a-z]+)').exec(typeof location!=='undefined'&&location.search?location.search:'');return m?m[1]:'';}
+function told(role,text){
+  (data.states||[]).forEach(function(s){if(s.install===role){values[s.id]={kind:'literal',value:text};renderState(s.id);}});
+}
+function status(value){
+  flagList.forEach(function(f){if(f.install==='status')on[f.id]=f.choice.value===value;});
+  sync();
+}
+function pretendInstall(){
+  var end=asked('install')||'done';
+  if(end==='ready')return;
+  status('installing');
+  var finish=function(){
+    if(end==='failed')told('error','The installation failed (preview)');
+    status(end);
+  };
+  if(typeof setTimeout==='function')setTimeout(finish,1500);else finish();
+}
+function situation(){
+  var wanted=asked('situation');
+  var group=data.root.children.filter(function(c){return c.kind==='steps';})[0];
+  var found=group&&wanted&&group.children.filter(function(c){return c['for']===wanted;})[0];
+  if(!found)return;
+  told('installedVersion','0.0.9');
+  showStep({step:found.id});
+}
 tables();
 menus();
 boxes();
@@ -843,6 +872,7 @@ fields();
 choosers();
 texts_.forEach(function(s){baseText[s.id]=tr(values[s.id]);});
 readTexts();
+situation();
 showAll();
 function storedLanguage(){try{return localStorage.getItem('forge-lang');}catch(e){return null;}}
 function queryLang(){
@@ -959,6 +989,9 @@ function document_(title: string, body: string, script: string, css = ''): strin
 `;
 }
 
+// A button with a shield: what asks for an administrator on Windows.
+const SHIELD_CSS = '\n[data-shield]::before{content:"\\1F6E1";margin-right:4px}';
+
 export function renderPage(app: Ir, options: { languages?: string[]; setup?: boolean; window?: string } = {}): string {
   // The setup screens are a window of their own: the preview shows them in place of the app.
   const own = app.windows?.find((window) => window.name === options.window)?.root;
@@ -998,7 +1031,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
   const has = (node: Node, test: (node: Node) => boolean): boolean => test(node) || node.children.some((child) => has(child, test));
-  const css = (has(ir.root, (node) => node.style.overflow === 'scroll') ? SCROLL_CSS : '') + (has(ir.root, (node) => node.table !== undefined) ? TABLE_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 || tray ? MENU_CSS : '') + (tray ? TRAY_CSS : '') + (ir.windows ? WINDOW_CSS : '');
+  const css = (has(ir.root, (node) => node.style.overflow === 'scroll') ? SCROLL_CSS : '') + (has(ir.root, (node) => node.table !== undefined) ? TABLE_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (has(ir.root, (node) => node.shield === true) ? SHIELD_CSS : '') + (menus.length > 0 || page.popups.length > 0 || tray ? MENU_CSS : '') + (tray ? TRAY_CSS : '') + (ir.windows ? WINDOW_CSS : '');
   return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT, css);
 }
 

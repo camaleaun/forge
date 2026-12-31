@@ -492,6 +492,44 @@ On macOS and Linux, which have no installer, the screens show on the first run: 
 
 The preview shows them at `/?setup`; add `&theme=light` or `&theme=dark` to see one theme, `&lang=pt-BR` a language and `&all` every screen at once.
 
+### Screens that drive the installation
+
+By default `finish` installs for all users with the Start menu and desktop shortcuts, and updating or removing asks a question of Windows. The screens can take all of that over. None of it changes an app that does not use it.
+
+```tsx
+const folder = state('', { install: 'folder' });
+const desktop = state(true, { install: 'desktop' });
+const busy = is(installStatus(), 'installing');
+
+<input value={folder} />
+<button onClick={chooseFolder(folder)}>{__('&Browse...')}</button>
+<checkbox checked={desktop}>{__('&Desktop shortcut')}</checkbox>
+<view visible={busy}><progress indeterminate /></view>
+<text visible={is(installStatus(), 'failed')}>{installError()}</text>
+<button shield primary onClick={install} enabled={not(busy)}>{__('&Install')}</button>
+<button onClick={finish} visible={is(installStatus(), 'done')}>{__('&Finish')}</button>
+```
+
+**Choices.** `state(…, { install: … })`, without `save`, one of each:
+
+| `install` | What it chooses |
+|---|---|
+| `'folder'` | A text state, shown in an `<input>`: where the program goes. It starts with the usual folder; `chooseFolder()` adds the app's name to the folder picked. |
+| `'startMenu'`, `'desktop'` | The shortcuts. Without a state, each one is made. |
+| `'quickLaunch'` | A Quick Launch shortcut, of the person who installs. |
+| `'firewall'` | The inbound rule of the firewall (needs `"firewall": true`). Updates keep the answer. |
+| `'deleteSettings'` | On the remove screen: the settings and downloaded languages go too. |
+
+**The folder.** For all users it must be in Program Files: a new folder there, the usual one, or where the app already is. Anything else fails, saying why. The step that runs as an administrator checks this itself, because the installed program runs elevated to remove itself, so nobody but an administrator may be able to change it. With `"standardUser": "per-user"`, an installation for one account takes any full path of a drive.
+
+**Buttons and status.** `install` installs while the screens stay open; pressing it again tries again. `finish` installs first if that was not done yet, then opens the installed app. `is(installStatus(), …)` is `'ready'`, `'installing'`, `'done'`, `'refused'` (no administrator) or `'failed'`, and `installError()` is why. While installing the window takes no command and does not close. There is no percentage: use `<progress indeterminate>`. `<button shield>` shows the shield of Windows when an administrator will be asked for; it needs a button without colors or icon.
+
+**Settings.** In these screens nothing with `save` is stored until the program is installed, and `autostart` and `associate` then name the installed program. `associate` is a checkbox there: after installing, the app is offered and the Default apps of Windows open. Nothing is stored when the screens are left or the app is run without installing, and an update keeps what was stored.
+
+**An installation that is there.** A `<step for="update">`, `for="same"`, `for="older"` or `for="remove"` takes the place of that question of Windows; a situation without a step keeps the question. `installedVersion()` is the version there. `install` updates or reinstalls; `uninstall` removes, from the `for="remove"` step. `--quiet` never shows screens. `next` and `back` stay among steps with the same `for`, and the first `<step>` has none.
+
+On macOS and Linux there is no installer: `install` is `finish`, the choices and `shield` do nothing, `installStatus()` stays `'ready'` and the `for` steps never show. In the preview, `/?setup&situation=update` opens one of those screens, and `install` pretends (`&install=failed` or `&install=refused`).
+
 ## Header, content and footer with plain views
 
 There is no special footer element: a screen is a column of plain `<view>`s with classes, styled in the screen's own CSS file. The step fills the window, and the content view takes the free space with `flex: 1`, so the footer stays at the bottom edge when the window or the screen changes size:
