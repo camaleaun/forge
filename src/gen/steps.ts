@@ -1,4 +1,3 @@
-import { savedTexts } from './extra-windows.ts';
 
 // What the native generators need to know about <steps> and the navigation effects of an app.
 import { textOf } from '../ir/text.ts';
