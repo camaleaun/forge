@@ -353,17 +353,17 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal(await app.exit, 0);
   });
 
-  for (const [locale, title, buttons] of [['en', 'Welcome to the hello setup', ['Just &open', '&Next', 'Cancel']], ['pt-BR', 'Bem-vindo à instalação do hello', ['Só a&brir', '&Avançar', 'Cancelar']]] as const) {
-    it(`when the release file is opened in ${locale}, then it offers to install, and just opening shows the app`, async () => {
+  // For an administrator, as on the CI runners; what others are offered is in windows-installers.test.ts.
+  for (const [locale, title, buttons] of [['en', 'Welcome to the hello setup', ['&Next', 'Cancel']], ['pt-BR', 'Bem-vindo à instalação do hello', ['&Avançar', 'Cancelar']]] as const) {
+    it(`when the release file is opened in ${locale}, then it offers to install in that language`, async () => {
       const app = open(releaseFile(hello), { FORGE_LOCALE: locale });
       const page = await app.drive('setup', 'dump');
       assert.equal(page[0], 'window 581 401 hello');
       assert.ok(page.some((line) => line.endsWith(` ${title}`)), page.join('\n'));
       assert.deepEqual(page.filter((line) => line.startsWith('Button')).map((line) => line.replace(/^Button( \d+){4} \S+ /, '')), buttons);
       assert.ok(page.some((line) => line.startsWith('Button 378 362 88 26 on')), page.join('\n'));
-      await app.drive('setup', 'click', buttons[0]);
-      assert.equal((await app.drive('dump'))[0], 'window 320 120 Hello, forge');
-      app.stop();
+      await app.drive('setup', 'click', buttons[1]);
+      assert.equal(await app.exit, 0);
     });
   }
   it('when the install wizard is closed, then nothing opens', async () => {
@@ -436,21 +436,11 @@ describe('given generated Windows apps', { skip }, () => {
     app.stop();
   });
 
-  it('when those screens are closed, then nothing opens; when they are finished, then the app is installed', async () => {
+  // Finishing them installs for all users: in windows-installers.test.ts, which removes it again.
+  it('when those screens are closed, then nothing opens', async () => {
     const left = open(releaseFile(screens));
     await left.drive('close');
     assert.equal(await left.exit, 0);
-    const env = { LOCALAPPDATA: join(base, 'screens local'), APPDATA: join(base, 'screens roaming') };
-    mkdirSync(join(env.APPDATA, 'Microsoft/Windows/Start Menu/Programs'), { recursive: true });
-    const program = join(env.LOCALAPPDATA, 'Programs/hello/hello.exe');
-    const app = open(releaseFile(screens), env);
-    try {
-      await app.drive('click', 'Next', 'wait', '50', 'click', 'Finish');
-      assert.equal(await app.exit, 0);
-      assert.ok(statSync(program).size > 0);
-    } finally {
-      cli(program, ['--forge-uninstall', '--quiet'], env);
-    }
   });
 
   it('when an app has a link, then it builds and shows it as a button that forge draws', async () => {

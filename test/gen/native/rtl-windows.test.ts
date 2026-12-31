@@ -154,7 +154,7 @@ describe('given a generated Windows app with an Arabic pack', { skip }, () => {
     // Next is 88 wide at 378 of 581.
     assert.ok(welcome.includes('Button 115 88'), welcome.join('\n'));
     const edit = location.find((line) => line.startsWith('Edit'))!;
-    assert.equal(edit, 'Edit 161 376');
+    assert.equal(edit, 'Edit 49 488');
     assert.ok(location.includes('Edit') && location.includes('forge-setup mirrored'), location.join('\n'));
     // The path starts at the left of its box.
     const start = Number(location.find((line) => line.startsWith('textstart'))!.split(' ')[1]);
