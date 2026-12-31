@@ -190,7 +190,8 @@ const heldUntilSaved = (source: string): string => source.replaceAll('sync_flags
 export function asMacWindow(source: string, ir: Ir, name: string): string {
   return heldUntilSaved(source)
     .replace(/int forge_app::run_ui\(int(?: argc)?, char\*\*(?: argv)?\) \{\n(?:  \(void\)argc;\n)?(?:  \(void\)argv;\n)?/,
-      `void forge_app::open_window_${name}() {\n${source.includes('g_picked') ? '  if (!g_shown || ![g_shown isVisible]) g_before = g_picked = stored_language();\n' : ''}  if (g_shown) {\n    if (![g_shown isVisible]) {\n${hasNumbers(ir) ? '      [g_shown makeFirstResponder:nil];\n' : ''}${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
+      // A function: a "$&" in a stored text is not the replacement pattern.
+      () => `void forge_app::open_window_${name}() {\n${source.includes('g_picked') ? '  if (!g_shown || ![g_shown isVisible]) g_before = g_picked = stored_language();\n' : ''}  if (g_shown) {\n    if (![g_shown isVisible]) {\n${hasNumbers(ir) ? '      [g_shown makeFirstResponder:nil];\n' : ''}${reload(ir, '      ')}    }\n    [g_shown makeKeyAndOrderFront:nil];\n    return;\n  }\n`)
     .replace(/ *NSApplication\* app = \[NSApplication sharedApplication\];\n[\s\S]*?\[app setMainMenu:menubar\];\n/, '    static ForgeTarget* target;  // controls do not keep their target\n    target = [[ForgeTarget alloc] init];\n')
     .replace('    [window center];\n', `    [window center];\n    [window setReleasedWhenClosed:NO];\n    g_shown = window;\n${source.includes('g_picked') ? '    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification object:window queue:nil usingBlock:^(NSNotification*) { drop_language(); }];\n' : ''}`)
     .replace('    [app activateIgnoringOtherApps:YES];\n    [app run];\n', '')

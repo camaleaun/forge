@@ -1,15 +1,15 @@
 import { hasNumbers, numberTables } from './numbers.ts';
-import { choiceNumber, choiceNumbers, choiceTable, shows } from './choices.ts';
+import { choiceNumber, choiceNumbers, choiceTable, shows, tableFlags } from './choices.ts';
 import type { Ir, Node, Shortcut } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
 import { textOf } from '../ir/text.ts';
 import { cppString, objcString } from './escape.ts';
 import { hasRtlPack } from './i18n-options.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
-import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, macMenus, paddingMirrors, paddingSide, varies } from './layout.ts';
+import { AUTO, BUTTON_ICON_SIZE, TABLE_HEIGHT, TABLE_WIDTH, checkProgressSources, effective, languageChoices, layoutOf, macMenus, paddingMirrors, paddingSide, varies } from './layout.ts';
 import type { LayoutNode, MenuEntry, MenuItem } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
-import { endingWithMain, withWindowMembers } from './extra-windows.ts';
+import { endingWithMain, savedTexts, withWindowMembers } from './extra-windows.ts';
 import { textExpr } from './text-cpp.ts';
 
 const DEFAULT_WIDTH = 320;
@@ -276,6 +276,88 @@ const clipClass = (name: string): string => `@interface ForgeClip_${name} : NSCl
 }
 @end
 `;
+// <table>: its rows are asked of `cell`, one label for each; one row can be picked where there is a choice.
+const tableClass = (name: string): string => `@interface ForgeTable_${name} : NSTableView <NSTableViewDataSource, NSTableViewDelegate>
+@property(nonatomic) NSInteger lines;
+@property(nonatomic) BOOL picks;
+@property(nonatomic, copy) NSString* (^cell)(NSInteger at);
+@property(nonatomic, copy) void (^picked)(NSInteger row);
+@end
+@implementation ForgeTable_${name}
+- (NSTableColumn*)column:(CGFloat)width align:(NSTextAlignment)align {
+  NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:[NSString stringWithFormat:@"%ld", static_cast<long>([self numberOfColumns])]];
+  [column setWidth:width];
+  [column setResizingMask:NSTableColumnNoResizing];
+  [[column headerCell] setAlignment:align];
+  [self addTableColumn:column];
+  return column;
+}
+- (NSInteger)numberOfRowsInTableView:(NSTableView*)table {
+  return _lines;
+}
+- (NSView*)tableView:(NSTableView*)table viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
+  NSTextField* label = [table makeViewWithIdentifier:[column identifier] owner:nil];
+  if (!label) {
+    label = [NSTextField labelWithString:@""];
+    [label setIdentifier:[column identifier]];
+    [[label cell] setLineBreakMode:NSLineBreakByTruncatingTail];
+  }
+  [label setStringValue:_cell(row * [table numberOfColumns] + [[column identifier] integerValue])];
+  [label setAlignment:[[column headerCell] alignment]];
+  if ([self font]) [label setFont:[self font]];
+  return label;
+}
+// A click picks a row; one on the empty part leaves the selection as it is.
+- (NSIndexSet*)tableView:(NSTableView*)table selectionIndexesForProposedSelection:(NSIndexSet*)proposed {
+  if (!_picks) return [NSIndexSet indexSet];
+  return [proposed count] > 0 ? proposed : [table selectedRowIndexes];
+}
+- (void)tableViewSelectionDidChange:(NSNotification*)notification {
+  if (_picked) _picked([self selectedRow]);
+}
+// A right click picks the row before its menu shows.
+- (NSMenu*)menuForEvent:(NSEvent*)event {
+  const NSInteger row = [self rowAtPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+  if (_picks && row >= 0) [self selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(row)] byExtendingSelection:NO];
+  return [super menuForEvent:event];
+}
+@end
+`;
+// What the tables with a selection start with, read again when their window is opened again.
+const TABLES = `namespace {
+
+std::vector<std::pair<NSTableView*, NSInteger>> g_tables;  // and the row each one starts with, -1 for none
+
+[[maybe_unused]] void reset_tables() {
+  for (const auto& made : g_tables) {
+    if (made.second < 0) [made.first deselectAll:nil];
+    else [made.first selectRowIndexes:[NSIndexSet indexSetWithIndex:static_cast<NSUInteger>(made.second)] byExtendingSelection:NO];
+  }
+}
+
+}  // namespace
+
+`;
+// chooseFile() and chooseFolder(): the system's dialog, on the window of the button. What is picked goes into the
+// state as if it had been typed.
+const choosePath = (states: number, translated: boolean): string => `static void choose_path(NSWindow* window, BOOL folder, StateId state, NSArray<NSString*>* extensions) {
+  NSOpenPanel* panel = [NSOpenPanel openPanel];
+  [panel setCanChooseFiles:!folder];
+  [panel setCanChooseDirectories:folder];
+  [panel setCanCreateDirectories:folder];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  if (extensions) [panel setAllowedFileTypes:extensions];  // the types by extension need no other framework
+#pragma clang diagnostic pop
+  [panel beginSheetModalForWindow:window completionHandler:^(NSModalResponse response) {
+    if (response != NSModalResponseOK) return;
+${translated ? `    static std::string chosen[${states}];  // a Text points at what was picked
+    std::string& path = chosen[static_cast<int>(state)];
+    path = [[[panel URL] path] UTF8String];
+    g_surface.set_state(state, Text(path.c_str()));` : '    g_surface.set_state(state, [[[panel URL] path] UTF8String]);'}
+  }];
+}
+`;
 // A shortcut without Command (Delete, Insert) is typing while a field has the focus. F keys are never typing.
 const menuBarClass = (name: string): string => `@interface ForgeMenuBar_${name} : NSMenu
 @end
@@ -394,6 +476,15 @@ function hasLanguageSelect(node: Node): boolean {
   return (node.select !== undefined && 'language' in node.select) || node.children.some(hasLanguageSelect);
 }
 
+const hasInput = (node: Node): boolean => node.kind === 'input' || node.children.some(hasInput);
+// What the menus of the app are pressed with, as editMenu() names it: Ctrl with a letter, alone or with Shift.
+const shortcutsOf = (entries: MenuEntry[]): Set<string> =>
+  new Set(entries.flatMap((entry) => {
+    if (entry.kind === 'menu') return [...shortcutsOf(entry.items)];
+    const shortcut = entry.kind === 'item' ? entry.shortcut : undefined;
+    return shortcut?.ctrl && !shortcut.alt ? [`${shortcut.shift ? 'shift+' : ''}${shortcut.key.toLowerCase()}`] : [];
+  }));
+
 const hasLists = (node: Node): boolean => (node.select !== undefined && 'group' in node.select) || node.children.some(hasLists);
 
 // Where a flag is in g_flags.
@@ -413,6 +504,10 @@ class Emitter {
   readonly menuLines: string[] = [];
   menuBarClass = 'NSMenu';
   menuKey = false;
+  // What the buttons without a handler do, by their tag: chooseFile() and chooseFolder().
+  readonly chooses = new Map<number, string>();
+  // The Edit menu of an app with fields: without it Command+C, V, X, A and Z do nothing in them.
+  typing = false;
   // The body of the block that applies @media variants for a window of w by h (see apply()).
   readonly variantLines: string[] = [];
   // Right-to-left only: what mirrors the window, the end of the same block (see runtime/rtl_macos.hpp).
@@ -434,7 +529,7 @@ class Emitter {
   }
 
   // A class of this file is named after the first node that needs it, which no other file has.
-  classFor(kind: 'ForgeArea' | 'ForgeClip', id: string, source: (name: string) => string): string {
+  classFor(kind: 'ForgeArea' | 'ForgeClip' | 'ForgeTable', id: string, source: (name: string) => string): string {
     const made = [...this.classes.keys()].find((name) => name.startsWith(`${kind}_`));
     if (made) return made;
     this.classes.set(`${kind}_${id}`, source(id));
@@ -493,11 +588,38 @@ class Emitter {
       return out;
     });
     this.application = ['[appMenu setAutoenablesItems:NO];', ...groups.filter((group) => group.length > 0).flatMap((group, i) => (i === 0 ? group : ['[appMenu addItem:[NSMenuItem separatorItem]];', ...group]))];
-    this.entries(menus, 'menubar', this.menuLines);
+    // Edit goes after the first menu, as on a Mac.
+    this.entries(menus.slice(0, 1), 'menubar', this.menuLines);
+    if (this.typing) this.editMenu(shortcutsOf(node.menubar ?? []));
+    this.entries(menus.slice(1), 'menubar', this.menuLines);
     if (typable(node.menubar ?? [])) {
       this.menuBarClass = `ForgeMenuBar_${node.id}`;
       this.classes.set(this.menuBarClass, menuBarClass(node.id));
     }
+  }
+
+  // The system's editing commands go to what has the focus. A shortcut the app's menus have stays theirs.
+  editMenu(taken: Set<string>): void {
+    const out = this.menuLines;
+    out.push('NSMenu* editMenu = [[NSMenu alloc] initWithTitle:@""];', 'NSMenuItem* editItem = [menubar addItemWithTitle:@"" action:nil keyEquivalent:@""];', '[editItem setSubmenu:editMenu];');
+    this.title('Menu', 'editMenu', this.phrase('Edit'), out);
+    this.title('MenuItem', 'editItem', this.phrase('Edit'), out);
+    const commands = [['Undo', 'undo', 'z'], ['Redo', 'redo', 'Z'], [], ['Cut', 'cut', 'x'], ['Copy', 'copy', 'c'], ['Paste', 'paste', 'v'], ['Select All', 'selectAll', 'a']];
+    for (const [words, selector, key] of commands) {
+      if (words === undefined) {
+        out.push('[editMenu addItem:[NSMenuItem separatorItem]];');
+        continue;
+      }
+      const used = taken.has(`${key === 'Z' ? 'shift+' : ''}${key!.toLowerCase()}`);
+      const item = `edit_${selector}`;
+      out.push(`NSMenuItem* ${item} = [editMenu addItemWithTitle:@"" action:@selector(${selector}:) keyEquivalent:@"${used ? '' : key}"];`);
+      this.title('MenuItem', item, this.phrase(words), out);
+    }
+  }
+
+  // A text of forge itself: translated by the packs that have it.
+  phrase(words: string): MenuItem['text'] {
+    return { kind: 'literal', value: words };
   }
 
   // contextMenu={…}: AppKit looks for it from the view clicked up, so the innermost wins.
@@ -505,7 +627,7 @@ class Emitter {
     const menu = `context_${node.id}`;
     const out = [`NSMenu* ${menu} = [[NSMenu alloc] init];`, `[${menu} setAutoenablesItems:NO];`];
     this.entries(node.contextMenu!, menu, out);
-    this.emit(...out, `[${outer(node)} setMenu:${menu}];`);
+    this.emit(...out, `[${node.table ? `table_${node.id}` : outer(node)} setMenu:${menu}];`);
     this.mirror(`forge_rtl::menu(${menu}, rtl);`);
     if (!this.menuKey) this.emit(...MENU_KEY.split('\n'));
     this.menuKey = true;
@@ -760,6 +882,11 @@ class Emitter {
     const v = `w_${node.id}`;
     const tag = this.buttonHandlers.length;
     this.buttonHandlers.push(node.handler);
+    if (node.choose) {
+      const { what, state, filter } = node.choose;
+      const extensions = filter ? `@[ ${filter.extensions.map(objcString).join(', ')} ]` : 'nil';
+      this.chooses.set(tag, `choose_path([sender window], ${bool(what === 'folder')}, StateId::${state}, ${extensions});`);
+    }
     this.emit(`NSButton* ${v} = [[${node.link !== undefined ? 'ForgeLink' : 'NSButton'} alloc] init];`);
     if (node.link !== undefined) this.emit(`[${v} setBordered:NO];`, `[${v} setContentTintColor:[NSColor linkColor]];`);
     this.emit(`[${v} setBezelStyle:NSBezelStyleRounded];`);
@@ -975,6 +1102,64 @@ class Emitter {
     this.attach(node, v, parent, `w_${parent.id}`);
   }
 
+  // <table>: a table view in a scroll view, its columns and its cells as data.
+  table(node: LayoutNode, parent: LayoutNode): void {
+    const [v, table] = [`w_${node.id}`, `table_${node.id}`];
+    const made = this.classFor('ForgeTable', node.id, tableClass);
+    const { columns, rows, group, picked } = node.table!;
+    this.emit(`NSScrollView* ${v} = [[NSScrollView alloc] init];`, `[${v} setTranslatesAutoresizingMaskIntoConstraints:NO];`,
+      `[${v} setBorderType:NSBezelBorder];`, `[${v} setHasVerticalScroller:YES];`, `[${v} setHasHorizontalScroller:YES];`, `[${v} setAutohidesScrollers:YES];`,
+      `${made}* ${table} = [[${made} alloc] initWithFrame:NSZeroRect];`,
+      `if (@available(macOS 11.0, *)) [${table} setStyle:NSTableViewStylePlain];`,
+      `[${table} setColumnAutoresizingStyle:NSTableViewNoColumnAutoresizing];`,
+      `[${table} setAllowsColumnReordering:NO];`, `[${table} setAllowsColumnResizing:NO];`, `[${table} setAllowsMultipleSelection:NO];`);
+    this.font(node, table);
+    // A line of text and little more: a label does not center itself in a taller row.
+    this.emit(`[${table} setRowHeight:ceil([[[NSLayoutManager alloc] init] defaultLineHeightForFont:[${table} font] ?: [NSFont systemFontOfSize:[NSFont systemFontSize]]]) + 2];`);
+    const titled = columns.some((column) => column.title.kind !== 'literal' || column.title.value !== '');
+    if (!titled) this.emit(`[${table} setHeaderView:nil];`);
+    for (const column of columns) {
+      const call = `[${table} column:${column.width} align:${alignmentName(column.align)}]`;
+      if (this.i18n && column.title.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Column, ${call}, ${textExpr(this.ir, column.title)});`);
+      else this.emit(`[${call} setTitle:${objcString(textOf(column.title))}];`);
+    }
+    const cells = rows.flatMap((row) => row.cells);
+    if (cells.length > 0) {
+      this.emit(`${table}.lines = ${rows.length};`);
+      if (this.i18n && cells.some((cell) => cell.kind !== 'literal')) {
+        const data = `cells_${node.id}`;
+        this.emit(`static const Text ${data}[] = {${cells.map((cell) => textExpr(this.ir, cell)).join(', ')}};`,
+          `${table}.cell = ^NSString*(NSInteger at) { return [NSString stringWithUTF8String:render(${data}[at]).c_str()]; };`,
+          `g_surface.add_table(${table}, ${data}, ${cells.length});`);
+      } else {
+        this.emit('{', `  NSArray<NSString*>* cells = @[ ${cells.map((cell) => objcString(textOf(cell))).join(', ')} ];`,
+          `  ${table}.cell = ^NSString*(NSInteger at) { return cells[static_cast<NSUInteger>(at)]; };`, '}');
+      }
+    }
+    this.emit(`[${table} setDataSource:${table}];`, `[${table} setDelegate:${table}];`, `[${v} setDocumentView:${table}];`);
+    if (group !== undefined) {
+      const first = rows.findIndex((row) => row.value === picked);
+      this.emit(`${table}.picks = YES;`, `g_tables.push_back({${table}, ${first}});`);
+      const flags = tableFlags(this.ir, node.table!);
+      if (flags.length > 0) {
+        this.emit(`${table}.picked = ^(NSInteger row) {`, ...flags.map(({ flag, row }) => `  g_flags[${flag}] = row == ${row};`), '  sync_flags();', '};');
+      }
+      if (first >= 0) this.emit(`[${table} selectRowIndexes:[NSIndexSet indexSetWithIndex:${first}] byExtendingSelection:NO];`);
+    }
+    this.mirror(`forge_rtl::direction(${v}, rtl);`, `forge_rtl::direction(${table}, rtl);`);
+    if (titled) this.mirror(`forge_rtl::direction([${table} headerView], rtl);`);
+    columns.forEach((column, i) => this.mirror(`[[[${table} tableColumns][${i}] headerCell] setAlignment:${mirroredAlignment(column.align)}];`));
+    this.mirror(`[${table} reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, static_cast<NSUInteger>([${table} numberOfRows]))] columnIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, ${columns.length})]];`);
+    this.attach(node, v, parent, `w_${parent.id}`);
+    // Its natural size, at least that where it grows. Above what holds a stack tight, below what resizes a window.
+    for (const [side, size, along] of [['width', TABLE_WIDTH, parent.horizontal], ['height', TABLE_HEIGHT, !parent.horizontal]] as const) {
+      if (node[side] !== undefined) continue;
+      const grows = (node.grow || varies(node, 'grow')) && (along || varies(parent, 'horizontal'));
+      this.emit('{', `  NSLayoutConstraint* natural = [[${v} ${side}Anchor] constraint${grows ? 'GreaterThanOrEqualTo' : 'EqualTo'}Constant:${size}];`,
+        '  [natural setPriority:NSLayoutPriorityDefaultLow + 10];', '  [natural setActive:YES];', '}');
+    }
+  }
+
   node(node: LayoutNode, parent: LayoutNode | undefined): void {
     if (node.kind === 'icon' && parent) this.icon(node, parent);
     else if (node.kind === 'progress' && parent) this.progress(node, parent);
@@ -984,6 +1169,7 @@ class Emitter {
     else if (node.kind === 'button' && parent) this.button(node, parent);
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent);
     else if (node.kind === 'input' && parent) this.input(node, parent);
+    else if (node.table && parent) this.table(node, parent);
     else this.container(node, parent);
     if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${outer(node)});` : `[${outer(node)} setHidden:YES];`);
     if (node.contextMenu) this.contextMenu(node);
@@ -1002,25 +1188,51 @@ function choiceActions(ir: Ir, saved: boolean): string {
     .join('');
 }
 
-// The states that are on or off: the boxes that show them and the controls they enable.
-function withFlags(source: string, ir: Ir): string {
+// The stored texts: the surface keeps them in g_text, whatever changes one (typing, set_state, a dialog).
+function withSavedTexts(source: string, texts: Ir['states'], translated: boolean): string {
+  if (texts.length === 0) return source;
+  const type = translated ? 'const Text&' : 'const char*';
+  const index = `  static int saved_text(StateId id) { return ${texts.map((state, i) => `id == StateId::${state.id} ? ${i} : `).join('')}-1; }\n`;
+  const shown = translated
+    ? `  // A Text points at the characters: they are copied where only this changes them.
+  void show_text(int at, StateId id, const std::string& value) {
+    held_[at] = value;
+    show_state(id, Text(held_[at].c_str()));
+  }
+  std::string held_[${texts.length}];
+`
+    : '';
+  return source
+    .replace('\nclass CocoaSurface ', '\nvoid keep_text(int at, const std::string& value);\n\nclass CocoaSurface ')
+    .replace(`  void set_state(StateId id, ${type} text) override {\n`, () => `${index}${shown}  void set_state(StateId id, ${type} text) override {
+    const int at = saved_text(id);
+    if (at >= 0) return keep_text(at, ${translated ? 'render(text)' : 'text'});
+    show_state(id, text);
+  }
+  void show_state(StateId id, ${type} text) {\n`);
+}
+
+// The states that are on or off: the boxes that show them and the controls they enable. Stored texts are kept the
+// same way, in an app with or without those.
+function withFlags(source: string, ir: Ir, texts: Ir['states'], translated: boolean): string {
+  const flags = ir.flags ?? [];
   const lists = hasLists(ir.root);
   // In their order: what a state is made of always comes before it.
-  const computed = ir.flags!.flatMap((flag, i) => {
+  const computed = flags.flatMap((flag, i) => {
     if (!flag.derived) return [];
     const at = (id: string) => `g_flags[${flagIndex(ir, id)}]`;
     return [`  g_flags[${i}] = ${flag.derived.op === 'not' ? `!${at(flag.derived.of)}` : flag.derived.of.map(at).join(' && ')};\n`];
   }).join('');
   const globals = `namespace {
 
-bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
+${flags.length === 0 ? '' : `bool g_flags[${flags.length}] = {${flags.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
-${source.includes('g_marks.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_marks;  // menu items that show a state\n' : ''}${source.includes('g_greyed.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_greyed;  // menu items a state enables\n' : ''}${source.includes('forge_dot()') ? DOT : ''}${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
+`}${texts.length === 0 ? '' : `std::string g_text[${texts.length}] = {${texts.map((state) => cppString(textOf(state.initial))).join(', ')}};\n`}${source.includes('g_marks.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_marks;  // menu items that show a state\n' : ''}${source.includes('g_greyed.push_back') ? 'std::vector<std::pair<NSMenuItem*, int>> g_greyed;  // menu items a state enables\n' : ''}${source.includes('forge_dot()') ? DOT : ''}${lists ? 'std::vector<NSPopUpButton*> g_lists;\n' : ''}${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
-${computed}  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
+${computed}${flags.length === 0 ? '' : `  for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
+`}${texts.map((state, i) => (translated ? `  g_surface.show_text(${i}, StateId::${state.id}, g_text[${i}]);\n` : `  g_surface.show_state(StateId::${state.id}, g_text[${i}].c_str());\n`)).join('')}${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [item.first setState:g_flags[item.second] ? NSControlStateValueOn : NSControlStateValueOff];\n' : ''}${source.includes('g_greyed.push_back') ? '  for (const auto& item : g_greyed) [item.first setEnabled:g_flags[item.second]];\n' : ''}${lists ? `  for (NSPopUpButton* list : g_lists) {
     for (NSMenuItem* item in [list itemArray])
       if (g_flags[item.tag]) [list selectItem:item];
   }
@@ -1035,7 +1247,8 @@ ${source.includes('g_marks.push_back') ? '  for (const auto& item : g_marks) [it
 }  // namespace
 
 `;
-  const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  const saved = flags.map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  const stores = saved.length > 0 || texts.length > 0;
   // Default for what the app opens: the program that had each kind is remembered and gets it back.
   const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
   const kinds = [...schemesOf(ir).map((scheme) => `{@"${scheme}", YES}`), ...filesOf(ir).map((file) => `{@"${file.extension}", NO}`)];
@@ -1080,7 +1293,14 @@ void set_default(bool on) {
 
 `;
   // Kept in the preferences of the program; a value of another kind is ignored.
-  const stored = saved.length === 0 ? '' : `${associate}${autostart}void load_flags() {
+  const keep = texts.length === 0 ? '' : `void keep_text(int at, const std::string& value) {
+  g_text[at] = value;
+  sync_flags();
+  save_flags();
+}
+
+`;
+  const stored = !stores ? '' : `${associate}${autostart}void load_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => {
     const range = ir.flags![i].number;
@@ -1089,7 +1309,7 @@ ${saved.map(([name, i]) => {
     return value === undefined
       ? `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`
       : `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSString class]]) {\n    if ([value isEqual:@"${value}"]) choose_flag(${i});\n  }\n`;
-  }).join('')}}
+  }).join('')}${texts.map((state, i) => `  if (id value = [defaults objectForKey:@"${state.save}"]; [value isKindOfClass:[NSString class]]) g_text[${i}] = [value UTF8String];\n`).join('')}}
 
 void save_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
@@ -1097,12 +1317,12 @@ ${saved.map(([name, i]) => {
     if (ir.flags![i].number) return `  [defaults setInteger:g_number[${i}] forKey:@"${name}"];\n`;
     const value = ir.flags![i].choice?.value;
     return value === undefined ? `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n` : `  if (g_flags[${i}]) [defaults setObject:@"${value}" forKey:@"${name}"];\n`;
-  }).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
+  }).join('')}${texts.map((state, i) => `  [defaults setObject:[NSString stringWithUTF8String:g_text[${i}].c_str()] forKey:@"${state.save}"];\n`).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
-  const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
+  const written = !stores ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
   return written
-    .replace('@interface ForgeTarget', `${globals.replace('}  // namespace\n', `${stored}}  // namespace\n`)}@interface ForgeTarget`)
+    .replace('@interface ForgeTarget', () => `${globals.replace('}  // namespace\n', () => `${stored}${keep}}  // namespace\n`)}@interface ForgeTarget`)
     .replace('@implementation ForgeTarget\n', `${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
 @interface ForgeNumber : NSObject <NSTextFieldDelegate>
 @end
@@ -1110,7 +1330,7 @@ ${saved.map(([name, i]) => {
 @implementation ForgeNumber
 - (void)controlTextDidChange:(NSNotification*)note {
   NSTextField* field = note.object;
-${ir.flags!.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being typed counts as unsaved\n' : ''}  long typed = 0;
+${flags.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being typed counts as unsaved\n' : ''}  long typed = 0;
   if (!g_flags[field.tag] || !read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
   g_flags[field.tag] = false;  // only the message goes: a part of a number is not taken
   sync_flags();
@@ -1130,11 +1350,11 @@ ${ir.flags!.some((flag) => flag.unsaved) ? '  sync_flags();  // what is being ty
 @end
 
 ` : ''}@implementation ForgeTarget
-- (void)toggle:(NSButton*)sender {
+${flags.length === 0 ? '' : `- (void)toggle:(NSButton*)sender {
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
-${source.includes('@selector(mark:)') ? `- (void)mark:(NSMenuItem*)sender {
+`}${source.includes('@selector(mark:)') ? `- (void)mark:(NSMenuItem*)sender {
   g_flags[sender.tag] = !g_flags[sender.tag];
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
@@ -1144,7 +1364,39 @@ ${source.includes('@selector(mark:)') ? `- (void)mark:(NSMenuItem*)sender {
 }
 ` : ''}`)
     .replace('    [window makeKeyAndOrderFront:nil];', '    sync_flags();\n    [window makeKeyAndOrderFront:nil];')
-    .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <utility>\n#include <vector>\n');
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${texts.length > 0 ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
+}
+
+// Header texts and __() cells of the tables follow the language.
+function withTableTexts(source: string): string {
+  let out = source;
+  const columns = out.includes('g_surface.bind_text(Kind::Column, ');
+  if (columns) {
+    out = out.replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Column:\n${indent}  [(NSTableColumn*)bound.object setTitle:value];\n${indent}  [[[(NSTableColumn*)bound.object tableView] headerView] setNeedsDisplay:YES];\n${indent}  break;\n${line}`)
+      .replace(/(enum class Kind \{[^}]*) \};/, '$1, Column };');
+  }
+  if (!out.includes('g_surface.add_table(')) return out;
+  return out
+    .replace('  // A bar that shows the language download', `  // A table with translated cells: drawn again only when one of them reads differently.
+  void add_table(NSTableView* table, const Text* cells, int count) { tables_.push_back({table, cells, count, ""}); }
+  struct Cells {
+    NSTableView* table;
+    const Text* cells;
+    int count;
+    std::string shown;
+  };
+  std::vector<Cells> tables_;
+
+  // A bar that shows the language download`)
+    .replace('    const std::string active = active_language();', `    for (Cells& made : tables_) {
+      std::string now;
+      for (int i = 0; i < made.count; ++i) now += render(made.cells[i]) + '\\n';
+      if (now == made.shown) continue;
+      made.shown = now;
+      [made.table reloadDataForRowIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, static_cast<NSUInteger>([made.table numberOfRows]))]
+                            columnIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, static_cast<NSUInteger>([made.table numberOfColumns]))]];
+    }
+    const std::string active = active_language();`);
 }
 
 // <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.
@@ -1198,15 +1450,21 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const height = firstStep?.height ?? rootHeight;
   const emitter = new Emitter(ir, i18n);
   emitter.windowSize = [rootWidth, rootHeight];
+  // The menu bar is of the whole app: a field in any of its windows asks for Edit.
+  emitter.typing = [root, ...(ir.windows ?? []).map((window) => window.root)].some(hasInput);
   emitter.node(layout, undefined);
   if (layout.menubar) emitter.menubar(layout, quitItem(ir, i18n));
+  else if (emitter.typing) emitter.editMenu(new Set());
   // A view that scrolls has no size of its own: without this the window would shrink when it is hidden, and it would
   // come back with no room. The window is never smaller than its CSS size, as when the person resizes it.
-  if (stepIds(ir).length === 0 && [...emitter.classes.keys()].some((name) => name.startsWith('ForgeClip_'))) {
+  if (stepIds(ir).length === 0 && [...emitter.classes.keys()].some((name) => /^Forge(Clip|Table)_/.test(name))) {
     emitter.emit(`[[[content widthAnchor] constraintGreaterThanOrEqualToConstant:${width}] setActive:YES];`, `[[[content heightAnchor] constraintGreaterThanOrEqualToConstant:${height}] setActive:YES];`);
   }
   const cases = emitter.buttonHandlers
-    .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
+    .map((handler, tag) => {
+      const does = handler === undefined ? emitter.chooses.get(tag) : `action_${handler}(g_surface);`;
+      return does === undefined ? '' : `    case ${tag}:\n      ${does}\n      break;\n`;
+    })
     .join('');
   const ui = withStepMembers(i18n ? i18nUi(ir, i18n, emitter, width, height, cases) : plainUi(ir, emitter, width, height, cases), ir, 'macos');
   if (emitter.rtl) emitter.mirror('forge_rtl::menu([NSApp mainMenu], rtl);');
@@ -1217,8 +1475,13 @@ export function generateMacosUi(ir: Ir, i18n?: I18nGenOptions, screensAppId?: st
   const linked = source.includes('[[ForgeLink alloc]') ? source.replace('@interface ForgeTarget', `${LINK_BOX}\n@interface ForgeTarget`) : source;
   const rowed = emitter.rowsName === undefined ? linked : linked.replace('@interface ForgeTarget', `${rowClasses(emitter.rowsName)}\n@interface ForgeTarget`);
   const classed = [...emitter.classes.values()].reduce((out, made) => out.replace('@interface ForgeTarget', () => `${made}\n@interface ForgeTarget`), rowed);
-  const flagged = ir.flags ? withFlags(classed, ir) : classed;
-  const fielded = withFields(flagged, ir, (i18n?.packs.length ?? 0) > 0);
+  const translated = (i18n?.packs.length ?? 0) > 0;
+  const tabled = withTableTexts(classed.includes('g_tables.push_back') ? classed.replace('@interface ForgeTarget', () => `${TABLES}@interface ForgeTarget`) : classed);
+  const choosing = emitter.chooses.size === 0 ? tabled : tabled.replace('@interface ForgeTarget', () => `${choosePath(ir.states.length, translated)}\n@interface ForgeTarget`);
+  const texts = savedTexts(ir, root);
+  const kept = withSavedTexts(choosing, texts, translated);
+  const flagged = ir.flags || texts.length > 0 ? withFlags(kept, ir, texts, translated) : kept;
+  const fielded = withFields(flagged, ir, translated);
   // Files and links the app says it opens arrive here; without this the system says it cannot open them.
   const opening = ir.app.opens ? fielded.replace('@implementation ForgeTarget\n', '@implementation ForgeTarget\n- (void)application:(NSApplication*)app openURLs:(NSArray<NSURL*>*)urls {\n}\n') : fielded;
   const window = screensAppId === undefined ? opening : asSetupScreens(opening, ir, 'macos', screensAppId, (i18n?.packs.length ?? 0) > 0);
@@ -1516,7 +1779,9 @@ function i18nUi(ir: Ir, i18n: I18nGenOptions, emitter: Emitter, width: number, h
       : title.kind === 'literal'
         ? `[window setTitle:${objcString(title.value)}];`
         : `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`;
-  const initialStates = ir.states.map((state) => `    g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('');
+  // Not the stored texts: setting one saves it, and what is stored has not been read yet.
+  const stored = new Set(savedTexts(ir, ir.root).map((state) => state.id));
+  const initialStates = ir.states.filter((state) => !stored.has(state.id)).map((state) => `    g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('');
   return `${I18N_SURFACE}
 @implementation ForgeTarget
 

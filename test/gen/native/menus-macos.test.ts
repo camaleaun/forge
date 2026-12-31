@@ -58,8 +58,8 @@ for (const [how, i18n] of [['', undefined], [', with a language pack', helloI18n
   it('when it opens, then the menus are there, with their marks', () => {
     const lines = run('menu');
     const titles = lines.map((line) => line.split('|')[0]);
-    // forge's Language menu goes after the app's menus.
-    assert.deepEqual(titles.filter((title) => !title.startsWith(' ')).slice(1), ['File', 'Options', 'Help', ...(i18n ? ['Language'] : [])]);
+    // forge's Edit menu goes after the first one (the app has fields), its Language menu after the app's menus.
+    assert.deepEqual(titles.filter((title) => !title.startsWith(' ')).slice(1), ['File', 'Edit', 'Options', 'Help', ...(i18n ? ['Language'] : [])]);
     assert.deepEqual(titles.slice(1, 6), ['  About', '  -', titles[3], '  -', '  Exit']);
     assert.match(titles[3], /^ {2}(Preferences|Settings…)$/);  // macOS renames it since Ventura
     assert.ok(lines.includes('  Status bar|0062|1|1'), lines.join('\n'));

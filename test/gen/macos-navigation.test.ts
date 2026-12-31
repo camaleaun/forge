@@ -68,7 +68,7 @@ const source = async (file: string): Promise<string> => (await files).get(file) 
 
 describe('given the macOS generator', () => {
   it('then it has every piece of navigation so far', () => {
-    assert.deepEqual([...PIECES.macos].sort(), ['context-menu', 'derived-state', 'menubar', 'multiline-input', 'radio-row', 'scroll', 'select-group']);
+    assert.deepEqual([...PIECES.macos].sort(), ['choose-path', 'context-menu', 'derived-state', 'menubar', 'multiline-input', 'radio-row', 'saved-text', 'scroll', 'select-group', 'table']);
   });
 });
 
