@@ -9,7 +9,9 @@
 #include <string>
 
 #ifdef __APPLE__
+#include <crt_externs.h>
 #include <mach-o/dyld.h>
+#include <spawn.h>
 #endif
 
 namespace forge_app {
@@ -45,12 +47,17 @@ bool first_run(char** argv) {
 #ifdef __APPLE__
   uint32_t size = sizeof(program);
   if (_NSGetExecutablePath(program, &size) != 0) return true;
+  std::fflush(stdout);
+  // A new process, and this one ends: macOS never draws the menu bar icon of a program that replaced itself with exec
+  // after it had windows.
+  pid_t started = 0;
+  return posix_spawn(&started, program, nullptr, nullptr, argv, *_NSGetEnviron()) != 0;  // it failed: go on here
 #else
   if (readlink("/proc/self/exe", program, sizeof(program) - 1) <= 0) return true;
-#endif
   std::fflush(stdout);
   execv(program, argv);
   return true;
+#endif
 }
 
 }  // namespace forge_app

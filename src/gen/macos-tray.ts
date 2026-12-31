@@ -27,3 +27,10 @@ export function withMacTray(source: string): string {
 }
 `);
 }
+
+// forge.trayIcon: the status item takes that drawing instead of the icon of the app.
+export function withTrayTemplate(source: string): string {
+  return source
+    .replace('#include "tray_macos.hpp"\n', '#include "tray_macos.hpp"\n#include "forge_tray_template.hpp"\n')
+    .replace(/^([ \t]*)forge_tray::add\(.*\n/m, (line, indent) => `${line}${indent}forge_tray::use_template(kTrayTemplate, kTrayTemplate2x);\n`);
+}

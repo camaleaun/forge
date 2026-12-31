@@ -277,11 +277,12 @@ const clipClass = (name: string): string => `@interface ForgeClip_${name} : NSCl
 }
 @end
 `;
-// <table>: its rows are asked of `cell`, one label for each; one row can be picked where there is a choice.
+// <table>: its rows are asked of `cellText`, one label for each; one row can be picked where there is a choice.
+// (`cell` is taken: NSControl has one, and AppKit asks for it on a right click.)
 const tableClass = (name: string): string => `@interface ForgeTable_${name} : NSTableView <NSTableViewDataSource, NSTableViewDelegate>
 @property(nonatomic) NSInteger lines;
 @property(nonatomic) BOOL picks;
-@property(nonatomic, copy) NSString* (^cell)(NSInteger at);
+@property(nonatomic, copy) NSString* (^cellText)(NSInteger at);
 @property(nonatomic, copy) void (^picked)(NSInteger row);
 @end
 @implementation ForgeTable_${name}
@@ -303,7 +304,7 @@ const tableClass = (name: string): string => `@interface ForgeTable_${name} : NS
     [label setIdentifier:[column identifier]];
     [[label cell] setLineBreakMode:NSLineBreakByTruncatingTail];
   }
-  [label setStringValue:_cell(row * [table numberOfColumns] + [[column identifier] integerValue])];
+  [label setStringValue:_cellText(row * [table numberOfColumns] + [[column identifier] integerValue])];
   [label setAlignment:[[column headerCell] alignment]];
   if ([self font]) [label setFont:[self font]];
   return label;
@@ -1146,11 +1147,11 @@ class Emitter {
       if (this.i18n && cells.some((cell) => cell.kind !== 'literal')) {
         const data = `cells_${node.id}`;
         this.emit(`static const Text ${data}[] = {${cells.map((cell) => textExpr(this.ir, cell)).join(', ')}};`,
-          `${table}.cell = ^NSString*(NSInteger at) { return [NSString stringWithUTF8String:render(${data}[at]).c_str()]; };`,
+          `${table}.cellText = ^NSString*(NSInteger at) { return [NSString stringWithUTF8String:render(${data}[at]).c_str()]; };`,
           `g_surface.add_table(${table}, ${data}, ${cells.length});`);
       } else {
         this.emit('{', `  NSArray<NSString*>* cells = @[ ${cells.map((cell) => objcString(textOf(cell))).join(', ')} ];`,
-          `  ${table}.cell = ^NSString*(NSInteger at) { return cells[static_cast<NSUInteger>(at)]; };`, '}');
+          `  ${table}.cellText = ^NSString*(NSInteger at) { return cells[static_cast<NSUInteger>(at)]; };`, '}');
       }
     }
     this.emit(`[${table} setDataSource:${table}];`, `[${table} setDelegate:${table}];`, `[${v} setDocumentView:${table}];`);
