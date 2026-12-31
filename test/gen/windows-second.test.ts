@@ -28,6 +28,14 @@ describe('given a Windows app with a second window', () => {
     assert.match(second, /bool differs\(\)/);
     assert.match(second, /g_flags\[2\] = differs\(\);/);
   });
+  // Reopened after Cancel, a field still holds what was typed: compared before that, Apply would wait for nothing.
+  it('when the states are shown, then each number field gets its value before what is unsaved is told', () => {
+    for (const windowsTables of [false, true]) {
+      const second = generateProject(windowIr(), 'windows', { windowsTables }).get('ui_window_preferences.cpp') as string;
+      const sync = second.slice(second.indexOf('void sync_flags() {'));
+      assert.ok(sync.indexOf('show_number(') < sync.indexOf('differs()'), sync.slice(0, sync.indexOf('\n}')));
+    }
+  });
   it('when an app has one window, then nothing of this is in the program', () => {
     assert.doesNotMatch(text('ui_windows.cpp', helloIr()), /saved_changed|kKeyMessage|g_main_window/);
   });

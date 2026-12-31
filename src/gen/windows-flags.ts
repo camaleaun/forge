@@ -107,6 +107,11 @@ void save_and_tell() {
 `;
 
   const lines: string[] = [];
+  // The fields first: what is unsaved is told from what they hold, and a window opened again still holds what was dropped.
+  const numbered = fields.map(({ node, control }) => `{${control}, ${flagIndex(ir, node.number!)}}`);
+  const fieldTable = tabled && fields.length > 0 ? `constexpr Shows kFields[] = {${numbered.join(', ')}};\n` : '';
+  if (tabled && fields.length > 0) lines.push('for (const Shows& field : kFields) show_number(field.control, field.flag);');
+  else for (const widget of fields) lines.push(`show_number(${widget.control}, ${flagIndex(ir, widget.node.number!)});`);
   if (waiting >= 0) lines.push(`g_flags[${waiting}] = differs();`);
   // Computed states, in the order they have: what each is made of comes before it.
   flags.forEach(({ derived }, i) => {
@@ -136,10 +141,6 @@ void save_and_tell() {
       lines.push(`set_enabled(g_window, h[${control}], g_flags[${flagIndex(ir, node.enabledBy)}]${waits}, ${options.primary});`);
     }
   }
-  const numbered = fields.map(({ node, control }) => `{${control}, ${flagIndex(ir, node.number!)}}`);
-  const fieldTable = tabled && fields.length > 0 ? `constexpr Shows kFields[] = {${numbered.join(', ')}};\n` : '';
-  if (tabled && fields.length > 0) lines.push('for (const Shows& field : kFields) show_number(field.control, field.flag);');
-  else for (const widget of fields) lines.push(`show_number(${widget.control}, ${flagIndex(ir, widget.node.number!)});`);
   const storing = saved.length > 0 && !options.held;
   const after = ['sync_flags();', ...(storing ? [shared ? 'save_and_tell();' : 'save_flags();'] : []), ...(options.shows ? ['layout();'] : [])];
   const fn = (head: string, body: string[]): string => `${head} {\n${body.map((line) => `  ${line}\n`).join('')}}\n`;
