@@ -91,7 +91,7 @@ const mediaRule: AtRule = {
 const AT_RULES: Record<string, AtRule> = { only: targetRule('only'), except: targetRule('except'), media: mediaRule };
 
 // What @media may not change in v1: these decide which widgets are built, so they cannot follow the window size.
-const STRUCTURAL = new Set(['justify-content', 'align-items']);
+const STRUCTURAL = new Set(['justify-content', 'align-items', 'overflow']);
 
 export function parseCss(original: string, file: string): { rules: Rule[]; errors: string[] } {
   const rules: Rule[] = [];

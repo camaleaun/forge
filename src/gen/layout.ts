@@ -128,6 +128,8 @@ export type LayoutNode = {
   languages?: [string, string][]; // select: [tag, endonym] choices
   progress?: Node['progress'];    // progress: value/max, indeterminate or source (passed through)
   variants?: LayoutVariant[];     // @media variants in cascade order (a later one wins)
+  lines?: number;         // input: a field of several lines, `lines` high unless CSS sets its height
+  scroll?: true;          // a box that scrolls vertically; it takes the room its parent gives, not that of its content
   menubar?: Menu[];       // root only
   contextMenu?: MenuEntry[];  // what a right click on it shows
   children: LayoutNode[];
@@ -272,6 +274,8 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.enabledBy !== undefined) result.enabledBy = node.enabledBy;
   if (node.visibleBy !== undefined) result.visibleBy = node.visibleBy;
   if (node.number !== undefined) result.number = node.number;
+  if (node.lines !== undefined) result.lines = node.lines;
+  if (style.overflow === 'scroll') result.scroll = true;
   if (node.icon !== undefined) result.icon = node.icon;
   // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
   if (kind === 'icon') {

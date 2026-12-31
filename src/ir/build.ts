@@ -189,7 +189,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   // A group that is off takes everything in it along: a control inside enabled groups needs every one of them.
   const enableInGroups = (node: Node, outer: string[]): void => {
     const own = node.enabledBy;
-    const takes = ['button', 'checkbox', 'radio', 'input', 'item'].includes(node.kind) || (node.select !== undefined && 'group' in node.select) || (node.kind === 'group' && own !== undefined);
+    const takes = ['button', 'checkbox', 'radio', 'input'].includes(node.kind) || (node.kind === 'item' && node.link === undefined) || (node.select !== undefined && 'group' in node.select) || (node.kind === 'group' && own !== undefined);
     if (takes && outer.length > 0) {
       const flags = [...outer, ...(own === undefined ? [] : [own])].map((id) => registeredFlags().find((flag) => flag.id === id)!);
       node.enabledBy = allOf(flags).id;
@@ -325,6 +325,12 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (props.value instanceof Amount) node.number = props.value.flag.id;
       else at(loc, "<input> needs value={…}, a state with a text, e.g. state('')");
       if (vnode.children.length > 0) at(loc, '<input> cannot have children');
+    }
+    if (props.lines !== undefined) {
+      if (kind !== 'input') at(loc, 'lines is only supported on <input>');
+      else if (!Number.isInteger(props.lines) || (props.lines as number) < 2) at(loc, '<input> lines must be a whole number of 2 or more, e.g. lines={4}');
+      else if (node.number !== undefined) at(loc, '<input> lines needs a state with a text, not a number');
+      else node.lines = props.lines as number;
     }
     if (kind === 'group' && props.title === undefined) at(loc, '<group> needs a title');
     if (kind === 'checkbox' && props.checked === undefined) at(loc, '<checkbox> needs checked={…}, a state(true) or state(false)');
@@ -612,9 +618,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     for (const found of barsIn(other)) at(found.loc, "<menubar> is a direct child of the app's <window>");
   }
   const used = new Set<string>();
+  const roles = new Set<string>();
+  // macOS gives Preferences and Quit its own shortcuts, whatever theirs say (see macMenus).
+  const onMac = { preferences: { ctrl: true as const, key: ',' }, quit: { ctrl: true as const, key: 'Q' } };
   const shortcutsIn = (node: Node): void => {
-    if (node.shortcut) {
-      const { ctrl, alt, shift, key } = node.shortcut;
+    if (node.role) {
+      if (roles.has(node.role)) at(node.loc, `two <item> with role="${node.role}"`);
+      roles.add(node.role);
+    }
+    const shortcut = target === 'macos' && node.role && node.role !== 'about' ? onMac[node.role] : node.shortcut;
+    if (shortcut) {
+      const { ctrl, alt, shift, key } = shortcut as Shortcut;
       const text = [ctrl && 'Ctrl', alt && 'Alt', shift && 'Shift', key].filter(Boolean).join('+');
       if (used.has(text)) at(node.loc, `the shortcut "${text}" is used twice`);
       used.add(text);

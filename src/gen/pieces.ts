@@ -2,7 +2,7 @@
 // than show something else in its place.
 import type { Ir, Node } from '../ir/types.ts';
 
-export type Piece = 'radio-row' | 'select-group' | 'derived-state' | 'menubar' | 'context-menu';
+export type Piece = 'radio-row' | 'select-group' | 'derived-state' | 'menubar' | 'context-menu' | 'multiline-input' | 'scroll';
 
 // Each generator adds here what it has: one entry per target, far enough apart to be changed at the same time.
 export const PIECES: Record<string, readonly Piece[]> = {
@@ -23,6 +23,8 @@ export function checkPieces(ir: Ir, target: string, have: readonly Piece[] = PIE
     ['select-group', '<select group> is', (node) => node.select !== undefined && 'group' in node.select],
     ['menubar', '<menubar> is', (node) => node.kind === 'menubar'],
     ['context-menu', 'contextMenu={…} is', (node) => node.kind !== 'menubar' && node.kind !== 'menu' && node.children.some((child) => child.kind === 'menu')],
+    ['multiline-input', '<input lines> is', (node) => node.lines !== undefined],
+    ['scroll', 'overflow: scroll is', (node) => node.style.overflow === 'scroll'],
     ['derived-state', 'not(…) and enabled inside an enabled <group> are', (node) => derived.has(node.enabledBy!) || derived.has(node.visibleBy!)],
   ];
   const visit = (node: Node): void => {

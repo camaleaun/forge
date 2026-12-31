@@ -63,6 +63,8 @@ function parse(html: string): El {
       if (tag === 'option' && 'selected' in attrs) at.value = attrs.value;
       if (!VOID.includes(tag)) at = el;
     }
+    // The text of a <textarea> is its value, without a line break right after the tag.
+    if (!close && tag === 'textarea') at.value = text.replace(/^\n/, '');
     at.text += text;
   }
   return body;

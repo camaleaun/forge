@@ -13,7 +13,7 @@ export async function tryApp(source: string, target = 'web', css = ''): Promise<
   const dir = mkdtempSync(join(tmpdir(), 'forge-menus-'));
   try {
     cpSync(fixture, dir, { recursive: true });
-    writeFileSync(join(dir, 'App.tsx'), source);
+    writeFileSync(join(dir, 'App.tsx'), css === '' ? source : `import './App.css';${source}`);
     writeFileSync(join(dir, 'App.css'), css);
     return await buildProjectIr(dir, target);
   } finally {

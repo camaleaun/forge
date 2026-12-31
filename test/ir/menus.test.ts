@@ -102,6 +102,24 @@ describe('given the layout of menus', () => {
   });
 });
 
+describe('given a link item inside an enabled group', () => {
+  it('when it is built, then it stays always enabled', async () => {
+    const ir = await app(`const on = state(false);
+export default function App() { return (<window title="M"><group title="g" enabled={on}><text contextMenu={<menu><item href="https://example.com/">x</item></menu>}>t</text></group></window>); }
+`);
+    assert.equal(nodesOf(ir.root).find((node) => node.kind === 'item')!.enabledBy, undefined);
+  });
+});
+
+describe('given the shortcuts that macOS gives to items with a role', () => {
+  const source = `export default function App() { return (<window title="M"><menubar><menu title="F"><item shortcut="Ctrl+Q">x</item><item role="quit" onClick={quit}>q</item></menu></menubar></window>); }
+`;
+  it('when another item has one, then it is used twice on macOS only', async () => {
+    assert.match((await tryApp(source, 'macos')).errors.join('\n'), /"Ctrl\+Q" is used twice/);
+    assert.deepEqual((await tryApp(source, 'linux')).errors, []);
+  });
+});
+
 const wrong = (body: string, before = '') => `const on = state(false);
 ${before}
 export default function App() { return (<window title="M">${body}</window>); }
@@ -121,6 +139,7 @@ describe('given menus written wrong', () => {
     ['an item that does two things', file('<item checked={on} onClick={quit}>x</item>'), /onClick, checked or href, only one/],
     ['a link that can be disabled', file('<item href="https://example.com/" enabled={on}>x</item>'), /<item href> is always enabled/],
     ['an unknown role', file('<item role="help">x</item>'), /role must be "about", "preferences" or "quit"/],
+    ['the same role twice', file('<item role="about">x</item><item role="about">y</item>'), /two <item> with role="about"/],
     ['an unknown key', file('<item shortcut="Ctrl+Home">x</item>'), /unknown shortcut "Ctrl\+Home"/],
     ['a letter without Ctrl', file('<item shortcut="Shift+O">x</item>'), /"Shift\+O" needs Ctrl/],
     ['the same shortcut twice', file('<item shortcut="Ctrl+O">x</item><item shortcut="Ctrl+O">y</item>'), /shortcut "Ctrl\+O" is used twice/],

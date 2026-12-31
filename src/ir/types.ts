@@ -82,6 +82,8 @@ export type Node = {
   // Menus: <menubar> is a child of the app's <window>; an element with contextMenu={…} has that <menu> as a child.
   // An <item> has `content`, and at most one of on.click, link (with on.click) or checked. `radio` says its `checked`
   // flag is one value of a choice, picked rather than toggled.
+  // An <input lines={4}>: a field of that many lines, where Enter starts a new one.
+  lines?: number;
   shortcut?: Shortcut;
   role?: Role;
   radio?: true;

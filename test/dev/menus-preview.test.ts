@@ -28,7 +28,7 @@ export default function App() {
       </menu>
       <menu id="options" title="Options"><item id="status" shortcut="F6" checked={bar}>Status Bar</item></menu>
     </menubar>
-    <view id="outer" contextMenu={<menu><item id="outerItem" onClick={hi}>Outer</item></menu>}>
+    <view id="outer" contextMenu={<menu><item id="outerItem" onClick={hi}>Outer</item><menu id="sub" title="Sub"><item>Deep</item></menu></menu>}>
       <view id="statusBar" visible={bar}><text id="said">{said}</text></view>
       <radio row id="row" group={size} value="big" contextMenu={<menu><item id="rowItem">Row</item></menu>}>Row</radio>
     </view>
@@ -139,6 +139,14 @@ describe('given context menus in the preview', () => {
     const page = open(html);
     rightClick(page.byId('row'));
     assert.deepEqual(popups(page), ['row']);
+  });
+  it('when a submenu of it opens, then it stays; when a menu of the menubar opens, then it closes', () => {
+    const page = open(html);
+    rightClick(page.byId('said'));
+    title(page, 'sub').click();
+    assert.deepEqual([popups(page), lists(page)], [['outer'], ['sub']]);
+    title(page, 'file').click();
+    assert.deepEqual([popups(page), lists(page)], [[], ['file']]);
   });
   it('when the menus are rendered, then they are outside what they belong to', () => {
     const page = open(html);

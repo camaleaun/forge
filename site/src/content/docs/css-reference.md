@@ -29,6 +29,7 @@ Specificity is `#id` over `.class` over element; for equal specificity the later
 | Property | Values | Applies to |
 |---|---|---|
 | `flex-direction` | `row`, `column` | window, view, step |
+| `overflow` | `visible`, `scroll` (vertical; see [Views that scroll](../writing-an-app/#views-that-scroll)) | view |
 | `gap` | px | window, view, step |
 | `padding` | 1 to 4 px values (CSS order: top right bottom left) | window, view, step |
 | `align-items` | `start`, `center`, `end`, `stretch` | window, view, step |
@@ -71,7 +72,7 @@ How it is applied:
 
 - Rules outside `@media` are the base. A rule inside `@media` overrides the base (and earlier `@media` rules) only while its condition holds, following the normal cascade (specificity first, then source order). The page and the native windows are updated whenever the window is resized.
 - `@media` can hold `@only` or `@except` and the other way round, but not another `@media`.
-- Allowed inside `@media`: `padding`, `gap`, `width`, `height`, `flex`, `color`, `background`, `border-radius`, `font-size`, `font-weight`, `text-align` and `flex-direction`. `justify-content` and `align-items` are errors there: they decide which native widgets are built, so they cannot follow the window size. Set them outside `@media`.
+- Allowed inside `@media`: `padding`, `gap`, `width`, `height`, `flex`, `color`, `background`, `border-radius`, `font-size`, `font-weight`, `text-align` and `flex-direction`. `justify-content`, `align-items` and `overflow` are errors there: they decide which native widgets are built, so they cannot follow the window size. Set them outside `@media`.
 - The `window` element's own `width` and `height` cannot be set inside `@media`: they are the window size that `@media` measures.
 - Native windows cannot be made smaller than the size set in CSS, so `max-width` conditions below that size never match. The measured height is that of the content area, without the title bar.
 - In the preview, `@media` blocks are real CSS, so they follow the browser viewport (including a phone opened from the QR code).
