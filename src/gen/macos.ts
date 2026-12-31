@@ -1,3 +1,4 @@
+import { hasNumbers, numberTables } from './numbers.ts';
 import { choiceNumber, choiceNumbers, choiceTable, shows } from './choices.ts';
 import type { Ir, Node } from '../ir/types.ts';
 import { filesOf, schemesOf } from './opens.ts';
@@ -446,6 +447,18 @@ class Emitter {
   // <input>: a field with the text of its state, which follows what is typed.
   input(node: LayoutNode, parent: LayoutNode): void {
     const v = `w_${node.id}`;
+    if (node.number !== undefined) {
+      const flag = flagIndex(this.ir, node.number);
+      this.emit(`NSTextField* ${v} = [NSTextField textFieldWithString:@"${this.ir.flags![flag].number!.initial}"];`);
+      this.emit(`static ForgeNumber* typed_${node.id};  // a field does not keep its delegate`, `typed_${node.id} = [[ForgeNumber alloc] init];`);
+      this.emit(`[${v} setTag:${flag}];`, `[${v} setDelegate:typed_${node.id}];`);
+      this.font(node, v);
+      this.mirror(`forge_rtl::control(${v}, rtl);`);
+      this.emit(`g_number_fields.push_back({${v}, ${flag}});`);
+      if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+      this.attach(node, v, parent, `w_${parent.id}`);
+      return;
+    }
     const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
     this.emit(`NSTextField* ${v} = [NSTextField textFieldWithString:${objcString(textOf(initial))}];`);
     this.emit(`[${v} setTag:static_cast<NSInteger>(StateId::${node.value})];`, `[${v} setDelegate:target];`);
@@ -532,10 +545,15 @@ bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).joi
 std::vector<std::pair<NSButton*, int>> g_checks;
 std::vector<std::pair<NSControl*, int>> g_enabled;
 ${shows(ir.root) ? 'std::vector<std::pair<NSView*, int>> g_visible;\n' : ''}
-${choiceTable(ir)}void sync_flags() {
+${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<NSTextField*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
   for (const auto& box : g_checks) [box.first setState:g_flags[box.second] ? NSControlStateValueOn : NSControlStateValueOff];
   for (const auto& control : g_enabled) [control.first setEnabled:g_flags[control.second]];
-${shows(ir.root) ? '  for (const auto& view : g_visible) [view.first setHidden:!g_flags[view.second]];\n' : ''}}
+${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
+    long typed = 0;  // a field that is right, or marked wrong, is left as it is
+    if (g_flags[field.second] || (read_number(field.first.stringValue.UTF8String, field.second, &typed) && typed == g_number[field.second])) continue;
+    [field.first setStringValue:[NSString stringWithFormat:@"%ld", g_number[field.second]]];
+  }
+` : ''}${shows(ir.root) ? '  for (const auto& view : g_visible) [view.first setHidden:!g_flags[view.second]];\n' : ''}}
 
 }  // namespace
 
@@ -588,6 +606,8 @@ void set_default(bool on) {
   const stored = saved.length === 0 ? '' : `${associate}${autostart}void load_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => {
+    const range = ir.flags![i].number;
+    if (range) return `  if (NSNumber* value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]] && value.integerValue >= ${range.min} && value.integerValue <= ${range.max}) g_number[${i}] = value.integerValue;\n`;
     const value = ir.flags![i].choice?.value;
     return value === undefined
       ? `  if (id value = [defaults objectForKey:@"${name}"]; [value isKindOfClass:[NSNumber class]]) g_flags[${i}] = [value boolValue];\n`
@@ -597,6 +617,7 @@ ${saved.map(([name, i]) => {
 void save_flags() {
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
 ${saved.map(([name, i]) => {
+    if (ir.flags![i].number) return `  [defaults setInteger:g_number[${i}] forKey:@"${name}"];\n`;
     const value = ir.flags![i].choice?.value;
     return value === undefined ? `  [defaults setBool:g_flags[${i}] forKey:@"${name}"];\n` : `  if (g_flags[${i}]) [defaults setObject:@"${value}" forKey:@"${name}"];\n`;
   }).join('')}${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
@@ -605,7 +626,29 @@ ${saved.map(([name, i]) => {
   const written = saved.length === 0 ? source : source.replace('    [window makeKeyAndOrderFront:nil];', '    load_flags();\n    [window makeKeyAndOrderFront:nil];');
   return written
     .replace('@interface ForgeTarget', `${globals.replace('}  // namespace\n', `${stored}}  // namespace\n`)}@interface ForgeTarget`)
-    .replace('@implementation ForgeTarget\n', `@implementation ForgeTarget
+    .replace('@implementation ForgeTarget\n', `${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
+@interface ForgeNumber : NSObject <NSTextFieldDelegate>
+@end
+
+@implementation ForgeNumber
+- (void)controlTextDidChange:(NSNotification*)note {
+  NSTextField* field = note.object;
+  long typed = 0;
+  if (!read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
+  g_number[field.tag] = typed;
+  g_flags[field.tag] = false;
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+- (void)controlTextDidEndEditing:(NSNotification*)note {
+  NSTextField* field = note.object;
+  long typed = 0;
+  if (read_number(field.stringValue.UTF8String, static_cast<int>(field.tag), &typed)) return;
+  g_flags[field.tag] = true;
+  sync_flags();
+}
+@end
+
+` : ''}@implementation ForgeTarget
 - (void)toggle:(NSButton*)sender {
   g_flags[sender.tag] = sender.state == NSControlStateValueOn;
   sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}

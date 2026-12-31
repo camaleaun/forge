@@ -49,6 +49,8 @@ export type Node = {
   confirmClose?: { text: TextValue; yes: TextValue; no: TextValue };
   // An <input value={…}>: the state it shows and changes.
   value?: string;
+  // An <input value={…}> of a number: the flag of its range in Ir.flags.
+  number?: string;
   // A <checkbox checked={…}> or <radio group value>: which of Ir.flags it shows and changes.
   checked?: string;
   // enabled={…} on a button or checkbox: usable only while that flag is on.
@@ -79,7 +81,7 @@ export type Ir = {
   windows?: { name: string; root: Node }[];
   states: { id: string; initial: TextValue }[];
   // The states that are on or off. Absent when the app has none.
-  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string } }[];
+  flags?: { id: string; initial: boolean; save?: string; autostart?: true; associate?: true; choice?: { group: string; value: string }; number?: { initial: number; min: number; max: number } }[];
   // Every distinct translatable text of the app (sorted by context, then text); the IR carries no translations.
   messages: { context?: string; text: string; plural?: string }[];
   handlers: { id: string; effects: Effect[] }[];

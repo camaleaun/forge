@@ -328,7 +328,7 @@ export function asSetupScreens(source: string, ir: Ir, flavor: 'macos' | 'linux'
   // The Objective-C classes of the two windows share one program: these get names of their own. Terminating (the close
   // button, Cmd+Q, quit) only ends the run of this window.
   return ui
-    .replace(/\bForge(Target|Box|Link)\b/g, 'ForgeSetup$1')
+    .replace(/\bForge(Target|Box|Link|Number)\b/g, 'ForgeSetup$1')
     .replace('@implementation ForgeSetupTarget\n', `@implementation ForgeSetupTarget
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication*)app {${asked ? '\n  if (!may_leave()) return NSTerminateCancel;' : ''}
   [app stop:nil];

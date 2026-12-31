@@ -1,3 +1,4 @@
+import { hasNumbers, numberTables } from './numbers.ts';
 import { choiceTable, hasChoices, shows } from './choices.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 import { mimeTypes } from './opens.ts';
@@ -374,6 +375,20 @@ class Emitter {
   // <input>: a field with the text of its state, which follows what is typed.
   input(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
     const v = `w_${node.id}`;
+    if (node.number !== undefined) {
+      const flag = flagIndex(this.ir, node.number);
+      this.emit(`GtkWidget* ${v} = gtk_entry_new();`);
+      this.emit(`gtk_editable_set_text(GTK_EDITABLE(${v}), "${this.ir.flags![flag].number!.initial}");`);
+      this.style(node, v);
+      this.emit(`g_number_fields.push_back({${v}, ${flag}});`);
+      if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+      this.emit(`g_signal_connect(${v}, "changed", G_CALLBACK(on_number), GINT_TO_POINTER(${flag}));`);
+      this.emit(`GtkEventController* left_${node.id} = gtk_event_controller_focus_new();`);
+      this.emit(`g_signal_connect(left_${node.id}, "leave", G_CALLBACK(on_number_left), GINT_TO_POINTER(${flag}));`);
+      this.emit(`gtk_widget_add_controller(${v}, left_${node.id});`);
+      this.attach(node, v, parent, holder, first);
+      return;
+    }
     const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
     this.emit(`GtkWidget* ${v} = gtk_entry_new();`);
     this.emit(`gtk_editable_set_text(GTK_EDITABLE(${v}), ${cppString(textOf(initial))});`);
@@ -742,7 +757,8 @@ gboolean pulse_bar(gpointer bar) {
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
-  const plain = saved.filter(([, i]) => !ir.flags![i].choice);
+  const plain = saved.filter(([, i]) => !ir.flags![i].choice && !ir.flags![i].number);
+  const numbers = saved.flatMap(([name, i]) => (ir.flags![i].number ? [[name, i, ir.flags![i].number!] as const] : []));
   const chosen = saved.flatMap(([name, i]) => (ir.flags![i].choice ? [[name, i, ir.flags![i].choice!.value] as const] : []));
   // Default for what the app opens: mimeapps.list of the person; the program that had each kind gets it back.
   const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
@@ -804,7 +820,7 @@ void load_flags() {
     const gboolean on = g_key_file_get_boolean(file, "values", entry.first, &error);
     if (!error) g_flags[entry.second] = on;
   }
-${chosen.map(([name, i, value]) => `  if (g_autofree gchar* value = g_key_file_get_string(file, "values", "${name}", nullptr); g_strcmp0(value, "${value}") == 0) choose_flag(${i});\n`).join('')}}
+${chosen.map(([name, i, value]) => `  if (g_autofree gchar* value = g_key_file_get_string(file, "values", "${name}", nullptr); g_strcmp0(value, "${value}") == 0) choose_flag(${i});\n`).join('')}${numbers.map(([name, i, range]) => `  if (const int value = g_key_file_get_integer(file, "values", "${name}", nullptr); value >= ${range.min} && value <= ${range.max} && g_key_file_has_key(file, "values", "${name}", nullptr)) g_number[${i}] = value;\n`).join('')}}
 
 void save_flags() {
   g_autofree gchar* path = flags_path();
@@ -812,19 +828,42 @@ void save_flags() {
   g_mkdir_with_parents(folder, 0700);
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
-${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}${chosen.map(([name, i, value]) => `  if (g_flags[${i}]) g_key_file_set_string(file, "values", "${name}", "${value}");\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
+${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}${chosen.map(([name, i, value]) => `  if (g_flags[${i}]) g_key_file_set_string(file, "values", "${name}", "${value}");\n`).join('')}${numbers.map(([name, i]) => `  g_key_file_set_integer(file, "values", "${name}", static_cast<int>(g_number[${i}]));\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
 ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
 
-${choiceTable(ir)}void sync_flags() {
+${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
   for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
-${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}}
+${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
+    long typed = 0;  // a field that is right, or marked wrong, is left as it is
+    if (g_flags[field.second] || (read_number(gtk_editable_get_text(GTK_EDITABLE(field.first)), field.second, &typed) && typed == g_number[field.second])) continue;
+    gtk_editable_set_text(GTK_EDITABLE(field.first), std::to_string(g_number[field.second]).c_str());
+  }
+` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}}
 
-${stored}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags
+${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
+void on_number(GtkEditable* field, gpointer data) {
+  const int flag = GPOINTER_TO_INT(data);
+  long typed = 0;
+  if (!read_number(gtk_editable_get_text(field), flag, &typed) || (typed == g_number[flag] && !g_flags[flag])) return;
+  g_number[flag] = typed;
+  g_flags[flag] = false;
+  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+
+void on_number_left(GtkEventControllerFocus* focus, gpointer data) {
+  const int flag = GPOINTER_TO_INT(data);
+  long typed = 0;
+  if (read_number(gtk_editable_get_text(GTK_EDITABLE(gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(focus)))), flag, &typed)) return;
+  g_flags[flag] = true;
+  sync_flags();
+}
+
+` : ''}[[maybe_unused]] void on_toggle(GtkCheckButton* box, gpointer data) {  // a window may only follow flags
   const bool active = gtk_check_button_get_active(box);
 ${hasChoices(ir) ? `  const int flag = GPOINTER_TO_INT(data);
   if (g_choice[flag] != 0) {
@@ -847,7 +886,7 @@ ${hasChoices(ir) ? `  const int flag = GPOINTER_TO_INT(data);
   const at = labelled.indexOf('void activate(');
   return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${saved.length === 0 ? '' : 'load_flags();\n  '}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
     .replace('void activate(', `${globals}void activate(`)
-    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}#include <utility>\n#include <vector>\n`);
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}${hasNumbers(ir) ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
 }
 
 // <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.

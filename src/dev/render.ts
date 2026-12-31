@@ -184,6 +184,10 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
     case 'group':
       return `<fieldset${attrs}${style}><legend${msgKey(node.title!, texts)}>${esc(shown(node.title!))}</legend>${children}</fieldset>`;
     case 'input': {
+      if (node.number !== undefined) {
+        const { save, number } = ir.flags!.find((flag) => flag.id === node.number)!;
+        return `<input type="text" inputmode="numeric"${attrs} data-number="${esc(node.number)}" data-min="${number!.min}" data-max="${number!.max}"${save === undefined ? '' : ` data-save="${esc(save)}"`} value="${number!.initial}"${enabledBy(ir, node)}${style}>`;
+      }
       const initial = ir.states.find((s) => s.id === node.value)!.initial;
       return `<input type="text"${attrs} data-field="${esc(node.value!)}"${enabledBy(ir, node)} value="${esc(shown(initial))}"${style}>`;
     }
@@ -387,6 +391,23 @@ function flags(){
   })(boxes[i]);
 }
 flags();
+// A number is kept while it is in its range; leaving its field with anything else shows what depends on that.
+function numbers(){
+  var fields=all('[data-number]');
+  for(var i=0;i<fields.length;i++)(function(field){
+    var id=field.getAttribute('data-number');
+    var save=field.getAttribute('data-save');
+    var good=function(){var text=field.value;return /^[0-9]{1,10}$/.test(text)&&+text>=+field.getAttribute('data-min')&&+text<=+field.getAttribute('data-max');};
+    try{var kept=save&&localStorage.getItem('forge-save-'+save);if(kept){var was=field.value;field.value=kept;if(!good())field.value=was;}}catch(e){}
+    field.addEventListener('input',function(){
+      if(!good())return;
+      try{if(save)localStorage.setItem('forge-save-'+save,field.value);}catch(e){}
+      follow(id,false);
+    });
+    field.addEventListener('change',function(){follow(id,!good());});
+  })(fields[i]);
+}
+numbers();
 // Typing in a field changes its state.
 function fields(){
   var inputs=all('[data-field]');

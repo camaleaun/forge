@@ -204,6 +204,17 @@ const size = choice('small');
 
 `visible={…}` shows a `<view>`, `<text>`, `<button>`, `<checkbox>`, `<radio>`, `<input>` or `<group>` only while its state is on; hidden, it takes no room. It takes the same states as `enabled`.
 
+## Number fields
+
+`state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. What is typed is kept only while it is a number of the range; `invalid(port)` is on after the field is left with anything else, to show a message with `visible`. With `save`, the number is remembered under that name. Whole numbers from 0, macOS and Linux only for now.
+
+```tsx
+const port = state(8999, { min: 1, max: 65535, save: 'port' });
+
+<input value={port} />
+<text visible={invalid(port)}>{__('Type a whole number from 1 to 65535.')}</text>
+```
+
 ## More windows
 
 `export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out; Windows builds refuse a second window for now. The preview shows one with `?window=preferences`.

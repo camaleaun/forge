@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { Flag, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
+import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, TextValue } from './types.ts';
 
@@ -240,6 +240,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
     if (kind === 'input') {
       if (props.value instanceof State) node.value = props.value.id;
+      else if (props.value instanceof Amount) node.number = props.value.flag.id;
       else at(loc, "<input> needs value={…}, a state with a text, e.g. state('')");
       if (vnode.children.length > 0) at(loc, '<input> cannot have children');
     }
@@ -280,7 +281,9 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const states = vnode.children.filter((child): child is State => child instanceof State);
       const messages = vnode.children.filter((child): child is Message => child instanceof Message);
       const raws = vnode.children.filter((child): child is Raw => child instanceof Raw);
-      if (vnode.children.some((child) => child instanceof Flag)) {
+      if (vnode.children.some((child) => child instanceof Amount)) {
+        at(loc, 'a state that is a number: show it in an <input value={…}>');
+      } else if (vnode.children.some((child) => child instanceof Flag)) {
         at(loc, 'a state that is on or off: it cannot be shown as text');
       } else if (vnode.children.some(isVNode)) {
         at(loc, `<${kind}> cannot contain elements${kind === 'button' ? ' (for an icon use <button icon={…}>)' : ''}`);
@@ -414,7 +417,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   openFrom(root);
   if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
 
-  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.visibleBy !== undefined || node.children.some(usesFlags);
+  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.visibleBy !== undefined || node.number !== undefined || node.children.some(usesFlags);
   if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFlags) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
 
   const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
@@ -491,7 +494,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
     states: registeredStates().map((s) => ({ id: s.id, initial: s.initial })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}) })) } : {}),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}) })) } : {}),
     messages: [],
     handlers,
     commands,

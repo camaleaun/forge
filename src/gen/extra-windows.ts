@@ -35,7 +35,7 @@ export function endingWithMain(source: string, ir: Ir, flavor: 'macos' | 'linux'
 
 // What is read again when a window that was closed comes back: the changes it did not save are gone.
 function reload(ir: Ir, indent: string): string {
-  const starts = (ir.flags ?? []).map((flag, i) => `g_flags[${i}] = ${flag.initial};`);
+  const starts = (ir.flags ?? []).flatMap((flag, i) => [`g_flags[${i}] = ${flag.initial};`, ...(flag.number ? [`g_number[${i}] = ${flag.number.initial};`] : [])]);
   return [...starts, saves(ir) && 'load_flags();', ir.flags && 'sync_flags();'].filter(Boolean).map((line) => `${indent}${line}\n`).join('');
 }
 
@@ -51,7 +51,7 @@ export function asMacWindow(source: string, ir: Ir, name: string): string {
     .replace('    start_gui_language();\n', '')
     .replace('set_refresh_hook(', 'add_refresh_hook(')
     .replace(/  return 0;\n\}\n(?![\s\S]*  return 0;\n\}\n)/, '}\n')
-    .replace(/\bForge(Target|Box|Link)\b/g, `Forge${pascal(name)}$1`);
+    .replace(/\bForge(Target|Box|Link|Number)\b/g, `Forge${pascal(name)}$1`);
 }
 
 export function asLinuxWindow(source: string, ir: Ir, name: string): string {

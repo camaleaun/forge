@@ -105,6 +105,9 @@ export class Flag {
   // Whether the app is the default for what it opens while this is on.
   associate?: true;
 
+  // The number whose field this says is wrong.
+  number?: { initial: number; min: number; max: number };
+
   // The choice this is one value of.
   choice?: { group: string; value: string };
 
@@ -149,6 +152,38 @@ export class Choice {
   }
 }
 
+// A whole number in a range, typed in an <input>. Its flag is on while the field holds something else.
+export class Amount {
+  flag: Flag;
+
+  constructor(flag: Flag) {
+    this.flag = flag;
+  }
+
+  toString(): string {
+    throw new Error('a state that is a number: show it in an <input value={…}>');
+  }
+}
+
+// Whether the field of a number holds something that is not a number of its range: for visible={…}.
+export function invalid(of: Amount): Flag {
+  if (!(of instanceof Amount)) throw new Error('invalid() expects a number state, e.g. state(1, { min: 1, max: 9 })');
+  return of.flag;
+}
+
+type NumberOptions = { min?: number; max?: number; save?: string };
+
+function amount(initial: number, { min, max, save }: NumberOptions): Amount {
+  if (min === undefined || max === undefined) throw new Error('state(): a number needs min and max, e.g. state(50, { min: 1, max: 100 })');
+  if (![initial, min, max].every((value) => Number.isInteger(value) && value >= 0 && value <= 2147483647)) throw new Error('state(): only whole numbers from 0 for now');
+  if (initial < min || initial > max) throw new Error(`state(): ${initial} is not between ${min} and ${max}`);
+  savedName(save, 'state');
+  const flag = new Flag(`f${flags.length}`, false, save);
+  flag.number = { initial, min, max };
+  flags.push(flag);
+  return new Amount(flag);
+}
+
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const VALUE = /^[A-Za-z0-9_.-]+$/;
 
@@ -181,8 +216,10 @@ export function registeredFlags(): Flag[] {
 }
 
 export function state(initial: boolean, options?: { save?: string; autostart?: boolean; associate?: boolean }): Flag;
+export function state(initial: number, options: NumberOptions): Amount;
 export function state(initial: string | Message | Raw): State;
-export function state(initial: boolean | string | Message | Raw, options?: { save?: string; autostart?: boolean; associate?: boolean }): State | Flag {
+export function state(initial: boolean | number | string | Message | Raw, options?: NumberOptions & { autostart?: boolean; associate?: boolean }): State | Flag | Amount {
+  if (typeof initial === 'number') return amount(initial, options ?? {});
   const save = options?.save;
   if (save !== undefined && !NAME.test(save)) throw new Error(`state(): save must be a name of letters, digits and _, e.g. save: 'startWithSystem'`);
   if (typeof initial === 'boolean') {
