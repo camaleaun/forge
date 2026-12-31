@@ -13,6 +13,7 @@
 //   until TEXT MS   waits until a visible control or the title has that text
 //   menu            the first menu of the menu bar: its title, then each item (* the checked one, - a disabled one)
 //   choose INDEX    picks an item of that menu
+//   menuwidth       the width of the title of the menu bar
 //   pixel X Y       the color at that place of the client area (96 DPI pixels), as rrggbb
 //   shot FILE       saves the window as a .bmp
 //   close           closes the window
@@ -132,6 +133,13 @@ void print_menu() {
     const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);
     std::printf("%s%s\n", state & MF_CHECKED ? "* " : state & (MF_GRAYED | MF_DISABLED) ? "- " : "", menu_text(menu, static_cast<UINT>(i)).c_str());
   }
+}
+
+// How wide the menu bar draws its title, in 96 DPI pixels.
+void menu_width() {
+  RECT title = {};
+  GetMenuItemRect(g_window, GetMenu(g_window), 0, &title);
+  std::printf("menuwidth %d\n", MulDiv(title.right - title.left, 96, static_cast<int>(GetDpiForWindow(g_window))));
 }
 
 void pixel(int x, int y) {
@@ -341,6 +349,7 @@ int drive(int argc, char** argv) {
       Sleep(150);
     } else if (command == "shot") shot(argv[++i]);
     else if (command == "menu") print_menu();
+    else if (command == "menuwidth") menu_width();
     else if (command == "directions") directions();
     else if (command == "menuflags") menu_flags();
     else if (command == "physical") physical();

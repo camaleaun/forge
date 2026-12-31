@@ -531,6 +531,28 @@ describe('given generated Windows apps', { skip }, () => {
       app.stop();
     });
 
+    // Windows lets forge draw the title of the menu bar in dark only: it asks for its size once, and again when it changes.
+    // Only in CI: it changes the theme of the user.
+    it('when Windows is dark, then the title of the Language menu has room for its text, in each language', { skip: !process.env.CI }, async () => {
+      answer = (res) => res.end(PT_PACK);
+      const key = ['HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'];
+      spawnSync('reg', ['add', ...key, '/t', 'REG_DWORD', '/d', '0', '/f']);
+      try {
+        const app = open(translated, { FORGE_I18N_BASE_URL: url, FORGE_I18N_CACHE_DIR: join(base, 'dark menu cache'), FORGE_LOCALE_PREFERENCE: 'en' });
+        const width = async () => Number((await app.drive('menuwidth'))[0].split(' ')[1]);
+        const english = await width();
+        assert.ok(english > 40, `${english} for Language`);
+        await app.drive('choose', '2', 'until', 'Cumprimentar', '5000');
+        const portuguese = await width();
+        assert.ok(portuguese > 30, `${portuguese} for Idioma`);
+        await app.drive('choose', '0', 'wait', '200');  // back to Auto, for the tests that follow
+        app.stop();
+        await app.exit;
+      } finally {
+        spawnSync('reg', ['add', ...key, '/t', 'REG_DWORD', '/d', '1', '/f']);
+      }
+    });
+
     it('when the server cannot be reached, then the language is marked offline and English stays', async () => {
       const app = open(translated, { FORGE_LOCALE_PREFERENCE: 'en' });
       await app.drive('select', '1');

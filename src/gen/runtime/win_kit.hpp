@@ -565,6 +565,20 @@ inline void set_menu(HWND window, HMENU bar, const char* title, const MenuEntry*
     if (i >= GetMenuItemCount(menu)) AppendMenuW(menu, MF_STRING, first + static_cast<UINT>(i), L"");
     put_menu_item(menu, static_cast<UINT>(i), entries[i].text, MIIM_STATE, static_cast<UINT>((entries[i].checked ? MFS_CHECKED : 0) | (entries[i].enabled ? 0 : MFS_DISABLED)));
   }
+  if (lstrcmpW(was, is) != 0) {
+    // A title that forge draws (in dark) keeps the size it was first measured with: the item is made anew.
+    wchar_t title_text[128] = L"";
+    MENUITEMINFOW item = {};
+    item.cbSize = sizeof(item);
+    item.fMask = MIIM_FTYPE | MIIM_STRING | MIIM_SUBMENU;
+    item.dwTypeData = title_text;
+    item.cch = 128;
+    GetMenuItemInfoW(bar, 0, TRUE, &item);
+    if (item.fType & MFT_OWNERDRAW) {
+      RemoveMenu(bar, 0, MF_BYPOSITION);  // the submenu lives on
+      InsertMenuItemW(bar, 0, TRUE, &item);
+    }
+  }
   mirror_menu(bar, rtl);  // new items have no direction yet
   if (lstrcmpW(was, is) != 0) DrawMenuBar(window);
 }
