@@ -4,6 +4,7 @@ import { savedTexts } from './extra-windows.ts';
 import { textOf } from '../ir/text.ts';
 import { plainText } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
+import { savedTexts } from './extra-windows.ts';
 import { cppString } from './escape.ts';
 import type { Ir, Node, TextValue } from '../ir/types.ts';
 export type Navigation = { next: boolean; back: boolean; step: boolean; quit: boolean; open: boolean; finish: boolean; openApp: boolean };

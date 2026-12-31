@@ -11,7 +11,9 @@ import type { I18nGenOptions } from './i18n-options.ts';
 import { AUTO, BUTTON_ICON_SIZE, checkProgressSources, effective, languageChoices, layoutOf, paddingMirrors, queryCondition, varies } from './layout.ts';
 import type { Align, Changes, LayoutNode } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
-import { endingWithMain, withWindowMembers } from './extra-windows.ts';
+import { endingWithMain, savedTexts, withWindowMembers } from './extra-windows.ts';
+import { TABLE_CSS, tableLines, tableSized, withTables } from './linux-table.ts';
+import { chooserLines, guardWrites, loadTexts, saveTexts, textGlobals, withChoosers, withTexts, WRITING } from './linux-texts.ts';
 import { textExpr } from './text-cpp.ts';
 import { Menus, takesCtrlQ, withMenus } from './linux-menus.ts';
 
@@ -340,7 +342,7 @@ class Emitter {
   button(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
     const v = `w_${node.id}`;
     const tag = this.handlers.length;
-    this.handlers.push(node.handler);
+    if (!node.choose) this.handlers.push(node.handler);
     const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
     if (node.icon === undefined) {
       this.emit(`GtkWidget* ${v} = gtk_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
@@ -355,7 +357,8 @@ class Emitter {
     if (node.cancel && !this.steps) this.late.push(`g_surface.set_cancel(${v});`);
     if (node.disabledDuringDownload && this.i18n) this.emit(`g_surface.bind_download_button(${v});`);
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
-    this.emit(`g_signal_connect(${v}, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(${tag}));`);
+    if (node.choose) this.emit(...chooserLines(this.ir, node, this.i18n));
+    else this.emit(`g_signal_connect(${v}, "clicked", G_CALLBACK(on_click), GINT_TO_POINTER(${tag}));`);
     this.attach(node, v, parent, holder, first);
   }
 
@@ -588,8 +591,17 @@ class Emitter {
     this.attach(node, v, parent, holder, first);
   }
 
+  table(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const sized = tableSized(node, parent);
+    this.emit(...tableLines(this.ir, node, this.i18n));
+    this.style(sized, v);
+    this.attach(sized, v, parent, holder, first);
+  }
+
   node(node: LayoutNode, parent: LayoutNode | undefined, holder: string | undefined, first: boolean): void {
-    if (node.kind === 'icon' && parent) this.icon(node, parent, holder!, first);
+    if (node.kind === 'table' && parent) this.table(node, parent, holder!, first);
+    else if (node.kind === 'icon' && parent) this.icon(node, parent, holder!, first);
     else if (node.kind === 'progress' && parent) this.progress(node, parent, holder!, first);
     else if (node.options && parent) this.pick(node, parent, holder!, first);
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
@@ -943,10 +955,12 @@ const hasRows = (node: Node): boolean => node.row === true || node.children.some
 
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string, translated: boolean): string {
-  const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
-  const plain = saved.filter(([, i]) => !ir.flags![i].choice && !ir.flags![i].number);
-  const numbers = saved.flatMap(([name, i]) => (ir.flags![i].number ? [[name, i, ir.flags![i].number!] as const] : []));
-  const chosen = saved.flatMap(([name, i]) => (ir.flags![i].choice ? [[name, i, ir.flags![i].choice!.value] as const] : []));
+  const flags = ir.flags ?? [];
+  const texts = savedTexts(ir, ir.root);
+  const saved = flags.map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
+  const plain = saved.filter(([, i]) => !flags[i].choice && !flags[i].number);
+  const numbers = saved.flatMap(([name, i]) => (flags[i].number ? [[name, i, flags[i].number!] as const] : []));
+  const chosen = saved.flatMap(([name, i]) => (flags[i].choice ? [[name, i, flags[i].choice!.value] as const] : []));
   // Default for what the app opens: mimeapps.list of the person; the program that had each kind gets it back.
   const associating = (ir.flags ?? []).findIndex((flag) => flag.associate);
   const associate = associating < 0 ? '' : `void set_default(bool on) {
@@ -995,7 +1009,8 @@ function withFlags(source: string, ir: Ir, appId: string, translated: boolean): 
 
 `;
   // Kept in the configuration folder of the person; a value that does not read as on or off is ignored.
-  const stored = saved.length === 0 ? '' : `${associate}${autostart}gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
+  const kept = saved.length + texts.length > 0;
+  const stored = !kept ? '' : `${associate}${autostart}gchar* flags_path() { return g_build_filename(g_get_user_config_dir(), "${appId}", "values.ini", nullptr); }
 
 void load_flags() {
   g_autofree gchar* path = flags_path();
@@ -1007,7 +1022,7 @@ void load_flags() {
     const gboolean on = g_key_file_get_boolean(file, "values", entry.first, &error);
     if (!error) g_flags[entry.second] = on;
   }
-${chosen.map(([name, i, value]) => `  if (g_autofree gchar* value = g_key_file_get_string(file, "values", "${name}", nullptr); g_strcmp0(value, "${value}") == 0) choose_flag(${i});\n`).join('')}${numbers.map(([name, i, range]) => `  if (const int value = g_key_file_get_integer(file, "values", "${name}", nullptr); value >= ${range.min} && value <= ${range.max} && g_key_file_has_key(file, "values", "${name}", nullptr)) g_number[${i}] = value;\n`).join('')}}
+${chosen.map(([name, i, value]) => `  if (g_autofree gchar* value = g_key_file_get_string(file, "values", "${name}", nullptr); g_strcmp0(value, "${value}") == 0) choose_flag(${i});\n`).join('')}${numbers.map(([name, i, range]) => `  if (const int value = g_key_file_get_integer(file, "values", "${name}", nullptr); value >= ${range.min} && value <= ${range.max} && g_key_file_has_key(file, "values", "${name}", nullptr)) g_number[${i}] = value;\n`).join('')}${loadTexts(texts)}}
 
 void save_flags() {
   g_autofree gchar* path = flags_path();
@@ -1015,12 +1030,12 @@ void save_flags() {
   g_mkdir_with_parents(folder, 0700);
   g_autoptr(GKeyFile) file = g_key_file_new();
   g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, nullptr);
-${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}${chosen.map(([name, i, value]) => `  if (g_flags[${i}]) g_key_file_set_string(file, "values", "${name}", "${value}");\n`).join('')}${numbers.map(([name, i]) => `  g_key_file_set_integer(file, "values", "${name}", static_cast<int>(g_number[${i}]));\n`).join('')}  g_key_file_save_to_file(file, path, nullptr);
+${plain.map(([name, i]) => `  g_key_file_set_boolean(file, "values", "${name}", g_flags[${i}]);\n`).join('')}${chosen.map(([name, i, value]) => `  if (g_flags[${i}]) g_key_file_set_string(file, "values", "${name}", "${value}");\n`).join('')}${numbers.map(([name, i]) => `  g_key_file_set_integer(file, "values", "${name}", static_cast<int>(g_number[${i}]));\n`).join('')}${saveTexts(texts)}  g_key_file_save_to_file(file, path, nullptr);
 ${starting < 0 ? '' : `  set_autostart(g_flags[${starting}]);\n`}${associating < 0 ? '' : `  set_default(g_flags[${associating}]);\n`}}
 
 `;
   // not() and all of several: nothing changes them, so they are worked out before anything reads them.
-  const derived = ir.flags!.map((flag, i) => {
+  const derived = flags.map((flag, i) => {
     if (!flag.derived) return '';
     const of = (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).map((id) => `g_flags[${flagIndex(ir, id)}]`);
     return `  g_flags[${i}] = ${flag.derived.op === 'not' ? `!${of[0]}` : of.join(' && ')};\n`;
@@ -1062,10 +1077,10 @@ ${hasChoices(ir) ? `  if (g_choice[flag] != 0) {
 `;
   const actionLists = [marks && 'g_marks', usable && 'g_usable'].filter(Boolean);
   const actionSync = `${marks ? '  for (const auto& item : g_marks) g_simple_action_set_state(item.first, g_variant_new_boolean(g_flags[item.second]));\n' : ''}${usable ? '  for (const auto& item : g_usable) g_simple_action_set_enabled(item.first, g_flags[item.second]);\n' : ''}`;
-  const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
+  const globals = `bool g_flags[${Math.max(flags.length, 1)}] = {${flags.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
 ${picks ? 'std::vector<std::pair<GtkWidget*, std::vector<int>>> g_picks;\n' : ''}${actionLists.length > 0 ? `std::vector<std::pair<GSimpleAction*, int>> ${actionLists.join(', ')};\n` : ''}
-${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
+${textGlobals(texts, translated)}${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
 ${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
 ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
@@ -1074,12 +1089,12 @@ ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (g_flags[field.second] || (read_number(gtk_editable_get_text(GTK_EDITABLE(field.first)), field.second, &typed) && typed == g_number[field.second])) continue;
     gtk_editable_set_text(GTK_EDITABLE(field.first), std::to_string(g_number[field.second]).c_str());
   }
-` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}${pickSync}${actionSync}}
+` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}${pickSync}${actionSync}${texts.length > 0 ? '  show_texts();\n' : ''}}
 
 ${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
 void on_number(GtkEditable* field, gpointer data) {
   const int flag = GPOINTER_TO_INT(data);
-${ir.flags!.some((flag) => flag.unsaved) ? '  // What is being typed counts as unsaved. Only then: a field being set by the program is not to be set again.\n  if (gtk_widget_get_state_flags(GTK_WIDGET(field)) & GTK_STATE_FLAG_FOCUS_WITHIN) sync_flags();\n' : ''}  long typed = 0;
+${flags.some((flag) => flag.unsaved) ? '  // What is being typed counts as unsaved. Only then: a field being set by the program is not to be set again.\n  if (gtk_widget_get_state_flags(GTK_WIDGET(field)) & GTK_STATE_FLAG_FOCUS_WITHIN) sync_flags();\n' : ''}  long typed = 0;
   if (!g_flags[flag] || !read_number(gtk_editable_get_text(field), flag, &typed)) return;
   g_flags[flag] = false;  // only the message goes: a part of a number is not taken
   sync_flags();
@@ -1126,9 +1141,9 @@ ${onPick}${onMark}`;
     .replace(/(enum class Kind \{[^}]*Window) \};/, '$1, Check };')
     .replace(/^( +)case Kind::Window: /m, (line, indent: string) => `${indent}case Kind::Check: gtk_check_button_set_label(GTK_CHECK_BUTTON(bound.object), value.c_str()); break;\n${line}`);
   const at = labelled.indexOf('void activate(');
-  return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${saved.length === 0 ? '' : 'load_flags();\n  '}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
-    .replace('void activate(', `${globals}void activate(`)
-    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}${hasNumbers(ir) ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
+  return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${kept ? 'load_flags();\n  ' : ''}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
+    .replace('void activate(', () => `${globals}void activate(`)
+    .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}${hasNumbers(ir) || texts.length > 0 ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
 }
 
 // <input lines>: the text views follow their states both ways. What one reports while the program writes it is not
@@ -1136,8 +1151,7 @@ ${onPick}${onMark}`;
 function withAreas(source: string, ir: Ir, translated: boolean): string {
   if (!source.includes('g_surface.add_area(')) return source;
   const helpers = `
-bool g_writing = false;  // a field is being written by the program
-
+${WRITING}
 std::string area_text(GtkTextBuffer* buffer) {
   GtkTextIter start, end;
   gtk_text_buffer_get_bounds(buffer, &start, &end);
@@ -1181,9 +1195,7 @@ ${line}`)
     : `  if (g_writing) return;
   const std::string typed = area_text(buffer);
   g_surface.set_state(static_cast<StateId>(GPOINTER_TO_INT(data)), typed.c_str());`;
-  return out
-    .replace('void on_typed(GtkEditable* field, gpointer data) {\n', (line) => `${line}  if (g_writing) return;\n`)
-    .replace(/gtk_editable_set_text\(GTK_EDITABLE\(field\.second\), value\);/g, (write) => `{ g_writing = true; ${write} g_writing = false; }`)
+  return guardWrites(out)
     .replace('void activate(', () => `${translated ? `std::string g_area_typed[${ir.states.length}];  // a Text points at what was typed\n\n` : ''}void on_area_typed(GtkTextBuffer* buffer, gpointer data) {\n${typed}\n}\n\nvoid activate(`)
     .replace('#include "forge_app.hpp"\n', (line) => `${line}#include <string>\n#include <utility>\n#include <vector>\n`);
 }
@@ -1246,6 +1258,7 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
   emitter.framed = hasVariants(layout);
   const rows = hasRows(root);
   if (rows) emitter.css.push(ROW_CSS);
+  if (JSON.stringify(ir.root).includes('"kind":"table"')) emitter.css.push(TABLE_CSS);
   emitter.node(layout, undefined, undefined, true);
   if (layout.menubar) {
     emitter.menus.bar(layout.menubar);
@@ -1268,7 +1281,9 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
     translated && title !== undefined && title.kind !== 'literal' && !hasStepTitles(ir)
       ? `g_surface.bind_text(Kind::Window, window, ${textExpr(ir, title)});`
       : `gtk_window_set_title(GTK_WINDOW(window), ${cppString(title ? textOf(title) : (ir.app.displayName ?? ir.app.name))});`;
-  const initialStates = translated ? ir.states.map((state) => `  g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('') : '';
+  // A stored text starts in g_text, and what is stored is read over it: set_state() here would store the initial value.
+  const texts = new Set(savedTexts(ir, root).map((state) => state.id));
+  const initialStates = translated ? ir.states.filter((state) => !texts.has(state.id)).map((state) => `  g_surface.set_state(StateId::${state.id}, ${textExpr(ir, state.initial)});\n`).join('') : '';
   const css = emitter.css.length === 0 ? '' : `
   static const char* const css = R"css(
 ${emitter.css.join('\n')}
@@ -1337,8 +1352,9 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const flagged = withAreas(withFields(ir.flags ? withFlags(framed, ir, appId, translated) : framed, ir, translated), ir, translated);
-  const menued = withMenus(flagged, ir, layout.menubar?.length ?? 0);
+  const flagged = withAreas(withFields(ir.flags || texts.size > 0 ? withFlags(framed, ir, appId, translated) : framed, ir, translated), ir, translated);
+  const stored = withChoosers(withTexts(flagged, ir, translated), ir, translated);
+  const menued = withMenus(withTables(stored, translated), ir, layout.menubar?.length ?? 0);
   const source = screens ? asSetupScreens(menued, ir, 'linux', appId, translated) : menued;
   const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
   return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
