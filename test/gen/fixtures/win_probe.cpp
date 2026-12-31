@@ -263,8 +263,9 @@ void press_row(int index, int row, bool right) {
   const auto tall = [list](int rows) { return static_cast<int>(HIWORD(SendMessageW(list, LVM_APPROXIMATEVIEWRECT, static_cast<WPARAM>(rows), MAKELPARAM(-1, -1)))); };
   const int height = tall(2) - tall(1);
   const LPARAM at = MAKELPARAM(height, top.bottom - top.top + height * row + height / 2);
-  // The pointer goes there too: a list view asks for its menu where the pointer is, not where the message says, and a
-  // pointer elsewhere over the list can pass for a drag.
+  // The pointer goes there too: a list view asks for its menu at the position of the message, which for a posted one is
+  // where the pointer is. In front, as far as the system allows: a menu closes when another program takes the front.
+  SetForegroundWindow(g_window);
   POINT pointer = {static_cast<short>(LOWORD(at)), static_cast<short>(HIWORD(at))};
   ClientToScreen(list, &pointer);
   SetCursorPos(pointer.x, pointer.y);
@@ -275,7 +276,15 @@ void press_row(int index, int row, bool right) {
   if (!right) return;
   HWND popup = FindWindowW(L"#32768", nullptr);
   for (int left = 3000; left > 0 && !popup; left -= 20) Sleep(20), popup = FindWindowW(L"#32768", nullptr);  // a slow runner
-  if (!popup) return static_cast<void>(std::puts("no menu"));
+  if (!popup) {
+    char front[64] = "";
+    DWORD owner = 0;
+    const HWND window = GetForegroundWindow();
+    GetClassNameA(window, front, 64);
+    GetWindowThreadProcessId(window, &owner);
+    std::printf("no menu (in front: %s of %lu, the program: %lu)\n", front, owner, g_pid);
+    return;
+  }
   const HMENU menu = reinterpret_cast<HMENU>(SendMessageW(popup, 0x01E1 /* MN_GETHMENU */, 0, 0));
   for (int i = 0; i < GetMenuItemCount(menu); ++i) {
     const UINT state = GetMenuState(menu, static_cast<UINT>(i), MF_BYPOSITION);

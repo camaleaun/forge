@@ -145,9 +145,18 @@ describe('given the tables of a Windows app', { skip }, () => {
       // A press on no row leaves the selection, with either button.
       assert.deepEqual(await now('row', '0', '4'), { list: 'list 2 1', button: 'on', second: true });
       assert.deepEqual(await now('row', '0', '0'), { list: 'list 2 0', button: 'on', second: false });
-      // A right click picks the row under it before the menu shows.
-      assert.deepEqual(await app.drive('rightrow', '0', '1'), ['item Start']);
-      assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
+      // A right click picks the row under it before the menu shows: its item is on, which it is for the second row only.
+      // The tests of other files run beside this one on the same desktop, and a window of theirs taking the front closes
+      // a menu as it opens: asked again then. The row is picked every time.
+      let menu: string[] = [];
+      for (let tries = 0; tries < 4; ++tries) {
+        await app.drive('row', '0', '0');
+        menu = await app.drive('rightrow', '0', '1');
+        assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
+        if (!menu[0]?.startsWith('no menu')) break;
+        console.log(menu[0]);
+      }
+      assert.deepEqual(menu, ['item Start']);
       // Nothing is selected in a table without a choice.
       assert.equal((await app.drive('row', '1', '0', 'list', '1'))[0], 'list 1 -1');
       const table = controls(await app.drive('dump')).find((c) => c.type === 'SysListView32')!;
