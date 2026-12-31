@@ -201,6 +201,35 @@ for (const method of ['lzms', 'xz'] as const) {
       assert.deepEqual(folders(), []);
     });
 
+    // The runners are administrators, who get a new folder each time: the usual account shares the one of the program.
+    it('when the usual account runs it twice at once, then both share the folder, and the last one removes it', async () => {
+      const probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+      const self = `self: ${join(stubFolderOf(echo), basename(download))}`;
+      const first = spawn(probe, ['0', 'limited', download, '--sleep', '4000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+      let output = '';
+      first.stdout.on('data', (data) => (output += data));
+      await eventually('it did not start', () => output.includes('ready'));
+      const second = run(probe, ['0', 'limited', download, '--exit', '5']);
+      assert.equal(second.status, 5, String(second.stdout) + second.stderr);
+      assert.ok(output.includes(self) && String(second.stdout).includes(self), output + second.stdout);
+      await eventually('it went on', () => first.exitCode !== null);
+      assert.equal(first.exitCode, 0);
+      assert.deepEqual(folders(), []);
+    });
+
+    it('when the usual account has it ended from outside, then the program ends and the next version removes what stayed', async () => {
+      const probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+      const first = spawn(probe, ['0', 'limited', download, '--sleep', '60000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+      let output = '';
+      first.stdout.on('data', (data) => (output += data));
+      await eventually('it did not start', () => output.includes('ready'));
+      spawnSync('taskkill', ['/f', '/pid', /pid (\d+)/.exec(output)![1]]);
+      await eventually('the program went on', () => !String(run('tasklist', ['/fi', `IMAGENAME eq ${basename(download)}`, '/nh']).stdout).includes('.exe'));
+      assert.deepEqual(folders(), [basename(stubFolderOf(echo))]);
+      assert.equal(run(probe, ['0', 'limited', second, '--exit', '0']).status, 0);
+      assert.deepEqual(folders(), []);
+    });
+
     it('when the app starts with Windows, then what is written names the download, not the copy', () => {
       const id = `${APP_ID}.run`;
       const written = () => /REG_SZ\s+(.*)/.exec(String(run('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', id]).stdout))?.[1].trim();
@@ -269,3 +298,88 @@ for (const method of ['lzms', 'xz', 'upx'] as const) {
     });
   });
 }
+
+// The windows of the setup and of the app, opened through the stub: the window is of the program inside it.
+describe('given the windows of an app built with "compress": "lzms"', { skip: skip || (install !== '1' && 'installs programs: set FORGE_INSTALL_TESTS=1') }, () => {
+  const id = `${APP_ID}-windows`;
+  const machine = join(process.env.ProgramFiles ?? '', 'hello', 'hello.exe');
+  const user = join(process.env.LOCALAPPDATA ?? '', 'Programs', 'hello', 'hello.exe');
+  const RUN = 'Run &without installing';
+  let app: Built;
+  let probe = '';
+  before(() => {
+    folderOfTests();
+    app = build('windows', { compress: 'lzms', standardUser: 'per-user' }, id);
+    probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+  });
+  after(() => {
+    spawnSync('taskkill', ['/f', '/fi', 'IMAGENAME eq hello*']);
+    for (const program of [machine, user]) if (existsSync(program)) spawnSync(program, ['--forge-uninstall', '--quiet']);
+  });
+
+  // The program that the stub of `pid` started.
+  async function inside(pid: number | string): Promise<string> {
+    let child = '';
+    await eventually('the stub started nothing', () => (child = String(run('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name LIKE 'hello%'" | ForEach-Object { $_.ProcessId }`]).stdout).trim()) !== '');
+    return child;
+  }
+  const drive = (pid: string, ...commands: string[]) => {
+    const result = run(probe, [pid, ...commands]);
+    assert.equal(result.status, 0, String(result.stdout) + result.stderr);
+    return String(result.stdout).trim().split(/\r?\n/);
+  };
+  const open = (path: string) => {
+    const child = spawn(path, [], { stdio: 'ignore', timeout: 90000 });
+    return { child, exit: new Promise((resolve) => child.on('exit', resolve)) };
+  };
+  const limited = async (path: string, args: string[] = []) => {
+    const child = spawn(probe, ['0', 'limited', path, ...args], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 90000 });
+    const exit = new Promise((resolve) => child.on('exit', resolve));
+    const line = await new Promise<string>((resolve) => child.stdout.once('data', (data) => resolve(String(data))));
+    return { pid: /pid (\d+)/.exec(line)![1], exit };
+  };
+
+  it('when the file is named as the app, then the app opens, with no setup', async () => {
+    const named = join(base, 'named', 'hello.exe');
+    mkdirSync(dirname(named), { recursive: true });
+    copyFileSync(app.release, named);
+    const opened = open(named);
+    const pid = await inside(opened.child.pid!);
+    assert.match(drive(pid, 'dump')[0], /Hello, forge/);
+    drive(pid, 'close');
+    assert.equal(await opened.exit, 0);
+    assert.deepEqual(folders(id), []);
+  });
+
+  it('when the usual account opens the download and runs without installing, then the app opens and nothing stays', async () => {
+    const stub = await limited(app.release);
+    const pid = await inside(stub.pid);
+    drive(pid, 'setup', 'click', '&Next', 'click', RUN);
+    assert.match(drive(pid, 'dump')[0], /Hello, forge/);
+    drive(pid, 'close');
+    assert.equal(await stub.exit, 0);
+    assert.deepEqual(folders(id), []);
+    assert.ok(!existsSync(machine) && !existsSync(user));
+  });
+
+  it('when an administrator installs from the wizard, then the step that is elevated installs the program itself', async () => {
+    const opened = open(app.release);
+    const pid = await inside(opened.child.pid!);
+    drive(pid, 'setup', 'click', '&Next', 'click', '&Install');
+    assert.equal(await opened.exit, 0);
+    assert.ok(readFileSync(machine).equals(readFileSync(app.program)), 'the installed program');
+    spawnSync('taskkill', ['/f', '/im', 'hello.exe']);
+    assert.equal(run(machine, ['--forge-uninstall', '--quiet']).status, 0);
+    await eventually('it stayed', () => !existsSync(machine));
+    assert.deepEqual(folders(id), []);
+  });
+
+  it('when the usual account installs for itself, then the program itself is installed', async () => {
+    const stub = await limited(app.release, ['--forge-install', '--quiet', '--current-user']);
+    assert.equal(await stub.exit, 0);
+    assert.ok(readFileSync(user).equals(readFileSync(app.program)), 'the installed program');
+    assert.equal(run(probe, ['0', 'limited', user, '--forge-uninstall', '--quiet']).status, 0);
+    await eventually('it stayed', () => !existsSync(user));
+    assert.deepEqual(folders(id), []);
+  });
+});

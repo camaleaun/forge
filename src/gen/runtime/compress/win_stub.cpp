@@ -261,6 +261,8 @@ int run(const wchar_t* program, const wchar_t* outer, bool quiet) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // Signing out ends the programs in order: this one after the app (0x280 by default), which may be saving.
+  SetProcessShutdownParameters(0x100, 0);
   bool quiet = false;
   for (int i = 1; i < argc; ++i) quiet = quiet || std::strcmp(argv[i], "--quiet") == 0;
   static wchar_t outer[32768];
@@ -329,8 +331,13 @@ int main(int argc, char** argv) {
   const int code = run(program, outer, quiet);
 
   CloseHandle(held);
-  // Windows keeps a program that just ended busy for a moment. What stays is removed by the next run.
-  for (int tries = 0; tries < 10 && !DeleteFileW(program) && GetLastError() != ERROR_FILE_NOT_FOUND; ++tries) Sleep(50);
+  // Windows keeps a program that just ended busy for a moment. Another run of the same download holds the file, and
+  // removes it when it ends; what stays anyway is removed by a next run.
+  for (int tries = 0; tries < 10 && !DeleteFileW(program); ++tries) {
+    const DWORD why = GetLastError();
+    if (why == ERROR_FILE_NOT_FOUND || why == ERROR_SHARING_VIOLATION) break;
+    Sleep(50);
+  }
   CloseHandle(folder);
   RemoveDirectoryW(folder_path);
   return code;
