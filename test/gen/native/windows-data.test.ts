@@ -1,4 +1,4 @@
-// The tables and stored texts of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
+// The tables, stored texts and file dialogs of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -76,6 +76,8 @@ const BODY = `<table group={picked} contextMenu={<menu><item enabled={is(picked,
 // A stored text in a field and in a label, in the app's window and in another one that waits to be saved.
 const TEXTS = `<input value={dir} /><text>{dir}</text><button onClick={() => dir.set('D:\\\\set')}>Set</button>`;
 const WAITS = `<input value={dir} /><button enabled={unsaved()} onClick={() => saveSettings()}>Apply</button>`;
+const CHOOSE = `<text>{dir}</text><text>{file}</text><button onClick={chooseFolder(dir)}>Folder</button>
+<button onClick={chooseFile(file, { name: 'Torrents', extensions: ['torrent'] })}>File</button>`;
 const stored = () => spawnSync('reg', ['query', `HKCU\\Software\\${APP_ID}\\values`, '/v', 'dataDir'], { encoding: 'utf8' }).stdout.replace(/\s+$/, '').split('REG_SZ').at(-1)!.trim();
 const CSS = 'window { width: 260px; height: 340px; padding: 8px; gap: 6px; }';
 
@@ -97,6 +99,7 @@ describe('given the tables of a Windows app', { skip }, () => {
       ['window', build('list-window', await tableIr(BODY, { window: true, css: CSS }))],
       ['texts', build('texts', await textsIr(TEXTS, { css: CSS }))],
       ['texts-rtl', build('texts-rtl', await textsIr(TEXTS.replace("'D:\\\\set'", "__('Name')"), { css: CSS }), { i18n: bundledArabic(), windowsTables: true })],
+      ['choose', build('choose', await textsIr(CHOOSE, { css: CSS, head: "const file = state('none');\n" }))],
       ['waits', build('waits', await textsIr(WAITS, { window: true, css: CSS }))],
     ];
     for (const [name, binary] of builds) made[name] = await binary;
@@ -172,6 +175,24 @@ describe('given the tables of a Windows app', { skip }, () => {
     assert.deepEqual(await now(), ['C:\\Downloads', 'off']);
     assert.deepEqual(await now('fill', '0', 'E:\\held', 'click', 'Apply'), ['E:\\held', 'off']);
     assert.equal(stored(), 'E:\\held');
+    app.stop();
+  });
+
+  it('when a file or a folder is chosen, then it goes into the state; leaving changes nothing', async () => {
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+    const torrent = join(base, 'one.torrent');
+    writeFileSync(torrent, '');
+    const app = open(made.choose);
+    const texts = (out: string[]) => controls(out.slice(out.findIndex((line) => line.startsWith('window '))))
+      .filter((c) => c.type === 'Static').map((c) => c.text);
+    const first = await app.drive('wait', '300', 'push', 'File', 'leave', 'wait', '300', 'dump');
+    assert.equal(first[0], 'dialog closed');
+    assert.deepEqual(texts(first), ['C:\\Downloads', 'none']);
+    assert.deepEqual(texts(await app.drive('push', 'File', 'accept', torrent, 'wait', '300', 'dump')), ['C:\\Downloads', torrent]);
+    // A folder dialog accepted as it opens gives the folder it shows.
+    const [folder] = texts(await app.drive('push', 'Folder', 'accept', '', 'wait', '300', 'dump'));
+    assert.notEqual(folder, 'C:\\Downloads');
+    assert.equal(stored(), folder);
     app.stop();
   });
 

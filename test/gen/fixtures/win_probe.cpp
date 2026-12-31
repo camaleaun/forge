@@ -252,6 +252,47 @@ void press_row(int index, int row, bool right) {
   if (FindWindowW(L"#32768", nullptr)) PostMessageW(g_window, WM_KEYDOWN, VK_ESCAPE, 1), Sleep(150);
 }
 
+// The system dialog the program has open: `text` goes into its field, then it is accepted or left.
+void answer_dialog(const char* text, int button) {
+  static HWND found;
+  found = nullptr;
+  for (int left = 10000; left > 0 && !found; left -= 50) {
+    Sleep(50);
+    EnumWindows([](HWND window, LPARAM) -> BOOL {
+      DWORD pid = 0;
+      GetWindowThreadProcessId(window, &pid);
+      char type[16] = "";
+      GetClassNameA(window, type, 16);
+      if (pid != g_pid || !IsWindowVisible(window) || lstrcmpA(type, "#32770") != 0) return TRUE;
+      found = window;
+      return FALSE;
+    }, 0);
+  }
+  if (!found) return static_cast<void>(std::puts("no dialog"));
+  Sleep(1000);  // it fills itself after it shows
+  if (*text) {
+    static HWND field;
+    field = nullptr;
+    EnumChildWindows(found, [](HWND child, LPARAM) -> BOOL {
+      char type[16] = "";
+      GetClassNameA(child, type, 16);
+      if (lstrcmpiA(type, "Edit") != 0 || !IsWindowVisible(child)) return TRUE;
+      field = child;
+      return FALSE;
+    }, 0);
+    SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+  }
+  PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
+  for (int left = 10000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  std::puts(IsWindow(found) && IsWindowVisible(found) ? "dialog open" : "dialog closed");
+}
+
+// Presses a button without waiting for what it does, which may be a dialog.
+void push(const std::string& text) {
+  for (const HWND child : controls())
+    if (text_of(child) == text) PostMessageW(child, BM_CLICK, 0, 0);
+}
+
 void shot(const char* file) {
   RECT r;
   GetWindowRect(g_window, &r);
@@ -539,7 +580,10 @@ int drive(int argc, char** argv) {
     } else if (command == "context") {
       const int x = std::atoi(argv[++i]), y = std::atoi(argv[++i]);
       context(x, y, std::atoi(argv[++i]));
-    } else if (command == "list") print_list(std::atoi(argv[++i]));
+    } else if (command == "push") push(argv[++i]);
+    else if (command == "accept") answer_dialog(argv[++i], IDOK);
+    else if (command == "leave") answer_dialog("", IDCANCEL);
+    else if (command == "list") print_list(std::atoi(argv[++i]));
     else if (command == "row" || command == "rightrow") {
       const int index = std::atoi(argv[++i]);
       press_row(index, std::atoi(argv[++i]), command == "rightrow");

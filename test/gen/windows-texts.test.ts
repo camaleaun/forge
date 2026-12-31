@@ -11,6 +11,30 @@ const gen = (ir: Awaited<ReturnType<typeof textsIr>>, options = {}) => {
   return { files, main: files.get('ui_windows.cpp') as string, other: files.get('ui_window_w.cpp') as string };
 };
 
+describe('given chooseFile() and chooseFolder() in a Windows app', () => {
+  it('when Windows is asked for them, then it has them', () => {
+    assert.ok(PIECES.windows.includes('choose-path'));
+  });
+  it('when a folder is chosen for a stored text, then it goes in as if typed', async () => {
+    const { files, main } = gen(await textsIr('<input value={dir} /><button onClick={chooseFolder(dir)}>...</button>'));
+    assert.ok(files.has('win_texts.hpp'));
+    assert.match(main, /void choose_button_\d+\(\) \{\n  std::string path;\n  if \(choose_path\(g_window, true, nullptr, nullptr, path\)\) text_set\(0, path\);\n\}/);
+    assert.match(main, /case 101: choose_button_\d+\(\); break;/);
+    assert.doesNotMatch(main, /action_undefined/);
+  });
+  it('when a file of one kind is chosen for another text, then the dialog offers it and the state takes it', async () => {
+    const head = "const torrent = state('');\n";
+    const body = "<text>{torrent}</text><button onClick={chooseFile(torrent, { name: __('Name'), extensions: ['torrent', 'x'] })}>...</button>";
+    const plain = gen(await textsIr(body, { head })).main;
+    assert.match(plain, /if \(!choose_path\(g_window, false, L"Name", L"\*\.torrent;\*\.x", path\)\) return;\n  set_state\(StateId::\w+, path\.c_str\(\)\);/);
+    // A path is longer than what the app's own texts are.
+    assert.match(plain, /wchar_t text_\w+\[4096\]/);
+    const translated = gen(await textsIr(body, { head }), { i18n: helloI18nOptions() }).main;
+    assert.match(translated, /choose_path\(g_window, false, Wide\(render\(Text::msg\(\d+\)\)\.c_str\(\)\)\.c_str\(\), /);
+    assert.match(translated, /static std::string chosen;[^\n]*\n  chosen = path;\n  set_state\(StateId::\w+, Text\(chosen\.c_str\(\)\)\);/);
+  });
+});
+
 describe('given a stored text in a Windows app', () => {
   it('when Windows is asked for it, then it has it', () => {
     assert.ok(PIECES.windows.includes('saved-text'));
