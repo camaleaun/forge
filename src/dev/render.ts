@@ -188,17 +188,18 @@ function contextMenu(node: Node, page: Page): string {
 
 // The wrapper scrolls; the rows can be picked, one at a time.
 function renderTable(node: Node, attrs: string, style: string, page: Page): string {
-  const { group, picked, columns, rows } = node.table!;
+  const { group, picked, columns, rows, program } = node.table!;
+  const selectable = group !== undefined || program !== undefined;
   const align = (i: number): string => (columns[i].align ? ` style="text-align:${columns[i].align}"` : '');
   const cols = columns.map((column) => `<col style="width:${column.width}px">`).join('');
   const titled = columns.some((column) => shown(column.title) !== '');
   const head = titled ? `<thead><tr>${columns.map((column, i) => `<th${msgKey(column.title, page.texts)}${align(i)}>${esc(shown(column.title))}</th>`).join('')}</tr></thead>` : '';
   const first = Math.max(0, rows.findIndex((row) => group !== undefined && row.value === picked));
   const body = rows.map((row, r) => {
-    const value = group === undefined ? '' : ` data-pick="${esc(group)}" data-value="${esc(row.value!)}"`;
+    const value = !selectable ? '' : `${group === undefined ? '' : ` data-pick="${esc(group)}"`} data-value="${esc(row.value!)}"`;
     const selected = group !== undefined && row.value === picked;
     const cells = row.cells.map((cell, i) => `<td${msgKey(cell, page.texts)}${align(i)}>${esc(shown(cell))}</td>`).join('');
-    if (group === undefined) return `<tr>${cells}</tr>`;
+    if (!selectable) return `<tr>${cells}</tr>`;
     return `<tr data-table-row="${esc(node.id)}"${value} aria-selected="${selected}" tabindex="${r === first ? 0 : -1}">${cells}</tr>`;
   }).join('');
   const width = columns.reduce((sum, column) => sum + column.width, 0);
@@ -480,13 +481,22 @@ if(document.addEventListener)document.addEventListener('keydown',function(e){
   else if(e.key==='Escape'&&pressKey('data-cancel'))e.preventDefault();
 });
 function notice(show){var n=document.getElementById('forge-notice');if(n)n.hidden=!show;}
+function programNotice(show){var n=document.getElementById('forge-program-notice');if(n)n.hidden=!show;}
 function run(id){
   var printed=[];
   var h=handlers[id];
   if(!h)return printed;
   notice(false);
+  programNotice(false);
   refused=false;
+  // Of each condition around an effect, whether its way is not taken.
+  var skipped=[];
   h.effects.forEach(function(e){
+    if(e.op==='when'){skipped.push(!on[e.flag]);return;}
+    if(e.op==='else'){skipped.push(!skipped.pop());return;}
+    if(e.op==='end'){skipped.pop();return;}
+    if(skipped.indexOf(true)>=0)return;
+    if(e.op==='call'){programNotice(true);return;}
     if(e.op==='go'){showStep(e.to);return;}
     if(e.op==='quit'){showStep(0);notice(true);return;}
     if(e.op==='language')return;
@@ -993,7 +1003,8 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const tools = select || cli ? `<div id="forge-tools">${select}${cli}</div>` : '';
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
-  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${icon}${page.popups.join('')}${mark}${notice}${tools}`;
+  const programNotice = ir.program ? '<div id="forge-program-notice" style="padding:8px 16px;font-size:13px;background:#fff3cd;color:#533f03" hidden>This only runs in the built app: the preview has no program behind it.</div>' : '';
+  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${icon}${page.popups.join('')}${mark}${notice}${programNotice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, ...held, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);

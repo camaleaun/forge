@@ -5,7 +5,7 @@ import { Fragment } from './runtime.ts';
 import type { VNode } from './runtime.ts';
 import { DEFAULT_TARGET, TARGET_LIST, isTarget } from './targets.ts';
 import type { Target } from './targets.ts';
-import { Flag, Amount, Choice, registeredChoices, registeredFlags, State, registeredStates, traceHandler, opening, allOf } from './state.ts';
+import { Flag, Amount, Choice, ProgramRows, registeredChoices, registeredFlags, registeredRows, State, registeredStates, traceHandler, opening, allOf, shownValue, wordsOf } from './state.ts';
 import type { Chooser } from './state.ts';
 import { collectMessages, messageConflicts, toTextValue } from './text.ts';
 import type { Effect, Ir, Loc, Node, Shortcut, TextValue } from './types.ts';
@@ -212,19 +212,42 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       table.group = group.id;
       table.picked = group.initial;
     }
+    const fed = vnode.props?.rows;
+    if (fed !== undefined) {
+      if (!(fed instanceof ProgramRows)) at(loc, "<table> rows must be programRows('…')");
+      else table.program = fed.name;
+      if (group !== undefined) at(loc, '<table rows> has no group: the program hears which row is selected with onPick');
+      if (vnode.children.some((child) => isVNode(child) && child.type === 'row')) at(loc, '<table rows> has no <row>: the program gives them');
+    }
     const inside = vnode.children.filter(isVNode);
     if (inside.length < vnode.children.length || inside.some((child) => child.type !== 'column' && child.type !== 'row')) at(loc, '<table> can only contain <column> and <row> elements');
     const where = (child: VNode): Loc => (child.props?.['forge:loc'] as Loc | undefined) ?? loc;
     for (const column of inside.filter((child) => child.type === 'column')) {
-      const { width, align } = column.props ?? {};
+      const { width, align, texts } = column.props ?? {};
       if (typeof width !== 'number' || !(width > 0)) at(where(column), '<column> needs width={…}, in px');
       if (align !== undefined && align !== 'start' && align !== 'center' && align !== 'end') at(where(column), '<column> align must be "start", "center" or "end"');
       const only = column.children.length === 1 ? column.children[0] : undefined;
       const title = only instanceof Message || only instanceof Raw ? toTextValue(only) : column.children.every((child) => typeof child === 'string' || typeof child === 'number') ? literalOrMessage(column.children.join('')) : undefined;
       if (!title) at(where(column), 'the content of a <column> is the text of its header');
-      table.columns.push({ title: title ?? { kind: 'literal', value: '' }, width: width as number, ...(align === 'center' || align === 'end' ? { align } : {}) });
+      const made: NonNullable<Node['table']>['columns'][number] = { title: title ?? { kind: 'literal', value: '' }, width: width as number, ...(align === 'center' || align === 'end' ? { align } : {}) };
+      if (texts !== undefined && fed === undefined) at(where(column), 'texts is only for the <column> of a <table rows>');
+      else if (texts !== undefined) {
+        try {
+          made.texts = wordsOf('<column>', texts);
+        } catch (error) {
+          at(where(column), (error as Error).message);
+        }
+      }
+      table.columns.push(made);
     }
     if (table.columns.length === 0) at(loc, '<table> needs at least one <column>');
+    // A native app starts without rows: nothing of the preview may be in it.
+    if (fed instanceof ProgramRows) {
+      const odd = fed.preview.find((row) => row.cells.length !== table.columns.length);
+      if (odd) at(loc, `preview of "${fed.name}": a row has ${odd.cells.length} cells and the <table> ${table.columns.length} <column>`);
+      else if (target === 'web') table.rows = fed.preview.map((row) => ({ value: row.id, cells: row.cells.map((cell, i) => shownValue(cell, table.columns[i].texts)) }));
+      return table;
+    }
     const values = new Set<string>();
     for (const row of inside.filter((child) => child.type === 'row')) {
       const { value, cells } = row.props ?? {};
@@ -373,6 +396,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'visible') node.visibleBy = value.id;
+      else if (name === 'checked' && value.program !== undefined) at(loc, `checked cannot show programFlag("${value.program}"): only the program changes it`);
       else if (name === 'checked' && value.derived) at(loc, 'checked needs a state of its own, not one computed from others');
       else if (name === 'checked') {
         node.checked = value.id;
@@ -381,7 +405,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else node.enabledBy = value.id;
     }
     if (kind === 'input') {
-      if (props.value instanceof State) node.value = props.value.id;
+      if (props.value instanceof State && props.value.program) at(loc, `<input> cannot change programText("${props.value.program.name}")`);
+      else if (props.value instanceof State) node.value = props.value.id;
       else if (props.value instanceof Amount) node.number = props.value.flag.id;
       else at(loc, "<input> needs value={…}, a state with a text, e.g. state('')");
       if (vnode.children.length > 0) at(loc, '<input> cannot have children');
@@ -620,19 +645,34 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       tables.set(node.table.group, { window, values: new Set(node.table.rows.map((row) => row.value)) });
     }
   }
+  // The states a node asks about: what enables and shows it, and the conditions of its action.
+  const askedBy = (node: Node): string[] => [node.enabledBy, node.visibleBy, typeof node.closeToTray === 'string' ? node.closeToTray : undefined, ...effectsOfNode(node).map((effect) => (effect.op === 'when' ? effect.flag : undefined))].filter((id) => id !== undefined);
   const flagById = new Map(registeredFlags().map((flag) => [flag.id, flag]));
   const partsOf = (flag: Flag): Flag[] => (!flag.derived ? [flag] : (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).flatMap(partsOf));
   for (const window of windowRoots) {
     for (const node of nodesOf(window)) {
       const group = node.checked === undefined ? undefined : flagById.get(node.checked)!.choice?.group;
       if (group !== undefined && tables.has(group)) at(node.loc, 'the choice of a <table> has no other control: ask about it with is()');
-      for (const id of [node.enabledBy, node.visibleBy, typeof node.closeToTray === 'string' ? node.closeToTray : undefined]) {
-        if (id === undefined) continue;
+      for (const id of askedBy(node)) {
         if (partsOf(flagById.get(id)!).some((part) => part.choice && tables.has(part.choice.group) && tables.get(part.choice.group)!.window !== window)) {
           at(node.loc, 'the selection of a <table> is only known in its own window');
         }
       }
     }
+  }
+
+  // Each list of the program has one selection, so one table; and nothing of it runs in the screens of setup.
+  const fedTables = new Set<string>();
+  for (const node of windowRoots.flatMap(nodesOf)) {
+    const name = node.table?.program;
+    if (name === undefined) continue;
+    if (fedTables.has(name)) at(node.loc, `the rows "${name}" are shown by two <table>`);
+    fedTables.add(name);
+  }
+  const programStates = new Set<string | undefined>(registeredStates().filter((state) => state.program).map((state) => state.id));
+  for (const node of setup ? nodesOf(setup) : []) {
+    const uses = node.table?.program !== undefined || effectsOfNode(node).some((effect) => effect.op === 'call') || askedBy(node).some((id) => partsOf(flagById.get(id)!).some((part) => part.program !== undefined)) || [node.content, node.count].some((binding) => binding?.kind === 'state' && programStates.has(binding.state));
+    if (uses) at(node.loc, 'the program does not run in the screens of setup');
   }
 
   for (const made of registeredChoices()) {
@@ -655,7 +695,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const made = registeredFlags().find((flag) => flag.id === id)?.derived;
       return id === waiting.id || (made !== undefined && (made.op === 'not' ? [made.of] : made.of).some((flag) => waits(flag.id)));
     };
-    const uses = (node: Node): Node | undefined => (waits(node.enabledBy) || waits(node.visibleBy) || (typeof node.closeToTray === 'string' && waits(node.closeToTray)) ? node : node.children.map(uses).find(Boolean));
+    const uses = (node: Node): Node | undefined => (askedBy(node).some(waits) ? node : node.children.map(uses).find(Boolean));
     for (const window of [root, ...(setup ? [setup] : [])]) {
       const found = uses(window);
       if (found) at(found.loc, 'unsaved() only works in a window of export const windows');
@@ -670,6 +710,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     else if (RESERVED_FLAGS.includes(flag) || flag.startsWith('--forge-')) errors.push(`${file}: command "${flag}" is reserved`);
     else {
       const handler = handlerFor(command.run);
+      if (handlers.find((made) => made.id === handler)?.effects.some((effect) => effect.op === 'call' || effect.op === 'when')) errors.push(`${file}: command "${flag}" cannot use call() or when(): they need the window`);
       if (commandNavigates(handler)) errors.push(`${file}: command "${flag}" cannot navigate between steps`);
       commands.push({ flag, description: toTextValue(command.description), handler });
     }
@@ -752,14 +793,25 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   };
   bars.forEach(shortcutsIn);
 
+  // What a system starts with is what the program says; only the preview has something to show in its place.
+  const preview = target === 'web';
+  const calls = [...new Set(handlers.flatMap((handler) => handler.effects.flatMap((effect) => (effect.op === 'call' ? [effect.name] : []))))].sort();
+  const rows = registeredRows().map(({ name, onPick }) => ({ name, ...(onPick === undefined ? {} : { onPick }) }));
+  const programmed = rows.length > 0 || calls.length > 0 || programStates.size > 0 || registeredFlags().some((flag) => flag.program !== undefined);
+  const initialOf = (flag: Flag): boolean => {
+    if (flag.program !== undefined) return preview && flag.preview === true;
+    if (!flag.derived) return flag.initial;
+    return flag.derived.op === 'not' ? !initialOf(flag.derived.of) : flag.derived.of.every(initialOf);
+  };
   const ir: Ir = {
     irVersion: 2,
     app: input.app,
     root,
     ...(setup ? { setup } : {}),
     ...(windows.length > 0 ? { windows } : {}),
-    states: registeredStates().map((s) => ({ id: s.id, initial: s.initial, ...(s.save === undefined ? {} : { save: s.save }) })),
-    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: f.initial, ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
+    states: registeredStates().map((s) => ({ id: s.id, initial: (preview && s.preview) || s.initial, ...(s.save === undefined ? {} : { save: s.save }), ...(s.program ? { program: s.program } : {}) })),
+    ...(registeredFlags().length > 0 ? { flags: registeredFlags().map((f) => ({ id: f.id, initial: initialOf(f), ...(f.save === undefined ? {} : { save: f.save }), ...(f.autostart ? { autostart: true as const } : {}), ...(f.associate ? { associate: true as const } : {}), ...(f.choice ? { choice: f.choice } : {}), ...(f.number ? { number: f.number } : {}), ...(f.program === undefined ? {} : { program: f.program }), ...(f.unsaved ? { unsaved: true as const } : {}), ...(f.derived ? { derived: f.derived.op === 'not' ? { op: 'not' as const, of: f.derived.of.id } : { op: 'all' as const, of: f.derived.of.map((flag) => flag.id) } } : {}) })) } : {}),
+    ...(programmed ? { program: { rows, calls } } : {}),
     messages: [],
     handlers,
     commands,

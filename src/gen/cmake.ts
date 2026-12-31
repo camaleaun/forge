@@ -2,6 +2,7 @@ import { plistKeys } from './opens.ts';
 import type { Ir } from '../ir/types.ts';
 import { glassCompileArgs } from '../icon/glass.ts';
 import { cppString } from './escape.ts';
+import { programSettings, programSources } from './program.ts';
 
 // CMake quoted arguments share C-like escaping for the characters forge allows in names.
 const q = cppString;
@@ -19,6 +20,8 @@ export interface CmakeOptions {
   appId?: string;
   // The app's own first-run screens: a second window.
   setupScreens?: boolean;
+  // The C++ files of the app (forge.native), headers too, by their path in the project.
+  native?: string[];
 }
 
 // Configure-time lookup of actool and its version (short-bundle-version follows the Xcode version, e.g. 26.6).
@@ -101,7 +104,7 @@ export function generateCmake(ir: Ir, i18n = false, options: CmakeOptions = {}):
   const glass = options.glassIcon === true;
   const iconResource = icon && !glass ? `set_source_files_properties(${icon} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)\n` : '';
   const http = options.http ?? i18n; // the HTTP library only for apps that need it
-  const i18nSources = (i18n ? '\n  messages.cpp\n  i18n.cpp\n  i18n_common.cpp\n  i18n_macos.mm' : '') + (http ? '\n  http_common.cpp\n  http_macos.mm' : '') + (options.setupScreens ? '\n  ui_setup.mm\n  setup_screens.cpp' : '') + (ir.windows ?? []).map(({ name }) => `\n  ui_window_${name}.mm`).join('');
+  const i18nSources = (i18n ? '\n  messages.cpp\n  i18n.cpp\n  i18n_common.cpp\n  i18n_macos.mm' : '') + (http ? '\n  http_common.cpp\n  http_macos.mm' : '') + (options.setupScreens ? '\n  ui_setup.mm\n  setup_screens.cpp' : '') + (ir.windows ?? []).map(({ name }) => `\n  ui_window_${name}.mm`).join('') + programSources(ir, options.native).map((source) => `\n  ${source}`).join('');
   // i18n apps carry the Foundation loader: -Oz, no Objective-C exception tables and no local symbols keep them small.
   const optimize = i18n ? '-Oz' : '-Os';
   const objcxxFlags = i18n ? '-fobjc-arc -fno-objc-exceptions' : '-fobjc-arc';
@@ -138,7 +141,7 @@ ${glass ? '\n' + glassSetup(icon) + '\n' : '\n'}add_executable(${name} MACOSX_BU
   cli_router.cpp
   ui_macos.mm${i18nSources}${glass ? '\n  ${forge_icon_files}' : icon ? `\n  ${icon}` : ''})
 ${iconResource}
-${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${ir.app.opens ? `target_compile_definitions(${name} PRIVATE FORGE_OPENS)\n${documentsPlist(ir, name)}` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}target_compile_options(${name} PRIVATE
+${options.setupScreens ? `target_compile_definitions(${name} PRIVATE FORGE_SETUP_SCREENS)\n` : ''}${ir.app.opens ? `target_compile_definitions(${name} PRIVATE FORGE_OPENS)\n${documentsPlist(ir, name)}` : ''}${options.rtl ? `target_compile_definitions(${name} PRIVATE FORGE_RTL)\n` : ''}${options.mnemonics ? `target_compile_definitions(${name} PRIVATE FORGE_MNEMONICS)\n` : ''}${programSettings(ir, options.native)}target_compile_options(${name} PRIVATE
   ${optimize}${lto} -fno-exceptions -fno-rtti -Wall -Wextra
   $<$<COMPILE_LANGUAGE:OBJCXX>:${objcxxFlags}>)
 target_link_options(${name} PRIVATE ${linkFlags})
