@@ -354,6 +354,12 @@ class Emitter {
     this.emit(`GtkWidget* ${v} = gtk_check_button_new_with_label(${cppString(bound ? '' : this.textOf(node))});`);
     this.style(node, v);
     if (bound && node.content!.kind !== 'literal') this.emit(`g_surface.bind_text(Kind::Check, ${v}, ${textExpr(this.ir, node.content as TextValue)});`);
+    this.check(node, v, flag);
+    this.attach(node, v, parent, holder, first);
+  }
+
+  // What a check button does with its flag: follows it, joins the radios of its choice and reports what is picked.
+  check(node: LayoutNode, v: string, flag: number): void {
     this.emit(`g_checks.push_back({${v}, ${flag}});`);
     const choice = this.ir.flags![flag].choice;
     if (choice) {
@@ -363,7 +369,42 @@ class Emitter {
     }
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(${v}, "toggled", G_CALLBACK(on_toggle), GINT_TO_POINTER(${flag}));`);
+  }
+
+  // <radio row>: the same grouped check button, so it is still a radio to the keyboard and to screen readers; only
+  // the drawing changes. It holds its icon, text and count, and ROW_CSS takes the circle away.
+  row(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const content = `content_${node.id}`;
+    this.emit(`GtkWidget* ${v} = gtk_check_button_new();`);
+    this.style(node, v);
+    this.emit(`gtk_widget_add_css_class(${v}, "forge-row");`);
+    this.emit(`GtkWidget* ${content} = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);`);
+    if (node.icon !== undefined) {
+      const image = `image_${node.id}`;
+      this.emit(`GtkWidget* ${image} = forge_icons::widget(forge_icons::icon_${node.icon});`);
+      this.emit(`gtk_widget_set_size_request(${image}, ${BUTTON_ICON_SIZE}, ${BUTTON_ICON_SIZE});`);
+      this.emit(`gtk_widget_set_valign(${image}, GTK_ALIGN_CENTER);`);
+      this.emit(`gtk_box_append(GTK_BOX(${content}), ${image});`);
+    }
+    const labels = [this.rowLabel(node, `text_${node.id}`, content)];
+    this.emit(`gtk_widget_set_hexpand(${labels[0]}, TRUE);`);  // the count goes to the end
+    if (node.count !== undefined) labels.push(this.rowLabel({ ...node, content: node.count }, `count_${node.id}`, content));
+    this.emit(`set_row_child(${v}, ${content});`);
+    this.emit(`gtk_accessible_update_relation(GTK_ACCESSIBLE(${v}), GTK_ACCESSIBLE_RELATION_LABELLED_BY, ${labels.join(', ')}, nullptr, -1);`);
+    // GTK hands hexpand up: without this the box around the rows would take the free space of the window.
+    this.emit(`gtk_widget_set_hexpand(${v}, FALSE);`);
+    this.check(node, v, flagIndex(this.ir, node.checked!));
     this.attach(node, v, parent, holder, first);
+  }
+
+  rowLabel(node: LayoutNode, v: string, holder: string): string {
+    const bound = this.i18n && node.content !== undefined && node.content.kind !== 'literal';
+    this.emit(`GtkWidget* ${v} = gtk_label_new(${cppString(bound ? '' : this.textOf(node))});`);
+    this.emit(`gtk_label_set_xalign(GTK_LABEL(${v}), 0.0f);`);
+    this.emit(`gtk_box_append(GTK_BOX(${holder}), ${v});`);
+    if (!this.bindContent(node, v, false) && node.content?.kind === 'state') this.emit(`g_surface.bind(StateId::${node.content.state}, ${v}, false);`);
+    return v;
   }
 
   // <group title>: a titled frame around the box of its children.
@@ -495,6 +536,7 @@ class Emitter {
     else if (node.kind === 'select' && parent) this.select(node, parent, holder!, first);
     else if (node.kind === 'text' && parent) this.text(node, parent, holder!, first);
     else if (node.kind === 'button' && parent) this.button(node, parent, holder!, first);
+    else if (node.row && parent) this.row(node, parent, holder!, first);
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent, holder!, first);
     else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
@@ -820,6 +862,25 @@ gboolean pulse_bar(gpointer bar) {
 }
 `;
 
+// The rows of <radio row>: no circle, the picked one filled with the line color of the theme, light or dark.
+const ROW_CSS = `checkbutton.forge-row { padding: 4px 8px; border-radius: 6px; border-spacing: 0; }
+checkbutton.forge-row > radio, checkbutton.forge-row > check { min-width: 0; min-height: 0; margin: 0; padding: 0; border: none; box-shadow: none; outline: none; opacity: 0; -gtk-icon-size: 0; }
+checkbutton.forge-row:checked { background-color: ${GTK_COLORS.line}; }
+checkbutton.forge-row:focus-visible { outline: 2px solid @theme_selected_bg_color; outline-offset: -2px; }`;
+
+// What a row holds takes the place of the label of its check button.
+const ROW_CHILD = `
+void set_row_child(GtkWidget* row, GtkWidget* content) {
+#if GTK_CHECK_VERSION(4, 8, 0)
+  gtk_check_button_set_child(GTK_CHECK_BUTTON(row), content);
+#else
+  gtk_widget_set_parent(content, row);  // where GTK 4.6 puts the label of a check button
+#endif
+}
+`;
+
+const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
+
 // The states that are on or off: the boxes that show them and the controls they enable.
 function withFlags(source: string, ir: Ir, appId: string, translated: boolean): string {
   const saved = (ir.flags ?? []).map((flag, i) => [flag.save, i] as const).filter(([name]) => name !== undefined);
@@ -1048,6 +1109,8 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
   emitter.windowSize = [rootWidth, rootHeight];
   emitter.steps = steps;
   emitter.framed = hasVariants(layout);
+  const rows = hasRows(root);
+  if (rows) emitter.css.push(ROW_CSS);
   emitter.node(layout, undefined, undefined, true);
   const cases = emitter.handlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
@@ -1094,7 +1157,7 @@ void on_click(GtkButton*, gpointer data) {
   switch (GPOINTER_TO_INT(data)) {
 ${cases}  }
 }
-${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasLanguageList(root) ? LANGUAGE_SELECTED : ''}${dark ? THEME : ''}
+${hasCancel ? ON_KEY : ''}${emitter.pulses ? PULSE_BAR : ''}${translated && hasLanguageList(root) ? LANGUAGE_SELECTED : ''}${dark ? THEME : ''}${rows ? ROW_CHILD : ''}
 void on_quit(GSimpleAction*, GVariant*, gpointer app) { g_application_quit(G_APPLICATION(app)); }
 
 void activate(GtkApplication* app, gpointer) {

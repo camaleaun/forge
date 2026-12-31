@@ -10,7 +10,7 @@ export const PIECES: Record<string, readonly Piece[]> = {
   macos: [],
 
   // GTK, src/gen/linux.ts
-  linux: ['derived-state', 'select-group'],
+  linux: ['radio-row', 'derived-state', 'select-group'],
 
   // Win32, src/gen/windows*.ts
   windows: [],

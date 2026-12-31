@@ -59,3 +59,47 @@ describe('given a list to pick one value from in a GTK app', () => {
     assert.match(source, /const guint kept = gtk_drop_down_get_selected\(/);
   });
 });
+
+const ROWS = '<radio row group={page} value="general" icon={gear} count={count}>General</radio><radio row group={page} value="more" count={0} enabled={on}>{__(\'More\')}</radio><radio row group={page} value="last" visible={on}>Last</radio><checkbox checked={on}>On</checkbox>';
+
+describe('given rows that pick a page in a GTK app', () => {
+  it('when it is built, then each is still a grouped check button, with its drawing, text and count inside', async () => {
+    const source = await main(ROWS);
+    assert.match(source, /GtkWidget\* w_radio_1 = gtk_check_button_new\(\);/);
+    assert.match(source, /gtk_check_button_set_group\(GTK_CHECK_BUTTON\(w_radio_2\), GTK_CHECK_BUTTON\(w_radio_1\)\);/);
+    assert.match(source, /image_radio_1 = forge_icons::widget\(forge_icons::icon_0\);[\s\S]*gtk_box_append\(GTK_BOX\(content_radio_1\), image_radio_1\);[\s\S]*gtk_box_append\(GTK_BOX\(content_radio_1\), text_radio_1\);[\s\S]*gtk_box_append\(GTK_BOX\(content_radio_1\), count_radio_1\);[\s\S]*set_row_child\(w_radio_1, content_radio_1\);/);
+    assert.match(source, /g_surface\.bind\(StateId::s0, count_radio_1, false\);/);
+    assert.match(source, /g_checks\.push_back\(\{w_radio_1, \d\}\);/);
+    assert.match(source, /g_signal_connect\(w_radio_1, "toggled", G_CALLBACK\(on_toggle\)/);
+  });
+  it('when it is read aloud, then its name is its text and count', async () => {
+    const source = await main(ROWS);
+    assert.match(source, /gtk_accessible_update_relation\(GTK_ACCESSIBLE\(w_radio_1\), GTK_ACCESSIBLE_RELATION_LABELLED_BY, text_radio_1, count_radio_1, nullptr, -1\);/);
+    assert.match(source, /gtk_accessible_update_relation\(GTK_ACCESSIBLE\(w_radio_3\), GTK_ACCESSIBLE_RELATION_LABELLED_BY, text_radio_3, nullptr, -1\);/);
+  });
+  it('when it is drawn, then it has no circle, is filled while picked and shows the keyboard focus', async () => {
+    const source = await main(ROWS);
+    assert.match(source, /gtk_widget_add_css_class\(w_radio_1, "forge-row"\);/);
+    assert.match(source, /checkbutton\.forge-row > radio, checkbutton\.forge-row > check \{[^}]*-gtk-icon-size: 0;/);
+    assert.match(source, /checkbutton\.forge-row:checked \{ background-color: alpha\(@theme_fg_color, 0\.2\); \}/);
+    assert.match(source, /checkbutton\.forge-row:focus-visible \{ outline: 2px solid/);
+    assert.equal(source.match(/forge-row:checked/g)!.length, 1);
+  });
+  it('when the box around it stretches, then the count at its end does not widen the window', async () => {
+    assert.match(await main(ROWS), /gtk_widget_set_hexpand\(w_radio_1, FALSE\);/);
+  });
+  it('when it is enabled or visible by a state, then it follows it', async () => {
+    const source = await main(ROWS);
+    assert.match(source, /g_enabled\.push_back\(\{w_radio_2, \d\}\);/);
+    assert.match(source, /g_visible\.push_back\(\{w_radio_3, \d\}\);/);
+  });
+  it('when the app has languages, then its text is bound to the label inside, not to the button', async () => {
+    const source = generateProject(await navigationIr(ROWS), 'linux', { i18n: helloI18nOptions() }).get('ui_linux.cpp') as string;
+    assert.match(source, /g_surface\.bind_text\(Kind::Label, text_radio_2, /);
+    assert.doesNotMatch(source, /bind_text\(Kind::Check, w_radio/);
+  });
+  it('when the app has no rows, then it carries nothing of them', async () => {
+    const source = await main('<radio group={page} value="general">G</radio>');
+    assert.doesNotMatch(source, /forge-row|set_row_child/);
+  });
+});
