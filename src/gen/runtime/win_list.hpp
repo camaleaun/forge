@@ -38,7 +38,7 @@ struct Table {
   void (*changed)();
   UINT dpi;  // its columns are sized for
 };
-constexpr UINT kTableMessage = WM_APP + 2;
+constexpr UINT kTableMessage = WM_APP + 3;  // the tray has WM_APP + 2: the table must not take its clicks
 
 FORGE_ONCE void theme_list(HWND list) {
   SetWindowTheme(list, theme::dark() ? L"DarkMode_Explorer" : L"Explorer", nullptr);

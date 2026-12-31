@@ -4,6 +4,10 @@
 //   shortcut:MODS:CODE   the same, matched against the key equivalents
 //   offer:delete         Delete offered to the menu bar: whether it takes it
 //   rightclick:TITLE     a right click on the button of that title; the menu that opens is told and closed
+//   rightclickrow:N      a right click on the Nth row of the first table
+//   trayimage            the image of the status item: template or not, its points and the pixels of each drawing
+//   trayrightclick       a right click on the status item; while its menu is open, whether the item itself holds it, and
+//                        after it, whether it let it go
 //   log                  the text of the first label, which the handlers write
 //   menu                 the menu bar: title|key|state|enabled, submenus indented
 //   focus:area|field|button|none   the first field of several lines, or of one, or a button of the group
@@ -95,6 +99,18 @@ void press(CGEventFlags flags, CGKeyCode code, bool shortcut) {
   }
 }
 
+NSStatusBarButton* tray_button() {
+  for (NSWindow* window in [NSApp windows]) {
+    NSMutableArray<NSView*>* all = [NSMutableArray array];
+    if ([window contentView]) collect([window contentView], all);
+    for (NSView* view in all)
+      if ([view isKindOfClass:[NSStatusBarButton class]]) return (NSStatusBarButton*)view;
+  }
+  return nil;
+}
+
+NSStatusItem* tray_item() { return [(NSObject*)[tray_button() target] valueForKey:@"item"]; }
+
 void run(const std::string& step) {
   NSWindow* window = window_of_app();
   [[window contentView] layoutSubtreeIfNeeded];
@@ -124,6 +140,59 @@ void run(const std::string& step) {
                                         clickCount:1
                                           pressure:1]];
     }
+  } else if (step.rfind("rightclickrow:", 0) == 0) {
+    for (NSView* view in views()) {
+      if (![view isKindOfClass:[NSTableView class]]) continue;
+      NSTableView* table = (NSTableView*)view;
+      const NSRect row = [table rectOfRow:std::atoi(step.c_str() + 14)];
+      const NSPoint at = [table convertPoint:NSMakePoint(NSMinX(row) + 10, NSMidY(row)) toView:nil];
+      // To the table itself, as AppKit does with a click of the mouse: it is what asks for the menu.
+      NSEvent* press = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                          location:at
+                                     modifierFlags:0
+                                         timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                      windowNumber:window.windowNumber
+                                           context:nil
+                                       eventNumber:0
+                                        clickCount:1
+                                          pressure:1];
+      @try {
+        [table rightMouseDown:press];
+      } @catch (NSException* thrown) {
+        std::printf("thrown %s\n", [[thrown reason] UTF8String]);
+      }
+      std::printf("selected %ld\n", static_cast<long>([table selectedRow]));
+      break;
+    }
+  } else if (step == "trayimage") {
+    for (NSWindow* other in [NSApp windows]) {
+      NSMutableArray<NSView*>* all = [NSMutableArray array];
+      if ([other contentView]) collect([other contentView], all);
+      for (NSView* view in all) {
+        if (![view isKindOfClass:[NSStatusBarButton class]]) continue;
+        NSImage* image = [(NSButton*)view image];
+        std::printf("trayimage %d %dx%d", (int)[image isTemplate], (int)[image size].width, (int)[image size].height);
+        for (NSImageRep* drawing in [image representations]) std::printf(" %d", (int)[drawing pixelsWide]);
+        std::printf("\n");
+      }
+    }
+  } else if (step == "trayrightclick") {
+    NSStatusBarButton* button = tray_button();
+    const NSPoint at = [button convertPoint:NSMakePoint(NSMidX([button bounds]), NSMidY([button bounds])) toView:nil];
+    auto click = [&](NSEventType type) {
+      return [NSEvent mouseEventWithType:type
+                                location:at
+                           modifierFlags:0
+                               timestamp:[[NSProcessInfo processInfo] systemUptime]
+                            windowNumber:[[button window] windowNumber]
+                                 context:nil
+                             eventNumber:0
+                              clickCount:1
+                                pressure:1];
+    };
+    [NSApp postEvent:click(NSEventTypeRightMouseUp) atStart:YES];  // the button waits for it
+    [NSApp sendEvent:click(NSEventTypeRightMouseDown)];
+    std::printf("after %d\n", (int)([tray_item() menu] != nil));
   } else if (step == "log") {
     std::printf("log %s\n", [[text_field(NO) stringValue] UTF8String]);
   } else if (step == "menu") {
@@ -183,6 +252,7 @@ int main(int argc, char** argv) {
                                                 usingBlock:^(NSNotification* note) {
     NSMenu* menu = [note object];
     std::printf("opened %s\n", [[[menu itemAtIndex:0] title] UTF8String]);
+    if (tray_button()) std::printf("held %d\n", (int)([tray_item() menu] == menu));
     std::fflush(stdout);
     [menu performSelector:@selector(cancelTracking) withObject:nil afterDelay:0.2 inModes:@[ NSRunLoopCommonModes ]];
   }];

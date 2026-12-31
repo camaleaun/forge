@@ -392,6 +392,18 @@ A click on the icon brings the window back and a right click opens the menu, on 
 
 Where no tray shows the icon (plain GNOME on Linux, for example), closing the window quits, whatever `closeToTray` says: the window is never hidden where it cannot be brought back.
 
+### A one-colour icon for the menu bar
+
+The icons of the macOS menu bar are of one colour, and the app's icon stands out among them. Name a drawing of its own in `package.json`:
+
+```json
+"forge": { "trayIcon": "tray.svg" }
+```
+
+On macOS it is drawn as a template image of 18 points (36 pixels on a Retina screen): only how opaque each pixel is counts, and the menu bar gives it the colour that suits it, light or dark. So draw the shape on a transparent background, with no backdrop of its own; a hole can be cut with `fill-rule="evenodd"`. The path is relative to the project, as for `icon`. Without it the status item shows the app's icon.
+
+Windows and Linux show the app's icon whether it is set or not.
+
 In the preview, a button in the lower corner stands for the icon and opens its menu.
 
 ## More windows

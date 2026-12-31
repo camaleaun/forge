@@ -25,7 +25,11 @@
 - (void)click:(NSStatusBarButton*)button {
   NSEvent* event = [NSApp currentEvent];
   if ([event type] == NSEventTypeRightMouseUp || ([event modifierFlags] & NSEventModifierFlagControl)) {
-    [self.menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight([button bounds]) + 4) inView:button];
+    // As the system opens it, under the menu bar: the item holds the menu only meanwhile, or a left click would open
+    // it too.
+    self.item.menu = self.menu;
+    [button performClick:nil];  // returns when the menu closes
+    self.item.menu = nil;
   } else {
     [self show];
   }
@@ -51,6 +55,25 @@ inline void add(NSWindow* window, NSMenu* menu, NSString* title, BOOL (^keeps)(v
   [button setTarget:g_tray];
   [button setAction:@selector(click:)];
   [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
+}
+
+// forge.trayIcon: a drawing of one colour in place of the app's icon. A template image is black with its opacity, and
+// the menu bar colours it: white on a dark one, black on a light one. `once` is 18 pixels square, `twice` 36.
+inline void use_template(const unsigned char* once, const unsigned char* twice) {
+  NSImage* icon = [[NSImage alloc] initWithSize:NSMakeSize(18, 18)];
+  for (NSInteger size : {18, 36}) {
+    const unsigned char* alpha = size == 18 ? once : twice;
+    NSBitmapImageRep* pixels = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr pixelsWide:size pixelsHigh:size bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:size * 4 bitsPerPixel:32];
+    unsigned char* data = [pixels bitmapData];
+    for (NSInteger i = 0; i < size * size; ++i) {
+      data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 0;
+      data[i * 4 + 3] = alpha[i];
+    }
+    [pixels setSize:[icon size]];
+    [icon addRepresentation:pixels];
+  }
+  [icon setTemplate:YES];
+  [[g_tray.item button] setImage:icon];
 }
 
 inline void show() { [g_tray show]; }

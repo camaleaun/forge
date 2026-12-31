@@ -120,6 +120,16 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
       errors.push((error as Error).message);
     }
   }
+  // forge.trayIcon: the icon of the <tray> in one colour, for the menu bar of macOS.
+  let traySvg: string | undefined;
+  if (paths.trayIcon && existsSync(paths.trayIcon.path)) {
+    traySvg = readFileSync(paths.trayIcon.path, 'utf8');
+    try {
+      parseSvg(traySvg, { file: paths.trayIcon.label });
+    } catch (error) {
+      errors.push((error as Error).message);
+    }
+  }
   // An optional icon/ folder (background.svg + foreground-N.svg) becomes a Liquid Glass icon (AppIcon.icon).
   let glassLayers: GlassLayers | undefined;
   const glassDir = join(resolve(dir), GLASS_FOLDER);
@@ -140,5 +150,5 @@ export async function buildProjectIr(dir: string, target?: string): Promise<{ ir
   } catch {
     // loadProject already read this file; only the optional fields are lost.
   }
-  return errors.length > 0 ? { errors } : { ir: built.ir, errors, iconSvg, glassLayers, pkg };
+  return errors.length > 0 ? { errors } : { ir: built.ir, errors, iconSvg, glassLayers, traySvg, pkg };
 }
