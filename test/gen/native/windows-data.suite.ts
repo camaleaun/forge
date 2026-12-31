@@ -146,8 +146,8 @@ describe('given the tables of a Windows app', { skip }, () => {
       assert.deepEqual(await now('row', '0', '4'), { list: 'list 2 1', button: 'on', second: true });
       assert.deepEqual(await now('row', '0', '0'), { list: 'list 2 0', button: 'on', second: false });
       // A right click picks the row under it before the menu shows: its item is on, which it is for the second row only.
-      // The tests of other files run beside this one on the same desktop, and a window of theirs taking the front closes
-      // a menu as it opens: asked again then. The row is picked every time.
+      // On windows-2025 the menu of a posted click sometimes does not open, even with the program in front (cause not
+      // known): asked again then. The row has to be picked every time, and a menu that opens has to be right.
       let menu: string[] = [];
       for (let tries = 0; tries < 4; ++tries) {
         await app.drive('row', '0', '0');
