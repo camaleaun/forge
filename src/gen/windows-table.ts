@@ -34,6 +34,7 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
   let boxes = false;
   let fonts = false;
   let fits = true;
+  let scrolls = false;
   const entry = (list: string[], value: string): number => {
     const at = list.indexOf(value);
     return at >= 0 ? at : list.push(value) - 1;
@@ -50,11 +51,14 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
     const at = nodes.push('') - 1;
     for (const child of widget.children) if (!child.gone) visit(child);
     const kind = kindOf(widget);
-    const control = widget.frame ? widget.frame.control : widget.control;
-    const textual = control !== undefined && kind !== 'kProgress' && kind !== 'kIcon' && (kind !== 'kInput' || node.lines !== undefined);
+    // Of a view that scrolls, `control` is which of views[] it is.
+    const control = widget.frame ? widget.frame.control : node.scroll ? widget.view : widget.control;
+    scrolls ||= node.scroll === true;
+    const textual = !node.scroll && control !== undefined && kind !== 'kProgress' && kind !== 'kIcon' && (kind !== 'kInput' || node.lines !== undefined);
     const flags = [
       kind === 'kBox' || kind === 'kGroup' ? (node.horizontal ? 'kHorizontal' : '') : '',
       node.grow ? 'kGrow' : '',
+      node.scroll ? 'kScrolls' : '',
       isWrapLeaf(widget) || wrapsInside(widget) ? 'kWraps' : '',
       textual && kind !== 'kGroup' && context.flags(widget) !== 'DT_NOPREFIX' ? 'kMarks' : '',
       kind === 'kRow' && node.icon !== undefined ? 'kWithIcon' : '',
@@ -75,7 +79,7 @@ export function tableLayout(root: Widget, context: Context): string[] | undefine
     `static constexpr short paddings[][4] = {${paddings.join(', ')}};`,
     `static SIZE kept[${nodes.length}];`,
     `const bool shown[] = {${conditions.join(', ')}};`,
-    `const Window window{tree, paddings, kept, h, ${fonts ? 'fonts' : 'nullptr'}, ${boxes ? 'boxes' : 'nullptr'}, shown, S, g_dpi, ${context.rtl ? 'g_rtl' : 'false'}, area.right};`,
+    `const Window window{tree, paddings, kept, h, ${fonts ? 'fonts' : 'nullptr'}, ${boxes ? 'boxes' : 'nullptr'}, shown, S, g_dpi, ${context.rtl ? 'g_rtl' : 'false'}, area.right${scrolls ? ', [](int view, int x, int y, int width, int height, int content) { return forge::win::scroll_in(views[view], x, y, width, height, content, S(17)); }' : ''}};`,
     `lay_out(window, ${nodes.length}, area.right, area.bottom);`,
   ];
 }

@@ -14,6 +14,7 @@ enum : unsigned char {
   kMarks = 8,       // its text marks a shortcut letter
   kWithIcon = 16,    // a row with an icon
   kKeepWidth = 32,  // as wide as it asks in a box that stretches
+  kScrolls = 64,    // a box that scrolls: `control` is its view
 };
 constexpr short kUnset = -32768;  // no width or height of its own
 
@@ -43,6 +44,8 @@ struct Window {
   UINT dpi;
   bool rtl;   // the window is mirrored now
   int width;  // of its client area
+  // Where the content of a view that scrolls goes (runtime/win_scroll.hpp): only in a window that has one.
+  RECT (*scroll)(int view, int x, int y, int width, int height, int content);
 };
 
 struct Sides {
@@ -132,6 +135,8 @@ FORGE_ONCE SIZE content_size(const Window& window, int i) {
     default: break;
   }
   const SIZE inside = box_size(window, i, -1);
+  // A view that scrolls takes the height its parent gives, not that of its content; its bar takes room beside it.
+  if (node.flags & kScrolls) return {inside.cx + scale(17), 0};
   return node.kind == kGroup ? framed(window, i, inside) : inside;
 }
 
@@ -153,6 +158,7 @@ inline SIZE natural(const Window& window, int i, int available) {
     const int border = node.kind == kGroup ? window.scale(18) : 0;
     size = box_size(window, i, limit == -1 ? -1 : larger(0, limit - pad.left - pad.right - border));
     if (node.kind == kGroup) size = framed(window, i, size);
+    if (node.flags & kScrolls) size.cy = 0;
   }
   size.cx += pad.left + pad.right;
   size.cy += pad.top + pad.bottom;
@@ -192,6 +198,14 @@ FORGE_ONCE void arrange(const Window& window, int i, int x, int y, int width, in
     y += scale(18);
     width = larger(0, width - scale(18));
     height = larger(0, height - scale(26));
+  }
+  if ((node.flags & kScrolls) && window.scroll) {
+    const Sides around = padding_of(window, node, true);
+    const int all = box_size(window, i, larger(0, width - scale(17) - around.left - around.right)).cy + around.top + around.bottom;
+    const RECT seen = window.scroll(node.control, x, y, width, height, all);
+    y = seen.top;
+    width = seen.right - seen.left;
+    height = seen.bottom - seen.top;
   }
   const bool row = node.flags & kHorizontal, stretches = node.align == 3, wraps = node.flags & kWraps;
   const Sides pad = padding_of(window, node, false);
@@ -273,7 +287,7 @@ FORGE_ONCE void lay_out(const Window& window, int count, int width, int height) 
   arrange(window, 0, 0, 0, width, height, false);
   for (int i = 0; i < count; ++i) {
     const Node& node = window.nodes[i];
-    if (node.shown && node.control >= 0) ShowWindow(window.h[node.control], visible(window, i) ? SW_SHOWNA : SW_HIDE);
+    if (node.shown && node.control >= 0 && !(node.flags & kScrolls)) ShowWindow(window.h[node.control], visible(window, i) ? SW_SHOWNA : SW_HIDE);
   }
 }
 

@@ -74,6 +74,8 @@ class App {
   readonly ownFonts: Widget[] = [];  // controls whose font an @media rule changes
   readonly states: string[];
   readonly variants: boolean;
+  readonly views: number[][] = [];  // of each view that scrolls: {bar, first, count, box, boxes, parent}
+  private inView = -1;
 
   constructor(ir: Ir, i18n: I18nGenOptions | undefined) {
     this.ir = ir;
@@ -125,14 +127,29 @@ class App {
       widget.frame = { node: { ...node, kind: 'frame', role: undefined, content: node.title, visibleBy: undefined, variants: undefined, paint: {}, children: [] }, name: `${widget.name}_frame`, parent, children: [], gone: widget.gone, flag, control: this.controls.length };
       this.controls.push(widget.frame);
     }
+    if (!node.scroll || widget.gone || node.children.length === 0) {
+      if (node.scroll) widget.node = { ...node, scroll: undefined };
+      widget.children = node.children.map((child) => this.visit(child, widget, widget.gone));
+      return widget;
+    }
+    // Its scroll bar, made before what is inside it, as a group box is.
+    const bar: Widget = { node: { ...node, kind: 'frame', role: undefined, content: undefined, scroll: undefined, variants: undefined, paint: {}, children: [] }, name: `${widget.name}_bar`, parent, children: [], gone: false, control: this.controls.length, bar: true };
+    this.controls.push(bar);
+    widget.view = this.views.length;
+    const view = [bar.control!, this.controls.length, 0, this.boxes.length, 0, this.inView];
+    this.views.push(view);
+    this.inView = widget.view;
     widget.children = node.children.map((child) => this.visit(child, widget, widget.gone));
+    this.inView = view[5];
+    view[2] = this.controls.length - view[1];
+    view[4] = this.boxes.length - view[3];
     return widget;
   }
 
   // --- What the controls look like -----------------------------------------------------------------
 
   textual(widget: Widget): boolean {
-    return widget.node.kind !== 'progress';
+    return widget.node.kind !== 'progress' && !widget.bar;
   }
 
   private fontSpec(size: number, weight: number): number {
@@ -249,6 +266,7 @@ class App {
       const align = this.labelAlign(widget);
       return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
     }
+    if (widget.bar) return { type: 'L"SCROLLBAR"', style: 'SBS_VERT' };
     if (node.kind === 'frame') return { type: 'L"BUTTON"', style: styles('BS_GROUPBOX', 'WS_CLIPSIBLINGS') };
     if (isMultiline(widget)) return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'WS_VSCROLL', 'ES_MULTILINE', 'ES_AUTOVSCROLL', 'ES_WANTRETURN') };
     if (node.kind === 'input') return { type: 'L"EDIT"', style: styles('WS_TABSTOP', 'ES_AUTOHSCROLL') };
@@ -293,7 +311,9 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const toggles = controls.filter(isToggle);
   const rows = controls.filter(isRow);
   const showing = shows(ir.root);
-  const frames = controls.filter((widget) => widget.node.kind === 'frame');
+  const frames = controls.filter((widget) => widget.node.kind === 'frame' && !widget.bar);
+  const { views } = app;
+  const scrolled = views.length > 0;
   const inputs = controls.filter((widget) => widget.node.kind === 'input');
   const typedFields = inputs.filter((widget) => widget.node.number === undefined && !widget.gone);
   const multilines = inputs.filter(isMultiline);
@@ -325,6 +345,7 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   if (stepped) globals.push('std::size_t g_step;');
   for (const flag of flags) globals.push(`bool on_${flag};`);
   if (hasPainting) globals.push(`RECT boxes[${boxes.length}];`);
+  if (scrolled) globals.push(`ScrollView views[] = {${views.map((view) => `{${view.join(', ')}}`).join(', ')}};`);
   if (menu) globals.push('HMENU g_menu;', 'HBRUSH g_menu_brush;');
   globals.push('HWND g_focus;  // the control that had the focus when the window was left');
   if (icons.length > 0) globals.push(`ButtonImage images[${icons.length}];`);
@@ -384,11 +405,14 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     if (!align.constant) layoutLines.push(`align_label(h[${widget.control}], ${align.expr});`);
   }
   if (hasPainting && boxes.some((widget) => widget.flag !== undefined)) layoutLines.push('for (RECT& box : boxes) box = {};');
+  if (scrolled) layoutLines.push('for (ScrollView& view : views) view.used = false;');
   layoutLines.push(...body);
   if (!table) layoutLines.push(...shownAtTimes(controls));
+  if (scrolled) layoutLines.push(`scroll_done(g_window, h, views, ${views.length}, ${rtl ? 'g_rtl ? area.right : -1' : '-1'}, S(17));`);
   if (redraws) layoutLines.push('RedrawWindow(g_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);');
   const measures = layout.functions;
   functions.push(...measures, fn('void layout()', layoutLines));
+  if (scrolled) functions.push(fn('void reveal()', [`if (reveal_focus(g_window, h, views, ${views.length})) layout();`]));
 
   // --- window size ---
   const style = stepped ? 'WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX' : 'WS_OVERLAPPEDWINDOW';
@@ -540,7 +564,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const styles = controls.map((widget) => app.controlStyle(widget));
   const firstText = (widget: Widget): string => isRow(widget) ? wide(app.rowText(widget)) : app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || widget.node.kind === 'input' || isToggle(widget) ? app.initialText(widget) : '');
   if (tabled) {
-    const classes: Record<string, string> = { 'L"BUTTON"': 'kButtonClass', 'L"STATIC"': 'kStaticClass', 'L"EDIT"': 'kEditClass', 'L"COMBOBOX"': 'kComboClass', PROGRESS_CLASSW: 'kProgressClass' };
+    const classes: Record<string, string> = { 'L"BUTTON"': 'kButtonClass', 'L"STATIC"': 'kStaticClass', 'L"EDIT"': 'kEditClass', 'L"COMBOBOX"': 'kComboClass', PROGRESS_CLASSW: 'kProgressClass', 'L"SCROLLBAR"': 'kScrollClass' };
     const texts = controls.map((widget, i) => [i, firstText(widget)] as const).filter(([, text]) => text !== 'L""');
     create.push(`static constexpr ControlRow rows[] = {${styles.map(({ type, style }) => `{${style}, ${classes[type]}}`).join(', ')}};`);
     // A text that a state holds is not a constant.
@@ -584,6 +608,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   if (dark) {
     const lines = ['theme::apply(g_window);'];
     // The scroll bar of a field of several lines is dark only with the look of Explorer.
+    for (const widget of controls.filter((other) => other.bar)) lines.push(`SetWindowTheme(h[${widget.control}], theme::dark() ? L"DarkMode_Explorer" : nullptr, nullptr);`);
     for (const widget of multilines) lines.push(`SetWindowTheme(h[${widget.control}], theme::dark() ? L"DarkMode_Explorer" : nullptr, nullptr);`);
     if (menu) lines.push(`theme_menu(g_window, GetMenu(g_window), g_menu_brush, ${rtl ? 'g_rtl' : 'false'});`);
     functions.push(fn('void apply_theme()', lines));
@@ -603,14 +628,30 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       } else paint.push(...run.map((fill) => `fill_round(dc, boxes[${fill.box}], ${fill.color}, ${fill.radius});`));
       run = [];
     };
+    const starts = (at: number): void => {
+      views.forEach(([, , , first, count], i) => {
+        if (count === 0 || first !== at) return;
+        flush();
+        paint.push('SaveDC(dc);', `IntersectClipRect(dc, 0, views[${i}].area.top, area.right, views[${i}].area.bottom);`);
+      });
+    };
+    const ends = (at: number): void => {
+      for (const [, , , first, count] of views) {
+        if (count === 0 || first + count - 1 !== at) continue;
+        flush();
+        paint.push('RestoreDC(dc, -1);');
+      }
+    };
     for (const widget of boxes) {
       const { node } = widget;
       const box = `boxes[${widget.painted}]`;
+      starts(widget.painted!);
       if (node.kind === 'icon') {
         flush();
         const under = app.behind(widget.parent);
         const current = sometimes(node, 'color') ? colored(node, 'color', under, TEXT_COLOR) : TEXT_COLOR;
         paint.push(`draw_icon(dc, ${box}, forge_icons::icon_${node.icon}, opaque(${current}));`);
+        ends(widget.painted!);
         continue;
       }
       const call = `fill_round(dc, ${box}, ${app.behind(widget)}, ${radiusOf(node)});`;
@@ -620,6 +661,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
         flush();
         paint.push(shows === 'true' ? call : `if (${shows}) ${call}`);
       }
+      ends(widget.painted!);
     }
     flush();
     functions.push(fn('void paint(HDC dc, const RECT& area)', paint));
@@ -711,7 +753,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   // Colors. A light window without any of the CSS keeps what a dialog has, high contrast included.
   const colorsOfControls: string[] = [];
-  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || isToggle(widget)) && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
+  const coloredControls = controls.filter((widget) => !widget.bar && (widget.node.kind === 'text' || widget.node.kind === 'button' || widget.node.kind === 'frame' || isToggle(widget)) && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
   const texts = controls.some((widget) => widget.node.kind === 'text');
   if (coloredControls.length > 0) {
     colorsOfControls.push(`COLORREF text = ${TEXT_COLOR}, behind = ${WINDOW_COLOR};`, 'switch (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))) {');
@@ -761,6 +803,10 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
   if (dark && inputs.length > 0) when('WM_CTLCOLOREDIT', ['if (!theme::dark()) break;', 'return list_colors(wparam);']);
+  if (scrolled) {
+    scoped('WM_VSCROLL', [`if (!lparam || !scroll_bar(reinterpret_cast<HWND>(lparam), LOWORD(wparam), h, views, ${views.length}, S(20))) break;`, 'layout();', 'return 0;']);
+    scoped('WM_MOUSEWHEEL', [`if (!scroll_wheel(window, wparam, lparam, views, ${views.length}, S(48))) break;`, 'layout();', 'return 0;']);
+  }
   if (hasPainting) {
     when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
     scoped('WM_PAINT', [
@@ -813,10 +859,11 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     // Hidden, not destroyed: it is read again when it is opened. The window it came from gets the keyboard back.
     when('WM_CLOSE', [...(drafting ? ['drop_language();'] : []), 'SetActiveWindow(g_main_window);', 'ShowWindow(window, SW_HIDE);', 'return 0;']);
     // The keys of this window, which the one loop of the program hands over.
+    const taken = `${multilines.length > 0 ? 'lines_key(key, window) || ' : ''}handle_key${toggles.length > 0 ? '<true>' : ''}(key, window, ${primary === 'nullptr' ? 'nullptr' : primary}, ${cancel}) || IsDialogMessageW(window, &key)`;
     scoped('kKeyMessage', [
       'MSG& key = *reinterpret_cast<MSG*>(lparam);',
       ...(states?.numbers ? ['if (key.message == WM_KEYDOWN && key.wParam == VK_RETURN) take_focused_number();'] : []),
-      `return ${multilines.length > 0 ? 'lines_key(key, window) || ' : ''}handle_key${toggles.length > 0 ? '<true>' : ''}(key, window, ${primary === 'nullptr' ? 'nullptr' : primary}, ${cancel}) || IsDialogMessageW(window, &key);`,
+      ...(scrolled ? [`const bool taken = ${taken};`, 'if (taken && key.message == WM_KEYDOWN) reveal();', 'return taken;'] : [`return ${taken};`]),
     ]);
   } else {
     if (asked || taking.length > 0) when('WM_CLOSE', [...taking, ...(asked ? ['if (!may_leave()) return 0;'] : []), 'break;']);
@@ -887,14 +934,16 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     );
   } else {
   if (states?.numbers) run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) take_focused_number();');
-  if (multilines.length > 0) run.push('  if (lines_key(message, g_window)) continue;');
+  if (multilines.length > 0) run.push(scrolled ? '  if (lines_key(message, g_window)) {\n      reveal();\n      continue;\n    }' : '  if (lines_key(message, g_window)) continue;');
   if (ownKeys) {
     run.push(`  if (handle_key${toggles.length > 0 ? '<true>' : ''}(message, g_window, primary_button(), ${cancel})) continue;`);
   } else {
     run.push('  if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && (message.lParam & (1 << 30))) continue;  // held down: once');
   }
   run.push(
-    '  if (IsDialogMessageW(g_window, &message)) continue;  // Tab, Enter and Space work as in a dialog',
+    ...(scrolled
+      ? ['  if (IsDialogMessageW(g_window, &message)) {', '    if (message.message == WM_KEYDOWN) reveal();', '    continue;', '  }']
+      : ['  if (IsDialogMessageW(g_window, &message)) continue;  // Tab, Enter and Space work as in a dialog']),
     '  TranslateMessage(&message);',
     '  DispatchMessageW(&message);',
     '}',
@@ -917,7 +966,7 @@ ${[...includes].map((line) => `${line}\n`).join('')}
 ${stepsOnly}${translated ? '#include <cstddef>\n#include <string>\n' : ''}
 #include "forge_app.hpp"
 ${iconHeader}${screens ? '#include "win_setup.hpp"\n' : ''}#include "win_kit.hpp"
-${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
+${scrolled ? '#include "win_scroll.hpp"\n' : ''}${table ? '#include "win_layout.hpp"\n' : ''}${tabled ? '#include "win_table.hpp"\n' : ''}
 using namespace forge::win;
 using namespace forge_app;
 

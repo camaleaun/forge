@@ -16,6 +16,8 @@ export type Widget = {
   flag?: string;                // a C++ condition: shown only while it holds
   painted?: number;             // the index of its rectangle in boxes[], for a background or an icon
   frame?: Widget;               // a <group>: the group box around it
+  view?: number;                // a view that scrolls: which of views[] (runtime/win_scroll.hpp)
+  bar?: boolean;                // the scroll bar of such a view
 };
 
 export type Context = {
@@ -204,6 +206,8 @@ export class Layout {
     }
     if (node.kind === 'input') return { w: () => 'S(150)', h: () => 'S(23)' };
     const inside = this.boxContent(scope, widget);
+    // A view that scrolls takes the height its parent gives, not that of its content; its bar takes room beside it.
+    if (node.scroll) return { w: () => `${inside.w()} + S(17)`, h: () => '0' };
     if (!widget.frame) return inside;
     // The group box: its title on the line at the top, and its border around the rest.
     const title = once(() => scope.local(`t_${name}`, `text_size(h[${widget.frame!.control}], ${this.context.font(widget.frame!)}, DT_NOPREFIX)`, 'SIZE'));
@@ -290,7 +294,12 @@ export class Layout {
   dims(scope: Scope, widget: Widget, available = '-1'): Dims {
     if (wrapsInside(widget)) {
       const size = () => scope.local(`z_${widget.name}`, `measure_${widget.name}(${available})`, 'SIZE');
-      return { w: () => `${size()}.cx`, h: () => `${size()}.cy` };
+      const rest = (): string => {
+        const fixed = this.fixed(widget, 'height');
+        const [top, , bottom] = paddings(widget.node, this.context.rtl, true);
+        return fixed ? fixed.expr : sum(top, bottom);
+      };
+      return { w: () => `${size()}.cx`, h: widget.node.scroll ? rest : () => `${size()}.cy` };
     }
     const kept = scope.memo.get(widget);
     if (kept) return kept;
@@ -379,7 +388,8 @@ export class Layout {
     if (wide !== '0') scope.add(`size.cx += ${wide};`);
     if (tall !== '0') scope.add(`size.cy += ${tall};`);
     for (const [fixed, field] of [[width, 'cx'], [height, 'cy']] as const) {
-      if (!fixed) continue;
+      // What a view that scrolls measures is its whole content.
+      if (!fixed || (node.scroll && field === 'cy')) continue;
       scope.add(fixed.auto ? `if (${fixed.expr} >= 0) size.${field} = ${fixed.expr};` : `size.${field} = ${fixed.expr};`);
     }
     scope.add('return size;');
@@ -428,6 +438,14 @@ export class Layout {
     }
     const kids = this.shown(widget);
     if (kids.length === 0) return;
+    if (node.scroll) {
+      const all = scope.local(`all_${name}`, `measure_${name}(larger(0, ${w} - S(17)))`, 'SIZE');
+      const seen = scope.local(`seen_${name}`, `scroll_in(views[${widget.view}], ${x}, ${y}, ${w}, ${h}, ${all}.cy, S(17))`, 'RECT');
+      this.needsLarger = true;
+      y = scope.local(`sy_${name}`, `${seen}.top`);
+      w = scope.local(`sw_${name}`, `${seen}.right - ${seen}.left`);
+      h = scope.local(`sh_${name}`, `${seen}.bottom - ${seen}.top`);
+    }
     const row = this.horizontal(scope, widget);
     const [top, right, bottom, left] = paddings(node, rtl);
     const gap = value(node, 'gap', node.gap);
@@ -588,7 +606,7 @@ export class Layout {
   private stackedRow(widget: Widget): string[] | undefined {
     const { node, painted } = widget;
     const kids = this.shown(widget);
-    const plain = node.kind === 'box' && node.role === undefined && node.horizontal && node.justify === 'start' && !node.grow && guarded(widget) && painted === undefined
+    const plain = node.kind === 'box' && node.role === undefined && !node.scroll && node.horizontal && node.justify === 'start' && !node.grow && guarded(widget) && painted === undefined
       && !node.variants?.length && node.width === undefined && node.height === undefined && kids.length > 0
       && node.padding.every((side) => side <= 0) && !node.paddingRtl?.some((side) => side > 0);
     if (!plain) return undefined;
@@ -627,6 +645,12 @@ export class Layout {
   // The body of the function that lays the whole window out, `width` by `height` pixels.
   window(root: Widget, width: string, height: string): string[] {
     if (wrapsInside(root)) this.measureFunction(root);
+    // A view that scrolls is measured whole when it is placed, with or without a text that wraps.
+    const measured = (widget: Widget): void => {
+      if (widget.node.scroll && !wrapsInside(widget) && this.shown(widget).length > 0) this.measureFunction(widget);
+      this.shown(widget).forEach(measured);
+    };
+    measured(root);
     const scope = new Scope();
     this.arrange(scope, root, '0', '0', width, height, false);
     return shared(pruned(scope.lines));
