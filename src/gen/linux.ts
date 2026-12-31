@@ -13,7 +13,9 @@ import type { Align, Changes, LayoutNode } from './layout.ts';
 import { asSetupScreens, hasStepTitles, screenTitle, stepIds, withStepMembers } from './steps.ts';
 import { endingWithMain, withWindowMembers } from './extra-windows.ts';
 import { textExpr } from './text-cpp.ts';
+import { Menus, takesCtrlQ, withMenus } from './linux-menus.ts';
 
+const AREA_MARGIN = 6;  // above and below the text of an <input lines>
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 120;
 const INDENT = '  ';
@@ -31,6 +33,8 @@ function rgba(hex: string): string {
 }
 
 const bool = (value: boolean): string => (value ? 'true' : 'false');
+// The widget that stands for a node in its parent: the frame of a <group>, the scroller of a view that scrolls.
+const outerOf = (node: LayoutNode): string => `${node.role === 'group' ? 'box' : node.scroll ? 'scroll' : 'w'}_${node.id}`;
 const XALIGN: Record<string, string> = { start: '0.0f', left: '0.0f', center: '0.5f', right: '1.0f', end: '1.0f' };
 const SIDES = ['top', 'right', 'bottom', 'left'];
 
@@ -88,7 +92,16 @@ class Emitter {
   pulses = false;  // an indeterminate bar needs the pulse timer callback
   readonly rtl: boolean;  // there is a right-to-left language: GTK mirrors the window, forge mirrors the padding
 
+  readonly menus: Menus;
+
   constructor(ir: Ir, i18n: boolean, rtl: boolean) {
+    this.menus = new Menus({
+      ir,
+      i18n,
+      emit: (...lines) => this.emit(...lines),
+      flag: (id) => flagIndex(ir, id),
+      handler: (id) => this.handlers.push(id) - 1,
+    });
     this.ir = ir;
     this.i18n = i18n;
     this.rtl = rtl;
@@ -218,7 +231,7 @@ class Emitter {
     }
     // With space-between the box has no spacing: the gap is a margin before every child but the first.
     node.children.slice(1).forEach((child) => {
-      const target = `w_${child.id}`;
+      const target = outerOf(child);
       this.vary(`gtk_widget_set_margin_start(${target}, ${hz} ? ${gap} : 0);`, `gtk_widget_set_margin_top(${target}, ${hz} ? 0 : ${gap});`);
     });
   }
@@ -259,7 +272,7 @@ class Emitter {
       );
     } else if (parent === undefined) this.emit(`gtk_window_set_child(GTK_WINDOW(window), ${v});`);
     else if (node.role === 'group') this.frame(node, v, parent, holder!, first);
-    else this.attach(node, v, parent, holder!, first);
+    else this.attach(node, node.scroll ? this.scroller(node, v) : v, parent, holder!, first);
     // center and end sit in an inner box that takes the free space and aligns its content.
     let children = v;
     if (node.justify === 'center' || node.justify === 'end') {
@@ -407,9 +420,22 @@ class Emitter {
     return v;
   }
 
+  // overflow: scroll: the box goes up and down inside a scroller, which takes its place in the parent. Its width is the
+  // one the box needs, and what is inside must not make it grow.
+  scroller(node: LayoutNode, v: string): string {
+    const scroll = outerOf(node);
+    this.emit(
+      `GtkWidget* ${scroll} = gtk_scrolled_window_new();`,
+      `gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(${scroll}), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);`,
+      `gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(${scroll}), ${v});`,
+    );
+    if (!node.grow) this.emit(`gtk_widget_set_vexpand(${scroll}, FALSE);`);
+    return scroll;
+  }
+
   // <group title>: a titled frame around the box of its children.
   frame(node: LayoutNode, v: string, parent: LayoutNode, holder: string, first: boolean): void {
-    const frame = `box_${node.id}`;
+    const frame = outerOf(node);
     const title = node.title!;
     const bound = this.i18n && title.kind !== 'literal';
     this.emit(`GtkWidget* ${frame} = gtk_frame_new(${cppString(bound ? '' : textOf(title))});`);
@@ -421,6 +447,7 @@ class Emitter {
   // <input>: a field with the text of its state, which follows what is typed.
   input(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
     const v = `w_${node.id}`;
+    if (node.lines !== undefined) return this.area(node, parent, holder, first);
     if (node.number !== undefined) {
       const flag = flagIndex(this.ir, node.number);
       this.emit(`GtkWidget* ${v} = gtk_entry_new();`);
@@ -444,6 +471,38 @@ class Emitter {
     if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
     this.emit(`g_signal_connect(${v}, "changed", G_CALLBACK(on_typed), GINT_TO_POINTER(static_cast<int>(StateId::${node.value})));`);
     this.attach(node, v, parent, holder, first);
+  }
+
+  // <input lines>: a text view in a framed scroller, which is the field: it is what is sized, enabled and styled.
+  area(node: LayoutNode, parent: LayoutNode, holder: string, first: boolean): void {
+    const v = `w_${node.id}`;
+    const text = `text_${node.id}`;
+    const initial = this.ir.states.find((state) => state.id === node.value)!.initial;
+    this.emit(
+      `GtkWidget* ${text} = gtk_text_view_new();`,
+      `gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(${text}), GTK_WRAP_WORD_CHAR);`,
+      `gtk_text_view_set_accepts_tab(GTK_TEXT_VIEW(${text}), FALSE);`,
+      `gtk_text_view_set_left_margin(GTK_TEXT_VIEW(${text}), 8);`,
+      `gtk_text_view_set_right_margin(GTK_TEXT_VIEW(${text}), 8);`,
+      `gtk_text_view_set_top_margin(GTK_TEXT_VIEW(${text}), ${AREA_MARGIN});`,
+      `gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(${text}), ${AREA_MARGIN});`,
+      `GtkWidget* ${v} = gtk_scrolled_window_new();`,
+      `gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(${v}), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);`,
+      `gtk_scrolled_window_set_has_frame(GTK_SCROLLED_WINDOW(${v}), TRUE);`,
+      `gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(${v}), ${text});`,
+    );
+    // Without a width of its own it is as wide as an entry, not as the little a wrapping text view asks for.
+    if (node.width === undefined) this.emit(`gtk_scrolled_window_set_min_content_width(GTK_SCROLLED_WINDOW(${v}), 160);`);
+    this.emit(`set_area(${text}, ${cppString(textOf(initial))});`);
+    this.style(node, v);
+    this.emit(`g_surface.add_area(StateId::${node.value}, ${text});`);
+    if (node.enabledBy !== undefined) this.emit(`g_enabled.push_back({${v}, ${flagIndex(this.ir, node.enabledBy)}});`);
+    this.emit(`g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(${text})), "changed", G_CALLBACK(on_area_typed), GINT_TO_POINTER(static_cast<int>(StateId::${node.value})));`);
+    this.attach(node, v, parent, holder, first);
+    // The lines are measured once it is in the window, where the font of the window reaches it.
+    const lines = `set_lines(${v}, ${text}, ${node.lines});`;
+    if (node.height === undefined) this.emit(lines);
+    if (varies(node, 'height')) this.vary(`if (${this.size(node, 'height')} < 0) ${lines}`, `else gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(${v}), -1);`);
   }
 
   // A button with an icon holds the drawing and, when it has text, a label of its own: setting the button's label
@@ -540,7 +599,8 @@ class Emitter {
     else if ((node.kind === 'checkbox' || node.kind === 'radio') && parent) this.checkbox(node, parent, holder!, first);
     else if (node.kind === 'input' && parent) this.input(node, parent, holder!, first);
     else this.box(node, parent, holder, first);
-    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(w_${node.id});` : `gtk_widget_set_visible(w_${node.id}, FALSE);`);
+    if (node.contextMenu) this.menus.context(outerOf(node), node.contextMenu);
+    if (node.when) this.emit(this.i18n ? `g_surface.add_${node.when === 'language-failed' ? 'failed' : 'downloading'}_view(${outerOf(node)});` : `gtk_widget_set_visible(${outerOf(node)}, FALSE);`);
   }
 }
 
@@ -985,9 +1045,26 @@ ${translated ? '  if (g_surface.refreshing()) return;  // its texts are being wr
 }
 
 `;
+  const marks = source.includes('g_marks.push_back');
+  const usable = source.includes('g_usable.push_back');
+  // The mark of a menu item: what using a check box or a radio does.
+  const onMark = !marks ? '' : `void on_mark(GSimpleAction*, GVariant*, gpointer data) {
+  const int flag = GPOINTER_TO_INT(data);
+${hasChoices(ir) ? `  if (g_choice[flag] != 0) {
+    if (g_flags[flag]) return;  // picked already
+    choose_flag(flag);
+  } else {
+    g_flags[flag] = !g_flags[flag];
+  }
+` : '  g_flags[flag] = !g_flags[flag];\n'}  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
+}
+
+`;
+  const actionLists = [marks && 'g_marks', usable && 'g_usable'].filter(Boolean);
+  const actionSync = `${marks ? '  for (const auto& item : g_marks) g_simple_action_set_state(item.first, g_variant_new_boolean(g_flags[item.second]));\n' : ''}${usable ? '  for (const auto& item : g_usable) g_simple_action_set_enabled(item.first, g_flags[item.second]);\n' : ''}`;
   const globals = `bool g_flags[${ir.flags!.length}] = {${ir.flags!.map((flag) => flag.initial).join(', ')}};
 std::vector<std::pair<GtkWidget*, int>> g_checks, g_enabled${shows(ir.root) ? ', g_visible' : ''};
-${picks ? 'std::vector<std::pair<GtkWidget*, std::vector<int>>> g_picks;\n' : ''}
+${picks ? 'std::vector<std::pair<GtkWidget*, std::vector<int>>> g_picks;\n' : ''}${actionLists.length > 0 ? `std::vector<std::pair<GSimpleAction*, int>> ${actionLists.join(', ')};\n` : ''}
 ${choiceTable(ir)}${numberTables(ir)}${hasNumbers(ir) ? 'std::vector<std::pair<GtkWidget*, int>> g_number_fields;\n\n' : ''}void sync_flags() {
 ${derived}  for (const auto& box : g_checks) gtk_check_button_set_active(GTK_CHECK_BUTTON(box.first), g_flags[box.second]);
   for (const auto& control : g_enabled) gtk_widget_set_sensitive(control.first, g_flags[control.second]);
@@ -997,7 +1074,7 @@ ${hasNumbers(ir) ? `  for (const auto& field : g_number_fields) {
     if (g_flags[field.second] || (read_number(gtk_editable_get_text(GTK_EDITABLE(field.first)), field.second, &typed) && typed == g_number[field.second])) continue;
     gtk_editable_set_text(GTK_EDITABLE(field.first), std::to_string(g_number[field.second]).c_str());
   }
-` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}${pickSync}}
+` : ''}${shows(ir.root) ? '  for (const auto& control : g_visible) gtk_widget_set_visible(control.first, g_flags[control.second]);\n' : ''}${pickSync}${actionSync}}
 
 ${stored}${hasNumbers(ir) ? `// What is typed is kept while it is a number of the range; leaving the field with anything else says so.
 void on_number(GtkEditable* field, gpointer data) {
@@ -1043,7 +1120,7 @@ ${hasChoices(ir) ? `  const int flag = GPOINTER_TO_INT(data);
 `}  sync_flags();${saved.length === 0 ? '' : '\n  save_flags();'}
 }
 
-${onPick}`;
+${onPick}${onMark}`;
   // Apps with language packs: a box's label is rendered again like any other text.
   const labelled = source
     .replace(/(enum class Kind \{[^}]*Window) \};/, '$1, Check };')
@@ -1052,6 +1129,63 @@ ${onPick}`;
   return `${labelled.slice(0, at)}${labelled.slice(at).replace('  gtk_window_present(GTK_WINDOW(window));', `  ${saved.length === 0 ? '' : 'load_flags();\n  '}sync_flags();\n  gtk_window_present(GTK_WINDOW(window));`)}`
     .replace('void activate(', `${globals}void activate(`)
     .replace('#include "forge_app.hpp"\n', `#include "forge_app.hpp"\n${starting < 0 ? '' : '#include <glib/gstdio.h>\n'}${hasNumbers(ir) ? '#include <string>\n' : ''}#include <utility>\n#include <vector>\n`);
+}
+
+// <input lines>: the text views follow their states both ways. What one reports while the program writes it is not
+// typed, and the same goes for the entries of an app that has both.
+function withAreas(source: string, ir: Ir, translated: boolean): string {
+  if (!source.includes('g_surface.add_area(')) return source;
+  const helpers = `
+bool g_writing = false;  // a field is being written by the program
+
+std::string area_text(GtkTextBuffer* buffer) {
+  GtkTextIter start, end;
+  gtk_text_buffer_get_bounds(buffer, &start, &end);
+  g_autofree gchar* text = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+  return text;
+}
+
+void set_area(GtkWidget* area, const char* value) {
+  GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(area));
+  if (area_text(buffer) == value) return;  // what was typed there: the cursor stays
+  g_writing = true;
+  gtk_text_buffer_set_text(buffer, value, -1);
+  g_writing = false;
+}
+
+// As high as \`lines\` lines of the font it is drawn with, plus its margins.
+void set_lines(GtkWidget* field, GtkWidget* area, int lines) {
+  g_autoptr(PangoLayout) layout = gtk_widget_create_pango_layout(area, "X");
+  int line = 0;
+  pango_layout_get_pixel_size(layout, nullptr, &line);
+  gtk_scrolled_window_set_min_content_height(GTK_SCROLLED_WINDOW(field), lines * line + ${2 * AREA_MARGIN});
+}
+`;
+  let out = source
+    .replace('\nclass GtkSurface ', (line) => `${helpers}${line}`)
+    .replace(/class GtkSurface : public Surface \{\n public:\n/, (head) => `${head}  void add_area(StateId id, GtkWidget* area) { areas_.push_back({id, area}); }\n  std::vector<std::pair<StateId, GtkWidget*>> areas_;\n`);
+  out = translated
+    ? out.replace('    --refreshing_;\n', (line) => `    for (const auto& area : areas_) {
+      const std::size_t index = static_cast<std::size_t>(area.first);
+      if (index < states_.size()) set_area(area.second, render(states_[index]).c_str());
+    }
+${line}`)
+    : out.replace('  void set_state(StateId id, const char* text) override {\n', (line) => `${line}    for (const auto& area : areas_) {
+      if (area.first == id) set_area(area.second, text);
+    }\n`);
+  const typed = translated
+    ? `  if (g_writing || g_surface.refreshing()) return;
+  const int state = GPOINTER_TO_INT(data);
+  g_area_typed[state] = area_text(buffer);
+  g_surface.set_state(static_cast<StateId>(state), Text(g_area_typed[state].c_str()));`
+    : `  if (g_writing) return;
+  const std::string typed = area_text(buffer);
+  g_surface.set_state(static_cast<StateId>(GPOINTER_TO_INT(data)), typed.c_str());`;
+  return out
+    .replace('void on_typed(GtkEditable* field, gpointer data) {\n', (line) => `${line}  if (g_writing) return;\n`)
+    .replace(/gtk_editable_set_text\(GTK_EDITABLE\(field\.second\), value\);/g, (write) => `{ g_writing = true; ${write} g_writing = false; }`)
+    .replace('void activate(', () => `${translated ? `std::string g_area_typed[${ir.states.length}];  // a Text points at what was typed\n\n` : ''}void on_area_typed(GtkTextBuffer* buffer, gpointer data) {\n${typed}\n}\n\nvoid activate(`)
+    .replace('#include "forge_app.hpp"\n', (line) => `${line}#include <string>\n#include <utility>\n#include <vector>\n`);
 }
 
 // <input> and <group title>: the fields follow their states both ways, and translated titles follow the language.
@@ -1090,7 +1224,8 @@ function withFields(source: string, ir: Ir, translated: boolean): string {
     .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include <string>\n#include <utility>\n#include <vector>\n');
 }
 
-export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false): string {
+// `quitKey`: forge's own Ctrl+Q, which an app whose menu bar uses those keys does not get, in any of its windows.
+export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, screens = false, quitKey = !takesCtrlQ(ir.root)): string {
   const { root } = ir;
   if (hasLanguageList(root) && (!i18n || i18n.packs.length === 0)) throw new Error('<select language> needs at least one language pack');
   const translated = i18n !== undefined && i18n.packs.length > 0;
@@ -1112,6 +1247,15 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
   const rows = hasRows(root);
   if (rows) emitter.css.push(ROW_CSS);
   emitter.node(layout, undefined, undefined, true);
+  if (layout.menubar) {
+    emitter.menus.bar(layout.menubar);
+    // Measured after the texts are in, at the end.
+    emitter.late.push(
+      'const int bar_height = menubar_height(bar);',
+      `gtk_window_set_default_size(GTK_WINDOW(window), ${width}, ${height} + bar_height);`,
+      ...(steps ? [] : [`gtk_widget_set_size_request(window, ${width}, ${height} + bar_height);`]),
+    );
+  }
   const cases = emitter.handlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
@@ -1166,9 +1310,7 @@ void activate(GtkApplication* app, gpointer) {
   g_signal_connect(quit, "activate", G_CALLBACK(on_quit), app);
   g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(quit));
   g_object_unref(quit);
-  static const char* const quit_accels[] = {"<Control>q", nullptr};
-  gtk_application_set_accels_for_action(app, "app.quit", quit_accels);
-${css}
+${quitKey ? '  static const char* const quit_accels[] = {"<Control>q", nullptr};\n  gtk_application_set_accels_for_action(app, "app.quit", quit_accels);\n' : ''}${css}
   GtkWidget* window = gtk_application_window_new(app);
   ${windowTitle}
   gtk_window_set_default_size(GTK_WINDOW(window), ${width}, ${height});
@@ -1195,8 +1337,9 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
 }
 `, ir, 'linux');
   const framed = emitter.variantLines.length === 0 ? ui : withVariants(ui, emitter, width, height);
-  const flagged = withFields(ir.flags ? withFlags(framed, ir, appId, translated) : framed, ir, translated);
-  const source = screens ? asSetupScreens(flagged, ir, 'linux', appId, translated) : flagged;
+  const flagged = withAreas(withFields(ir.flags ? withFlags(framed, ir, appId, translated) : framed, ir, translated), ir, translated);
+  const menued = withMenus(flagged, ir, layout.menubar?.length ?? 0);
+  const source = screens ? asSetupScreens(menued, ir, 'linux', appId, translated) : menued;
   const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
   return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
 }
