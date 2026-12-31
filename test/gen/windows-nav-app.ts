@@ -15,7 +15,7 @@ export async function irOf(source: string, css = ''): Promise<Ir> {
   try {
     cpSync(fixture, dir, { recursive: true });
     writeFileSync(join(dir, 'gear.svg'), GEAR);
-    writeFileSync(join(dir, 'App.tsx'), source);
+    writeFileSync(join(dir, 'App.tsx'), `import './App.css';\n${source}`);
     writeFileSync(join(dir, 'App.css'), css);
     const { ir, errors } = await buildProjectIr(dir);
     if (errors.length > 0) throw new Error(errors.join('\n'));

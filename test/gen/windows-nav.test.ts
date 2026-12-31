@@ -79,6 +79,9 @@ describe('given rows', () => {
     assert.match(window, /WM_NOTIFY/);
     assert.doesNotMatch(window, /theme::dark\(\)\) return draw_check/);
   });
+  it('when they lie on a background, then each is told that color', () => {
+    assert.match(code, /case 100:\n(?: +case \d+:\n)* +behind = theme::color\(COLOR_WINDOW\);/);
+  });
   it('when they are measured, then they have their own size', () => {
     assert.match(code, /row_size\(h\[0\], fonts\[\d\], DT_NOPREFIX, true, g_dpi\)/);
   });
