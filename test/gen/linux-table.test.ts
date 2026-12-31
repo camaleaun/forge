@@ -66,6 +66,11 @@ describe('given a table in a GTK app', () => {
     assert.match(source, /static const Text cells_table_\d+\[\] = \{Text::msg\(\d+\)\};/);
     assert.match(source, /retranslate_tables\(\);\n    --refreshing_;/);
   });
+  it('when its columns are narrower than it is, then its sides do not glow as if scrolled past the end', async () => {
+    const source = await main(`<table>${ROWS}</table>`);
+    assert.match(source, /gtk_widget_add_css_class\(scroll, "forge-table-scroll"\);/);
+    assert.match(source, /scrolledwindow\.forge-table-scroll > overshoot\.right \{ background: none; box-shadow: none; \}/);
+  });
   it('when an app has none, then it carries nothing of them', async () => {
     assert.doesNotMatch(await main('<text>x</text>'), /column_view|TableColumn/);
   });

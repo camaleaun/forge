@@ -185,6 +185,7 @@ ${selectable ? `  if (selectable) {
 ` : ''}  g_tables.push_back(table);
   GtkWidget* scroll = gtk_scrolled_window_new();
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view);
+  gtk_widget_add_css_class(scroll, "forge-table-scroll");
   return scroll;
 }
 `;
@@ -204,7 +205,8 @@ void retranslate_tables() {
 
 // The padding goes on the label, so that it fills its cell.
 export const TABLE_CSS = `columnview.forge-table > listview > row > cell { padding: 0; }
-columnview.forge-table label.forge-cell { padding: 2px 6px; }`;
+columnview.forge-table label.forge-cell { padding: 2px 6px; }
+scrolledwindow.forge-table-scroll > overshoot.left, scrolledwindow.forge-table-scroll > overshoot.right { background: none; box-shadow: none; }`;
 
 // The helpers of the tables a window has. It goes after the flags, which picking a row changes.
 export function withTables(source: string, translated: boolean): string {
