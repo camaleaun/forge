@@ -108,7 +108,7 @@ void dump() {
     std::string state = IsWindowEnabled(child) ? "on" : "off";
     if (child == focused) state += "+focus";
     const LONG kind = GetWindowLongW(child, GWL_STYLE) & BS_TYPEMASK;
-    if (lstrcmpiA(type, "Button") == 0 && (kind == BS_CHECKBOX || kind == BS_RADIOBUTTON) && SendMessageW(child, BM_GETCHECK, 0, 0) == BST_CHECKED) state += "+checked";
+    if (lstrcmpiA(type, "Button") == 0 && (kind == BS_AUTOCHECKBOX || kind == BS_AUTORADIOBUTTON) && SendMessageW(child, BM_GETCHECK, 0, 0) == BST_CHECKED) state += "+checked";
     std::string text = lstrcmpiA(type, PROGRESS_CLASSA) == 0 ? std::to_string(SendMessageW(child, PBM_GETPOS, 0, 0)) : text_of(child);
     std::printf("%s %d %d %d %d %s %s\n", type, dips(r.left), dips(r.top), dips(r.right - r.left), dips(r.bottom - r.top), state.c_str(), text.c_str());
   }
