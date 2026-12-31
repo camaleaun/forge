@@ -201,7 +201,9 @@ const trackers = state('');
 
 ## Checkboxes
 
-`state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. `state(false, { save: 'startWithSystem' })` is remembered under that name: the app writes it on each change, the setup screens only when they are finished. With `autostart: true` as well, the app starts at login while the box is on (a launch agent on macOS, an autostart entry on Linux).
+`state(true)` and `state(false)` are states that are on or off. `<checkbox checked={…}>` shows one and changes it, and `enabled={…}` on a `<button>` or `<checkbox>` follows one. `state(false, { save: 'startWithSystem' })` is remembered under that name, and the app writes it on each change. With `autostart: true` as well, the app starts at login while the box is on (a launch agent on macOS, an autostart entry on Linux).
+
+In the [setup screens](#first-run-screens) this depends on the system. On macOS and Linux, `save` and `autostart` are written when the screens are finished. On Windows they are written on each change, as in the app: what was changed stays even if the screens are closed without finishing, and `autostart` names the program that is open, which is the downloaded one, not an installed copy. [Screens that drive the installation](#screens-that-drive-the-installation) are different: they write nothing until the app is installed.
 
 `"forge": { "opens": [...] }` in `package.json` says what the app opens: `{ "scheme": "magnet" }` for links and `{ "extension": "torrent", "type": "application/x-bittorrent", "name": "BitTorrent file" }` for files. Installing does not take anything from another program; `state(false, { save: 'isDefault', associate: true })` makes the app the default while its box is on and gives the previous program back when it is turned off. The app opens when it gets such a file or link; reading it is not available yet. Windows lets only the person choose the default app, so there that box is a button: it offers the app and opens the Default apps of Windows. Handlers cannot read or set them yet.
 
