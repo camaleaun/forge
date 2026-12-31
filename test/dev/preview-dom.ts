@@ -50,7 +50,7 @@ export class El {
   get shown(): boolean { return !this.hidden && (this.parent?.shown ?? true); }
 }
 
-const VOID = ['input', 'meta', 'br', 'hr'];
+const VOID = ['col', 'input', 'meta', 'br', 'hr'];
 
 function parse(html: string): El {
   const body = new El('body');

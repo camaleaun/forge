@@ -96,6 +96,7 @@ The TSX is transformed by a small dependency-free JSX transformer, so there is n
 | `<button>` | A button with the same content rule as `<text>`. The only element that accepts `onClick`. The bare attribute `waitsForDownload` disables the button while a language pack download is in flight (like `<progress source="language-download">`, it needs a `languages/` folder). The bare attribute `primary` makes it the default button of its screen: highlighted, and Enter presses it (a disabled button is not pressed). The bare attribute `cancel` makes Escape press it; it does not change the look. At most one `primary` and one `cancel` per `<step>` (per `<window>` without steps), only on `<button>`; with `<steps>` only the buttons of the visible screen answer the keys. macOS uses key equivalents, GTK a default widget with the `suggested-action` class and an Escape key controller, the preview an outline and a key handler. |
 | `<progress>` | A progress bar (leaf, no children). `value` (0 to `max`, a number such as `value={0.4}`) with `max` (default `1`), or the bare attribute `indeterminate`, or `source="language-download"`: a bar tied to the language pack download that is only visible while a download runs. `source` needs a `languages/` folder, like `<select language>`. `value` with `indeterminate` is an error. macOS draws an `NSProgressIndicator` and Linux a `GtkProgressBar` (indeterminate bars are animated, or pulsed by a timer on Linux); the preview draws `<progress>`. A `source="language-download"` bar takes no space until a language pack download is in flight, then shows its real progress (bytes received over the pack size) and hides again when the download ends or fails. |
 | `<icon>` | An imported `.svg` drawn as native vectors (leaf, no children): `<icon src={play} />`. `<button icon={play}>` puts one in a button. See [Icons](#icons). |
+| `<table>` | Fixed columns and rows, one of which can be selected, see [Tables](#tables). |
 | `<only>` / `<except>` | Target conditionals, resolved at build time: `<only macos linux>...</only>` keeps its children for those targets, `<except web>...</except>` for every other target. Targets are bare attributes: `macos`, `linux`, `windows`, `web`, `android`, `ios` (the last three are accepted names; nothing is generated for them yet). They work anywhere in the tree, including around `<select language />` and as the child list of `<window>`, but cannot wrap the root `<window>`. Only elements can be inside (no text or state). No targets, an unknown target, or mixing `only` and `except` is an error with `App.tsx:line:column`. `forge start` is the `web` target; a build that names no target is treated as `web`. |
 
 Any element can have `class` and `id`. Ids must match `^[a-z][A-Za-z0-9_]*$`, must be unique, must not be a C++ keyword, and must not start with `forge_`, `s` followed by a digit, or `handler_`.
@@ -256,6 +257,45 @@ const proxy = choice('none', { save: 'proxy' });
 <input value={host} enabled={not(is(proxy, 'none'))} />
 ```
 
+## Tables
+
+> Tables, stored texts and the file dialogs work in the preview. A native target that does not have one of them yet stops the build, saying where it is used.
+
+`<table>` has fixed columns and rows and scrolls by itself. It holds `<column width={…}>` elements, with the text of the header inside (and `align="center"` or `"end"`), and `<row cells={[…]}>` elements, one value of `cells` for each column. A table whose headers are all empty shows none.
+
+```tsx
+const torrent = choice('none');
+
+<table group={torrent} contextMenu={<TorrentMenu />}>
+  <column width={200}>{__('Name')}</column>
+  <column width={60} align="end">{__('Size')}</column>
+  {samples.map(([id, name, size]) => <row value={id} cells={[name, size]} />)}
+</table>
+<button enabled={not(is(torrent, 'none'))} onClick={() => openWindow('remove')}>{__('Remove')}</button>
+```
+
+A cell is data: a string or a number is shown as written, and `__()` translates it. Header texts are translated like any text of a screen.
+
+With `group={choice}` one row can be selected: every `<row>` needs its own `value`, and `is(torrent, 'a')` is on while that row is the selected one. A choice that starts with a value no row has, such as `'none'`, starts with nothing selected, and `is(torrent, 'none')` is on until a row is picked. Only the values the app asks about become states, so a long table costs no more than its data. The table is the only thing that changes its choice: it takes no `save`, no radio, list or menu item shares it, and only the window of the table can ask about it.
+
+A right click on a row selects it and then shows the `contextMenu`. `visible` works; there is no `enabled`. Its size does not come from its rows: it is 240×120 px until `flex`, `width`, `height` or stretching say otherwise.
+
+## Stored texts and file dialogs
+
+`state('', { save: 'downloadDir' })` is a text that is remembered under that name. It starts with a plain string (not `__()`). In the app's own window it is stored as it is typed; in a second window `saveSettings()` stores it, and `unsaved()` is on while it differs from what is stored.
+
+`onClick={chooseFolder(dir)}` or `onClick={chooseFile(path)}` makes a button open the system's dialog. What is picked goes into the state as if it had been typed; cancelling changes nothing. It is the whole `onClick` of a `<button>`, not something a handler calls. A file dialog can offer one kind of file only:
+
+```tsx
+const dir = state('', { save: 'downloadDir' });
+
+<input value={dir} />
+<button onClick={chooseFolder(dir)}>{__('Browse...')}</button>
+<button onClick={chooseFile(torrent, { name: __('Torrent files'), extensions: ['torrent'] })}>{__('Open...')}</button>
+```
+
+In the preview a prompt stands in for the dialog, since a browser does not tell where a picked file is.
+
 ## Number fields
 
 `state(8999, { min: 1, max: 65535 })` is a whole number in a range, shown by an `<input value={…}>`. The number is taken when the field is left or on Enter; `invalid(port)` is on when it is left with anything but a number of the range, to show a message with `visible`. In a second window, `saveSettings()` with a wrong field saves nothing and keeps the window open. With `save`, the number is remembered under that name. Whole numbers from 0.
@@ -315,7 +355,7 @@ An `<item>` has a text and at most one of:
 
 Where forge adds its Language menu, it goes after the app's menus.
 
-`contextMenu={<menu>…</menu>}` on a `<view>`, `<group>`, `<text>`, `<button>`, `<checkbox>` or `<radio>` is the menu of a right click on it (or of the menu key while it has the focus). The innermost element with one wins. Its `<menu>` needs no title, has no shortcuts, and can come from a component: `contextMenu={<TorrentMenu />}`.
+`contextMenu={<menu>…</menu>}` on a `<view>`, `<group>`, `<text>`, `<button>`, `<checkbox>`, `<radio>` or `<table>` is the menu of a right click on it (or of the menu key while it has the focus). The innermost element with one wins. Its `<menu>` needs no title, has no shortcuts, and can come from a component: `contextMenu={<TorrentMenu />}`.
 
 ```tsx
 <view contextMenu={<menu><item checked={statusBar}>{__('Show &Status Bar')}</item></menu>}>…</view>

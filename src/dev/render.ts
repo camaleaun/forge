@@ -3,7 +3,7 @@ import { textOf } from '../ir/text.ts';
 import { plainText } from '../i18n/mnemonic.ts';
 import type { Ir, Node, Style, TextValue, MessageText } from '../ir/types.ts';
 import { iconSvg } from './icon-svg.ts';
-import { BUTTON_ICON_SIZE, ICON_SIZE, followSides, menuEntries } from '../gen/layout.ts';
+import { BUTTON_ICON_SIZE, ICON_SIZE, TABLE_HEIGHT, TABLE_WIDTH, followSides, menuEntries } from '../gen/layout.ts';
 import type { MenuEntry, MenuItem } from '../gen/layout.ts';
 import { CLIENT_SOURCE, forgeMarkText } from './i18n-client.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
@@ -186,6 +186,24 @@ function contextMenu(node: Node, page: Page): string {
   return ` data-contextmenu="${esc(node.id)}"`;
 }
 
+// The wrapper scrolls; the rows can be picked, one at a time.
+function renderTable(node: Node, attrs: string, style: string, page: Page): string {
+  const { group, picked, columns, rows } = node.table!;
+  const align = (i: number): string => (columns[i].align ? ` style="text-align:${columns[i].align}"` : '');
+  const cols = columns.map((column) => `<col style="width:${column.width}px">`).join('');
+  const titled = columns.some((column) => shown(column.title) !== '');
+  const head = titled ? `<thead><tr>${columns.map((column, i) => `<th${msgKey(column.title, page.texts)}${align(i)}>${esc(shown(column.title))}</th>`).join('')}</tr></thead>` : '';
+  const first = Math.max(0, rows.findIndex((row) => group !== undefined && row.value === picked));
+  const body = rows.map((row, r) => {
+    const value = group === undefined ? '' : ` data-pick="${esc(group)}" data-value="${esc(row.value!)}"`;
+    const selected = group !== undefined && row.value === picked;
+    const cells = row.cells.map((cell, i) => `<td${msgKey(cell, page.texts)}${align(i)}>${esc(shown(cell))}</td>`).join('');
+    return `<tr data-table-row="${esc(node.id)}"${value} aria-selected="${selected}" tabindex="${r === first ? 0 : -1}">${cells}</tr>`;
+  }).join('');
+  const width = columns.reduce((sum, column) => sum + column.width, 0);
+  return `<div${attrs} data-table${style}><table style="width:${width}px"><colgroup>${cols}</colgroup>${head}<tbody>${body}</tbody></table></div>`;
+}
+
 function renderNode(node: Node, page: Page, hiddenStep = false): string {
   const { ir, texts, languages } = page;
   // The preview downloads nothing, so what shows only after a failure stays hidden.
@@ -228,6 +246,8 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
       const options = languageOptions(languages, false);
       return `<select id="forge-lang"${node.classes.length ? ` class="${esc(node.classes.join(' '))}"` : ''}${style}>${options}</select>`;
     }
+    case 'table':
+      return renderTable(node, attrs, style, page);
     case 'progress': {
       // value/max like HTML; no value attribute = indeterminate. A language-download bar starts hidden and the script shows it.
       const { value, max = 1, source } = node.progress ?? {};
@@ -310,6 +330,15 @@ const ROW_CSS = `
 [data-row]:has(input:focus-visible){outline:2px solid #0a84ff;outline-offset:1px}
 [data-row]:has(input:disabled){opacity:.5}
 [data-row] [data-count]{margin-inline-start:auto;opacity:.65}`;
+// Its size does not come from its rows (see TABLE_HEIGHT). :where lets the app's own CSS win.
+const TABLE_CSS = `
+:where([data-table]){contain:size;contain-intrinsic-size:${TABLE_WIDTH}px ${TABLE_HEIGHT}px;min-width:0;min-height:0}
+[data-table]{overflow:auto;background:light-dark(#fff,#2b2b2b);font-size:13px}
+[data-table] table{table-layout:fixed;border-collapse:collapse}
+[data-table] th,[data-table] td{padding:2px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:start}
+[data-table] th{position:sticky;top:0;height:20px;font-weight:normal;background:light-dark(#f0f0f0,#202020)}
+[data-table] tr[aria-selected=true]{background:#0a64d8;color:#fff}
+div:has([data-table]),fieldset:has([data-table]){min-height:0;min-width:0}`;
 // A view that scrolls needs a window of a fixed height, and every box around it free to be smaller than its content.
 const SCROLL_CSS = `
 [data-scroll]{overflow:hidden auto;min-height:0}
@@ -639,6 +668,34 @@ function reload(){
   sync();
 }
 flagList.forEach(function(f){if(kept(f))on[f.id]=base[f.id]=stored(f);});
+// Tables: the selected row is a value of the table's choice, turned on in the flags that ask about it.
+function tables(){
+  each('[data-table-row]',function(row){
+    var rows=function(){return Array.prototype.slice.call(all('[data-table-row="'+row.getAttribute('data-table-row')+'"]'));};
+    function pick(chosen){
+      rows().forEach(function(other){
+        other.setAttribute('aria-selected',String(other===chosen));
+        other.setAttribute('tabindex',other===chosen?'0':'-1');
+      });
+      var group=chosen.getAttribute('data-pick');
+      if(group===null)return;
+      flagList.forEach(function(f){if(f.choice&&f.choice.group===group)on[f.id]=f.choice.value===chosen.getAttribute('data-value');});
+      sync();
+    }
+    row.addEventListener('click',function(){pick(row);});
+    // Before the menu of the table shows.
+    row.addEventListener('contextmenu',function(){pick(row);});
+    row.addEventListener('keydown',function(e){
+      var step=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;
+      if(!step&&e.key!==' '&&e.key!=='Enter')return;
+      e.preventDefault();
+      var list=rows();
+      var next=list[Math.max(0,Math.min(list.length-1,list.indexOf(row)+step))];
+      pick(next);
+      next.focus();
+    });
+  });
+}
 // Menus: one open at a time (with those around it), closed by an item, Escape or a click elsewhere.
 function closeMenus(keep){
   var closed=false;
@@ -703,6 +760,7 @@ function shortcut(e){
   found.click();
   return true;
 }
+tables();
 menus();
 boxes();
 numbers();
@@ -905,7 +963,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const texts: Texts = [];
   const bar = ir.root.children.find((child) => child.kind === 'menubar');
   const menus = bar ? menuEntries(bar) : [];
-  const scrolls = (node: Node): boolean => node.style.overflow === 'scroll' || node.children.some(scrolls);
+  const scrolls = (node: Node): boolean => node.style.overflow === 'scroll' || node.table !== undefined || node.children.some(scrolls);
   const fill = `${scrolls(ir.root) ? 'height' : 'min-height'}:${menus.length > 0 ? `calc(100vh - ${MENUBAR_HEIGHT}px)` : '100vh'}`;
   const page: Page = { ir, texts, languages, gradients: { next: 0 }, popups: [], fill };
   const top = menus.length > 0 ? `<nav id="${esc(bar!.id)}" data-menubar role="menubar">${menuList(menus, page, [])}</nav>` : '';
@@ -934,7 +992,7 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
   const has = (node: Node, test: (node: Node) => boolean): boolean => test(node) || node.children.some((child) => has(child, test));
-  const css = (scrolls(ir.root) ? SCROLL_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 ? MENU_CSS : '') + (ir.windows ? WINDOW_CSS : '');
+  const css = (has(ir.root, (node) => node.style.overflow === 'scroll') ? SCROLL_CSS : '') + (has(ir.root, (node) => node.table !== undefined) ? TABLE_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 ? MENU_CSS : '') + (ir.windows ? WINDOW_CSS : '');
   return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT, css);
 }
 

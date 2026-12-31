@@ -22,6 +22,7 @@ const PIECE_BODIES = {
   'context-menu': ['<text contextMenu={<menu><item>x</item></menu>}>t</text>', /App\.tsx:\d+:\d+: contextMenu=\{…\} is not available on \w+ yet/],
   'choose-path': ['<button onClick={chooseFolder(dir)}>b</button>', /App\.tsx:\d+:\d+: chooseFile\(\) and chooseFolder\(\) are not available on \w+ yet/],
   'saved-text': ['<input value={kept} />', /App\.tsx:\d+:\d+: state\(…, \{ save \}\) of a text is not available on \w+ yet/],
+  'table': ['<table><column width={1}>N</column></table>', /App\.tsx:\d+:\d+: <table> is not available on \w+ yet/],
 } as const;
 const MENUBAR = /App\.tsx:\d+:\d+: <menubar> is not available on \w+ yet/;
 

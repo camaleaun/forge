@@ -31,6 +31,7 @@ function textValuesOf(ir: Ir): TextValue[] {
     if (content && content.kind !== 'state') values.push(content);
     if (node.count && node.count.kind !== 'state') values.push(node.count);
     if (node.choose?.filter) values.push(node.choose.filter.name);
+    if (node.table) values.push(...node.table.columns.map((column) => column.title), ...node.table.rows.flatMap((row) => row.cells));
     node.children.forEach(visit);
   };
   visit(ir.root);
@@ -89,6 +90,7 @@ export function englishIr(ir: Ir): Ir {
     ...(n.content && n.content.kind !== 'state' ? { content: literal(n.content) } : {}),
     ...(n.count && n.count.kind !== 'state' ? { count: literal(n.count) } : {}),
     ...(n.choose?.filter ? { choose: { ...n.choose, filter: { ...n.choose.filter, name: literal(n.choose.filter.name) } } } : {}),
+    ...(n.table ? { table: { ...n.table, columns: n.table.columns.map((column) => ({ ...column, title: literal(column.title) })), rows: n.table.rows.map((row) => ({ ...row, cells: row.cells.map(literal) })) } } : {}),
     children: n.children.map(node),
   });
   return {

@@ -25,6 +25,8 @@ export function windowFlags(ir: Ir, root: Node): Ir['flags'] {
   };
   const nodes = nodesOf(root);
   for (const node of nodes) [node.checked, node.enabledBy, node.visibleBy, node.number].forEach(use);
+  // The selection of a table turns the flags of its choice on and off, wherever they are used from.
+  for (const node of nodes) if (node.table?.group !== undefined) flags.filter((flag) => flag.choice?.group === node.table!.group).forEach((flag) => use(flag.id));
   // A language chosen in a window that saves is put back when the window is left without saving. That is written
   // with what saving needs, so a window with no saved state of its own keeps the ones of the app.
   const saves = nodes.some((node) => ir.handlers.find((handler) => handler.id === node.on?.click)?.effects.some((effect) => effect.op === 'save'));

@@ -32,8 +32,19 @@ export type Shortcut = { ctrl?: true; alt?: true; shift?: true; key: string };
 // An <item> that macOS moves to the application menu.
 export type Role = 'about' | 'preferences' | 'quit';
 
+// A <table>: fixed columns and rows, all data. Cells are shown as written; __() translates one. With `group`, the
+// selected row is a value of that choice: `picked` is the one it starts with (no row may have it: nothing is selected).
+// Only the values the app asks about with is() are flags: picking a row turns on the flag of its value, if there is
+// one, and every other flag of the group off.
+export type Table = {
+  group?: string;
+  picked?: string;
+  columns: { title: TextValue; width: number; align?: 'center' | 'end' }[];
+  rows: { value?: string; cells: TextValue[] }[];
+};
+
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon' | 'menubar' | 'menu' | 'item' | 'separator';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon' | 'menubar' | 'menu' | 'item' | 'separator' | 'table';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -87,6 +98,7 @@ export type Node = {
   // flag is one value of a choice, picked rather than toggled.
   // An <input lines={4}>: a field of that many lines, where Enter starts a new one.
   lines?: number;
+  table?: Table;
   shortcut?: Shortcut;
   role?: Role;
   radio?: true;

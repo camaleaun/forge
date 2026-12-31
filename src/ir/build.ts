@@ -45,9 +45,9 @@ function parseShortcut(text: unknown): Shortcut | undefined {
 }
 
 // What a contextMenu can belong to.
-const HOSTS = ['view', 'group', 'text', 'button', 'checkbox', 'radio'];
+const HOSTS = ['view', 'group', 'text', 'button', 'checkbox', 'radio', 'table'];
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon', 'menubar', 'menu', 'item', 'separator'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon', 'menubar', 'menu', 'item', 'separator', 'table', 'column', 'row'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -202,6 +202,52 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     node.children.forEach((child) => enableInGroups(child, inside));
   };
 
+  // What a <table> holds: not nodes of their own, so that a long table is only data.
+  const tableOf = (vnode: VNode, loc: Loc): NonNullable<Node['table']> => {
+    const table: NonNullable<Node['table']> = { columns: [], rows: [] };
+    const group = vnode.props?.group;
+    if (group !== undefined && !(group instanceof Choice)) at(loc, "<table> group must be a choice, e.g. choice('none')");
+    else if (group instanceof Choice) {
+      if (group.save !== undefined) at(loc, 'the selection of a <table> is not stored: its choice has no save');
+      table.group = group.id;
+      table.picked = group.initial;
+    }
+    const inside = vnode.children.filter(isVNode);
+    if (inside.length < vnode.children.length || inside.some((child) => child.type !== 'column' && child.type !== 'row')) at(loc, '<table> can only contain <column> and <row> elements');
+    const where = (child: VNode): Loc => (child.props?.['forge:loc'] as Loc | undefined) ?? loc;
+    for (const column of inside.filter((child) => child.type === 'column')) {
+      const { width, align } = column.props ?? {};
+      if (typeof width !== 'number' || !(width > 0)) at(where(column), '<column> needs width={…}, in px');
+      if (align !== undefined && align !== 'start' && align !== 'center' && align !== 'end') at(where(column), '<column> align must be "start", "center" or "end"');
+      const only = column.children.length === 1 ? column.children[0] : undefined;
+      const title = only instanceof Message || only instanceof Raw ? toTextValue(only) : column.children.every((child) => typeof child === 'string' || typeof child === 'number') ? literalOrMessage(column.children.join('')) : undefined;
+      if (!title) at(where(column), 'the content of a <column> is the text of its header');
+      table.columns.push({ title: title ?? { kind: 'literal', value: '' }, width: width as number, ...(align === 'center' || align === 'end' ? { align } : {}) });
+    }
+    if (table.columns.length === 0) at(loc, '<table> needs at least one <column>');
+    const values = new Set<string>();
+    for (const row of inside.filter((child) => child.type === 'row')) {
+      const { value, cells } = row.props ?? {};
+      const made: NonNullable<Node['table']>['rows'][number] = { cells: [] };
+      if (typeof value === 'string' && /^[A-Za-z0-9_.-]+$/.test(value)) {
+        if (values.has(value)) at(where(row), `two <row> with the value "${value}"`);
+        values.add(value);
+        made.value = value;
+      } else if (value !== undefined || table.group !== undefined) at(where(row), '<row> needs value="…", letters, digits, "_", "-" and "."');
+      if (!Array.isArray(cells) || cells.length !== table.columns.length) at(where(row), `<row> needs cells={…}, one for each <column> (${table.columns.length})`);
+      else {
+        for (const cell of cells) {
+          if (typeof cell === 'string' || typeof cell === 'number') made.cells.push({ kind: 'literal', value: String(cell) });
+          else if (cell instanceof Message || cell instanceof Raw) made.cells.push(toTextValue(cell));
+          else at(where(row), 'a cell is a text or a number');
+        }
+      }
+      if (row.children.length > 0) at(where(row), '<row> has its cells in cells={…}');
+      table.rows.push(made);
+    }
+    return table;
+  };
+
   const toNode = (vnode: VNode, isRoot: boolean, parent?: Node['kind'], picking?: Choice): Node => {
     // <link href> is a button that looks like a link: it keeps everything a button does.
     const isLink = vnode.type === 'link';
@@ -225,6 +271,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       at(loc, `unknown element <${String(kind)}> (expected ${KINDS.join(' | ')})`);
       return node;
     }
+    if (String(kind) === 'column' || String(kind) === 'row') at(loc, `<${String(kind)}> is only supported in a <table>`);
     if (kind === 'window' && !isRoot) at(loc, '<window> can only be the root element');
     if (isLink) {
       const href = props.href;
@@ -313,7 +360,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       if (value === undefined) continue;
       if (name === 'checked' && kind !== 'checkbox' && kind !== 'item') at(loc, 'checked is only supported on <checkbox> and <item>');
       else if (name === 'enabled' && kind !== 'button' && kind !== 'checkbox' && kind !== 'radio' && kind !== 'input' && kind !== 'group' && kind !== 'item' && !picks) at(loc, 'enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>, on <select group> and on <item>');
-      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input> and <group>, and on <select group>');
+      else if (name === 'visible' && !['view', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'table'].includes(kind) && !picks) at(loc, 'visible is only supported on <view>, <text>, <button>, <checkbox>, <radio>, <input>, <group> and <table>, and on <select group>');
       else if (name === 'visible' && props.when !== undefined) at(loc, 'an element cannot have both visible and when');
       else if (!(value instanceof Flag)) at(loc, `${name} must be a state(true) or state(false)`);
       else if (name === 'visible') node.visibleBy = value.id;
@@ -388,6 +435,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       else if (vnode.children.length > 0) at(loc, '<select language> cannot have children: the options are the available languages');
       else if (!input.translateLiterals) at(loc, '<select language> needs an languages/ folder with at least one language file');
       else node.select = { language: true };
+    } else if (kind === 'table') {
+      node.table = tableOf(vnode, loc);
     } else if (kind === 'progress') {
       node.progress = progressOf(props, vnode.children.length > 0, loc);
     } else if (kind === 'text' || kind === 'button' || kind === 'checkbox' || kind === 'radio' || kind === 'option' || kind === 'item') {
@@ -551,8 +600,39 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     };
     collect(window);
   }
+  // The selection of a table is the only thing that changes its choice, and only its own window hears of it.
+  const windowRoots = [root, ...(setup ? [setup] : []), ...windows.map((other) => other.root)];
+  const nodesOf = (node: Node): Node[] => [node, ...node.children.flatMap(nodesOf)];
+  const tables = new Map<string, { window: Node; values: Set<string | undefined> }>();
+  for (const window of windowRoots) {
+    for (const node of nodesOf(window)) {
+      if (node.table?.group === undefined) continue;
+      if (tables.has(node.table.group)) at(node.loc, 'the choice of a <table> has no other control: this one has another <table>');
+      tables.set(node.table.group, { window, values: new Set(node.table.rows.map((row) => row.value)) });
+    }
+  }
+  const flagById = new Map(registeredFlags().map((flag) => [flag.id, flag]));
+  const partsOf = (flag: Flag): Flag[] => (!flag.derived ? [flag] : (flag.derived.op === 'not' ? [flag.derived.of] : flag.derived.of).flatMap(partsOf));
+  for (const window of windowRoots) {
+    for (const node of nodesOf(window)) {
+      const group = node.checked === undefined ? undefined : flagById.get(node.checked)!.choice?.group;
+      if (group !== undefined && tables.has(group)) at(node.loc, 'the choice of a <table> has no other control: ask about it with is()');
+      for (const id of [node.enabledBy, node.visibleBy]) {
+        if (id === undefined) continue;
+        if (partsOf(flagById.get(id)!).some((part) => part.choice && tables.has(part.choice.group) && tables.get(part.choice.group)!.window !== window)) {
+          at(node.loc, 'the selection of a <table> is only known in its own window');
+        }
+      }
+    }
+  }
+
   for (const made of registeredChoices()) {
     const values = [...made.values];
+    const table = tables.get(made.id);
+    if (table) {
+      for (const [value] of values) if (value !== made.initial && !table.values.has(value)) errors.push(`${file}: is(…, "${value}"): no <row> has that value`);
+      continue;
+    }
     if (values.length === 0) continue;
     const controls = listed.has(made.id) ? '<radio> or <option>' : '<radio>';
     for (const [value, flag] of values) if (!shown.has(flag.id) && value !== made.initial) errors.push(`${file}: is(…, "${value}"): no ${controls} has that value`);
