@@ -202,3 +202,16 @@ describe('given a long column that also holds what a table cannot', () => {
     assert.match(source, /at_window_0 = stack_column\(h, fonts, stack_window_0_0, 10, /);
   });
 });
+
+describe('given steps with many labels', () => {
+  // What is in a step is shown with it: the step's own condition guards the table as well.
+  it('when the windows target is generated, then each step writes its column as data', () => {
+    const ir = helloIr();
+    const step = (id: string) => node('step', id, { children: Array.from({ length: 10 }, (_, i) => node('text', `${id}${i}`, { content: { kind: 'literal', value: 'L' } })) });
+    ir.root.children = [node('steps', 'steps_1', { children: [step('one'), step('two')] })];
+    ir.states = [];
+    ir.handlers = [];
+    ir.commands = [];
+    assert.equal(generateWindowsUi(ir).match(/stack_column\(h, fonts, /g)?.length, 2);
+  });
+});

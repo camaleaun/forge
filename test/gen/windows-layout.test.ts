@@ -28,6 +28,7 @@ describe('given the layout written for a Windows window', { skip: !compiler && '
     ['a right-to-left window', { rtl: true, hidden: true, wrap: true, variants: true }],
     ['long columns of labels and buttons', { stacks: true }],
     ['long columns of a right-to-left window', { stacks: true, rtl: true }],
+    ['long columns shown only at times', { stacks: true, hidden: true, rtl: true }],
   ] as const) {
     it(`when ${name} are laid out, then every control is where the rules put it`, () => {
       const source = join(dir, `${name.replace(/\W/g, '-')}.cpp`);

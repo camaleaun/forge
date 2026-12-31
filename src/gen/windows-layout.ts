@@ -83,6 +83,9 @@ const isWrapLeaf = (widget: Widget): boolean => widget.node.kind === 'text' && w
 type Dims = { w: () => string; h: () => string };
 
 // One C++ scope: the statements so far, and what has been measured in it.
+// Shown whenever its box is: the condition of the box around it already guards it.
+const guarded = (widget: Widget): boolean => widget.flag === widget.parent?.flag;
+
 // Drops what nothing reads in its block: a measure, or where the children of a box start (the compiler warns about them).
 function pruned(lines: string[]): string[] {
   const depth = (line: string): number => line.length - line.trimStart().length;
@@ -521,9 +524,9 @@ export class Layout {
 
   // The entries of a row of labels and buttons in such a table, or nothing.
   private stackedRow(widget: Widget): string[] | undefined {
-    const { node, flag, painted } = widget;
+    const { node, painted } = widget;
     const kids = this.shown(widget);
-    const plain = node.kind === 'box' && node.role === undefined && node.horizontal && node.justify === 'start' && !node.grow && flag === undefined && painted === undefined
+    const plain = node.kind === 'box' && node.role === undefined && node.horizontal && node.justify === 'start' && !node.grow && guarded(widget) && painted === undefined
       && !node.variants?.length && node.width === undefined && node.height === undefined && kids.length > 0
       && node.padding.every((side) => side <= 0) && !node.paddingRtl?.some((side) => side > 0);
     if (!plain) return undefined;
@@ -535,8 +538,8 @@ export class Layout {
 
   // The entry of a label or a button in such a table, or nothing.
   private stacked(widget: Widget): string[] | undefined {
-    const { node, control, flag, painted } = widget;
-    const plain = (node.kind === 'text' || node.kind === 'button' && node.icon === undefined) && control !== undefined && flag === undefined && painted === undefined
+    const { node, control, painted } = widget;
+    const plain = (node.kind === 'text' || node.kind === 'button' && node.icon === undefined) && control !== undefined && guarded(widget) && painted === undefined
       && !node.variants?.length && !node.grow && node.padding.every((side) => side <= 0) && !node.paddingRtl?.some((side) => side > 0);
     const font = plain ? /^(?:fonts\[(\d+)\]|nullptr)$/.exec(this.context.font(widget)) : null;
     if (!font) return undefined;
