@@ -24,7 +24,7 @@ import { windowIr } from './window-ir.ts';
 import { systemIr } from './system-ir.ts';
 import { draftIr } from './draft-ir.ts';
 import { iconIr } from '../icon-ir.ts';
-import { navIr } from '../windows-nav-app.ts';
+import { navIr, prefsIr } from '../windows-nav-app.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
 const hasCmake = spawnSync('cmake', ['--version']).status === 0;
@@ -120,14 +120,15 @@ describe('given generated Windows apps', { skip }, () => {
   let system = '';
   let draft = '';
   let nav = '';
+  let prefs = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    const navigation = await navIr();
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system, draft, nav] = await Promise.all([
+    const [navigation, preferences] = [await navIr(), await prefsIr()];
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags, fields, windows, system, draft, nav, prefs] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -150,6 +151,7 @@ describe('given generated Windows apps', { skip }, () => {
       build('system', systemIr()),
       build('draft', draftIr(), { i18n: optionsFor({ appId: `${APP_ID}.draft`, menu: false, bundle: { tag: 'pt-BR', text: PT_PACK } }) }),
       build('nav', navigation),
+      build('prefs', preferences),
     ]);
   });
   after(() => {
@@ -349,8 +351,31 @@ describe('given generated Windows apps', { skip }, () => {
     assert.ok(chosen(dump, 'Second') && focused(dump, 'Second'), dump.join('\n'));
     await app.drive('title', 'Tabs', 'click', 'Cancel', 'wait', '200');
     dump = await app.drive('click', 'Tabs', 'title', 'Tabs', 'wait', '300', 'dump');
+    assert.ok(focused(dump, 'Second'), dump.join('\n'));  // the focus is back on it, and that alone chooses nothing
     assert.ok(chosen(dump, 'First') && !chosen(dump, 'Second'), dump.join('\n'));
     assert.ok(state(dump, 'First tab'), dump.join('\n'));
+    app.stop();
+  });
+
+  it('when a list of a window that keeps its changes is picked from, then Apply waits for it, Cancel drops it and Apply keeps it', async () => {
+    const app = open(prefs, { FORGE_APPEARANCE: 'light' });
+    const inside = (...commands: string[]) => app.drive('title', 'Preferences', ...commands);
+    const reopen = () => app.drive('click', 'Preferences', 'title', 'Preferences', 'wait', '200', 'dump');
+    await app.drive('wait', '200');
+    let dump = await reopen();
+    assert.equal(state(dump, 'Apply'), 'off', dump.join('\n'));
+    dump = await inside('select', '1', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'on', dump.join('\n'));
+    dump = await inside('select', '0', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'off', 'changed back');
+    await inside('select', '1', 'click', 'Cancel', 'wait', '200');
+    dump = await reopen();
+    assert.ok(state(dump, 'No proxy'), dump.join('\n'));
+    dump = await inside('select', '1', 'click', 'Apply', 'wait', '100', 'dump');
+    assert.equal(state(dump, 'Apply')?.split('+')[0], 'off', dump.join('\n'));
+    await inside('click', 'Cancel', 'wait', '200');
+    dump = await reopen();
+    assert.ok(state(dump, 'HTTP'), dump.join('\n'));
     app.stop();
   });
 

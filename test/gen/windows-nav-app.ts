@@ -1,6 +1,6 @@
 // Apps with rows, lists of a choice and states computed from others, built from their source like any app: each target
 // that lacks one of these pieces refuses them, so they are not in the IRs the targets share.
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,10 @@ export async function irOf(source: string, css = ''): Promise<Ir> {
     writeFileSync(join(dir, 'gear.svg'), GEAR);
     writeFileSync(join(dir, 'App.tsx'), `import './App.css';\n${source}`);
     writeFileSync(join(dir, 'App.css'), css);
+    if (source.includes('<select language')) {
+      mkdirSync(join(dir, 'languages'));
+      writeFileSync(join(dir, 'languages', 'pt-BR.lang'), '');
+    }
     const { ir, errors } = await buildProjectIr(dir);
     if (errors.length > 0) throw new Error(errors.join('\n'));
     return ir!;
@@ -64,4 +68,24 @@ export default function App() {
 }
 `, `window { width: 320px; height: 420px; padding: 12px; gap: 8px; }
 .side { gap: 2px; background: field; padding: 4px; }
+`);
+
+// A second window that keeps what is picked in its list until it is saved, as preferences do. `save`: how the choice
+// is declared; `more`: what else the window has.
+export const prefsIr = (save = ", { save: 'prefsProxy' }", more = ''): Promise<Ir> => irOf(`const proxy = choice('none'${save});
+const kept = state(false, { save: 'prefsKept' });
+function Prefs() {
+  return (
+    <window title="Preferences">
+      ${more}
+      <select group={proxy}><option value="none">No proxy</option><option value="http">HTTP</option></select>
+      <button enabled={unsaved()} onClick={() => saveSettings()}>Apply</button>
+      <button cancel onClick={() => closeWindow()}>Cancel</button>
+    </window>
+  );
+}
+export const windows = { prefs: Prefs };
+export default function App() {
+  return (<window title="Main"><button onClick={() => openWindow('prefs')}>Preferences</button></window>);
+}
 `);

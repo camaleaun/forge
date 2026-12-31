@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generateProject, RUNTIME_DIR } from '../../src/gen/index.ts';
 import type { I18nGenOptions } from '../../src/gen/i18n-options.ts';
-import { irOf, navIr } from './windows-nav-app.ts';
+import { irOf, navIr, prefsIr } from './windows-nav-app.ts';
 import { helloI18nOptions } from './helpers.ts';
 
 const kit = readFileSync(`${RUNTIME_DIR}win_kit.hpp`, 'utf8');
@@ -56,6 +56,15 @@ describe('given a list of a choice', () => {
     assert.match(refresh, /render\(/);
     assert.match(refresh, /set_choices\(h\[0\], shown, 2, 0\);\n +show_option\(h\[0\], g_flags, of_select_1, 2\);/);
     assert.doesNotMatch(translated, /add_options|values_select|choose_select/);
+  });
+});
+
+describe('given a list in a window that keeps its changes', () => {
+  it('when the choice is saved, then picking another value waits for saving', async () => {
+    const code = generateProject(await prefsIr(), 'windows').get('ui_window_prefs.cpp') as string;
+    assert.match(code, /bool differs\(\) \{\n  return [^\n]*g_base/);
+    assert.match(code, /CBN_SELCHANGE/);
+    assert.match(code, /show_option\(h\[0\], g_flags, of_select_/);
   });
 });
 
