@@ -273,7 +273,6 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const stepped = steps.length > 0;
   const second = of?.name;
   const shared = of !== undefined && ir.flags?.some((flag) => flag.save !== undefined) === true;
-  const flagged = usesFlags(controls, app.widgets);
   const toggles = controls.filter(isToggle);
   const showing = shows(ir.root);
   const frames = controls.filter((widget) => widget.node.kind === 'frame');
@@ -384,6 +383,8 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   const defaulted = buttons.find((widget) => widget.node.primary);
   // A language applies at once; in a window that keeps its changes, closing without saving puts the old one back.
   const drafting = second !== undefined && translated && selects.length > 0 && ir.handlers.some((handler) => handler.effects.some((effect) => effect.op === 'save')) && ir.flags?.some((flag) => flag.save !== undefined) === true;
+  // What draws the language back is told what follows it, even in a window with nothing else that is on or off.
+  const flagged = drafting || usesFlags(controls, app.widgets);
   const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, held: second !== undefined, drafting, shared, idOf }) : undefined;
   if (states) {
     globals.push(states.globals);
