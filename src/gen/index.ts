@@ -21,6 +21,7 @@ import { generateCliRouter } from './cli-router.ts';
 import { generateCmake } from './cmake.ts';
 import { generateCmakeLinux } from './cmake-linux.ts';
 import { generateCmakeWindows } from './cmake-windows.ts';
+import { compressFiles } from './windows-compress.ts';
 import { generateDmgSetupScript } from './dmg.ts';
 import { generateIconsHeader } from './icons-cpp.ts';
 import { hasRtlPack } from './i18n-options.ts';
@@ -190,6 +191,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
     ['app.manifest', generateManifest(appId)],
     ['msi-patch.xml', MSI_PATCH],
   ]);
+  for (const [name, content] of compressFiles(ir.app.compress, files.get('app.rc') as string)) files.set(name, content);
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.app.install !== false) files.set('setup.cpp', generateSetupInfo(ir, appId, i18n));
   // The app's own screens are one more window, without the Language menu.

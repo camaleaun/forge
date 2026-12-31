@@ -13,6 +13,14 @@ namespace forge::win {
 inline void own_command(wchar_t (&out)[MAX_PATH + 8], const wchar_t* rest) {
   wchar_t program[MAX_PATH] = L"";
   GetModuleFileNameW(nullptr, program, MAX_PATH);
+#ifdef FORGE_COMPRESS
+  // Run from the compressed download, the program is a copy that goes away: what is written names the download.
+  wchar_t packed[2 * MAX_PATH] = L"";
+  if (GetEnvironmentVariableW(L"FORGE_PACKED", packed, 2 * MAX_PATH) < 2 * MAX_PATH) {
+    const int length = lstrlenW(program);
+    if (CompareStringOrdinal(packed, length, program, length, TRUE) == CSTR_EQUAL && packed[length] == L'|') lstrcpynW(program, packed + length + 1, MAX_PATH);
+  }
+#endif
   wsprintfW(out, L"\"%s\"%s", program, rest);
 }
 
