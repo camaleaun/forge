@@ -29,8 +29,8 @@ struct Row {
 };
 
 // Something the program gives has changed: the screens read all of it again, soon and only once however often this is
-// called. From any thread, but not while holding a lock that the functions of forge_program take. A program needs it only for what
-// changes by itself: after an action or a selection forge reads again anyway.
+// called. From any thread, but not while holding a lock that the functions of forge_program take. A program needs it only
+// for what changes by itself: after an action or a selection forge reads again anyway.
 void changed();
 
 }  // namespace forge

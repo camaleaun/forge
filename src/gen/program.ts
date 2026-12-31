@@ -9,11 +9,15 @@
 //                     position and the keyboard focus stay. reset_tables() is not for these tables.
 //   'program-values'  programFlagLines() are the first lines of sync_flags(), before the derived states. For each of
 //                     programTexts() the hook does what set_state(StateId, …) does with program_text(id); that pointer
-//                     is good until the next refresh, which runs the hook of every window. The hook ends with sync_flags().
-//   'when'            the Surface of the window overrides is_on(FlagId id) with isOnBody().
+//                     is good until the hook runs again. With language packs set_state() draws the whole window: better
+//                     to keep all the texts and draw once. The hook ends with sync_flags(). A window can have g_flags
+//                     and sync_flags() only because of these, without a control that uses a flag.
+//   'when'            the Surface of the window overrides is_on(FlagId id) with isOnBody(), which reads g_flags: a window
+//                     can need them for this alone. On Windows is_on is the member right after set_state.
 //
 // The hook is a function of the window, given to forge::add_hook() once the window is built and before it shows, which
-// runs it at once. call() needs nothing from a generator. `ir` is always the one the window is generated from.
+// runs it at once; Listing::select() runs it too, before it returns. call() needs nothing from a generator. `ir` is always
+// the one the window is generated from.
 import type { Ir, Node, TextValue, Words } from '../ir/types.ts';
 import { cppString } from './escape.ts';
 import { messageIndex } from './text-cpp.ts';
@@ -117,12 +121,13 @@ export function generateProgramCpp(ir: Ir, i18n: boolean, native: boolean): stri
   });
   const flags = programFlags(ir);
   const texts = programStates(ir);
+  const readRows = tablesOf(ir).map((node) => `  forge_app::${listing(node)}.refresh(what);\n`).join('');
   const reads = [
-    ...tablesOf(ir).map((node) => `  forge_app::${listing(node)}.refresh(anew);\n`),
+    ...(texts.length > 0 ? ['  g_now = !g_now;\n'] : []),
     ...flags.map((flag, i) => `  g_on[${i}] = forge_program::${flag.program}();\n`),
     ...texts.map((state, i) => {
       add(place, state.program!.texts);
-      return `  g_said[${i}] = say(${place++}, forge_program::${state.program!.name}());\n`;
+      return `  g_said[g_now][${i}] = say(${place++}, forge_program::${state.program!.name}());\n`;
     }),
   ].join('');
   const table = words.length === 0 ? '' : `struct Word {
@@ -135,7 +140,7 @@ const Word WORDS[] = {
 ${words.map((entry) => `    ${entry},`).join('\n')}
 };
 `;
-  const kept = `${flags.length > 0 ? `bool g_on[${flags.length}];\n` : ''}${texts.length > 0 ? `std::string g_said[${texts.length}];\n` : ''}`;
+  const kept = `${flags.length > 0 ? `bool g_on[${flags.length}];\n` : ''}${texts.length > 0 ? `// The texts of the last two times: a window shows the ones of before until its hook has run.\nstd::string g_said[2][${texts.length}];\nbool g_now = false;\n` : ''}`;
   const found = i18n
     ? 'word.message < 0 ? word.text : forge_app::render(forge_app::Text::msg(word.message, 0, value.args))'
     : 'word.pattern ? fill(word.text, value.args) : word.text';
@@ -154,10 +159,13 @@ std::string forge::say(int place, const Value& value) {
 ${words.length > 0 ? lookUp : '  (void)place;\n'}  return value.text;
 }
 
-void forge::read_program(bool anew) {
-  (void)anew;
+void forge::read_rows(Read what) {
+  (void)what;
+${readRows}}
+
+void forge::read_values() {
 ${reads}}
-${flags.length > 0 ? `\nbool forge_app::program_flag(FlagId id) {\n  switch (id) {\n${cases(flags.map((flag) => flag.id), 'FlagId', 'g_on[#]')}    default: return false;\n  }\n}\n` : ''}${texts.length > 0 ? `\nconst char* forge_app::program_text(StateId id) {\n  switch (id) {\n${cases(texts.map((state) => state.id), 'StateId', 'g_said[#].c_str()')}    default: return "";\n  }\n}\n` : ''}${native ? '' : `\n// This version of the app has no C++ files of its own.\n${functions(ir).map(({ head, empty }) => `${head.replace(/(\w+\()/, 'forge_program::$1')} ${empty}\n`).join('')}`}`;
+${flags.length > 0 ? `\nbool forge_app::program_flag(FlagId id) {\n  switch (id) {\n${cases(flags.map((flag) => flag.id), 'FlagId', 'g_on[#]')}    default: return false;\n  }\n}\n` : ''}${texts.length > 0 ? `\nconst char* forge_app::program_text(StateId id) {\n  switch (id) {\n${cases(texts.map((state) => state.id), 'StateId', 'g_said[g_now][#].c_str()')}    default: return "";\n  }\n}\n` : ''}${native ? '' : `\n// This version of the app has no C++ files of its own.\n${functions(ir).map(({ head, empty }) => `${head.replace(/(\w+\()/, 'forge_program::$1')} ${empty}\n`).join('')}`}`;
 }
 
 function word(ir: Ir, value: TextValue, i18n: boolean): string {

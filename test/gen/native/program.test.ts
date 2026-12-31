@@ -34,7 +34,7 @@ void pickTorrent(const std::string& id) { g_picked = id; }
 std::vector<forge::Row> files() { return {{"one", {"paused"}}, {"short", {}}}; }
 bool canStart() { return g_start && g_picked == "b"; }
 forge::Value seeds() { return {"known", {std::to_string(g_rows.size()), "796"}}; }
-forge::Value total() { return g_picked; }
+forge::Value total() { return "the one that is selected now is: " + g_picked; }
 void start() { g_rows[0].cells[1] = "done"; }
 void remove() {}
 }
@@ -48,11 +48,17 @@ static int turn() { const int posted = g_posted; g_posted = 0; if (posted) g_run
 static const char* const NAMES[] = {"none", "cells", "rows"};
 static forge::Listing& list = forge_app::rows_list;
 static int g_hooks = 0;
+// What a window still shows until its hook has run: a redraw of all of it, for one text, reads the others.
+static const char* g_shown = nullptr;
+static std::string g_copy;
 static void hook() {
   ++g_hooks;
+  if (g_shown && g_copy != g_shown) std::puts("the text of before is gone");
+  g_shown = forge_app::program_text(forge_app::StateId::s1);
+  g_copy = g_shown;
   std::printf("%s:", NAMES[static_cast<int>(list.change)]);
   for (int row = 0; row < list.size(); ++row) std::printf(" [%s|%s|%s]", list.cell(row, 0).c_str(), list.cell(row, 1).c_str(), list.cell(row, 2).c_str());
-  std::printf(" picked %d start %d seeds %s total %s\\n", list.picked_row(), forge_app::program_flag(forge_app::FlagId::f0), forge_app::program_text(forge_app::StateId::s0), forge_app::program_text(forge_app::StateId::s1));
+  std::printf(" picked %d start %d seeds %s total %s\\n", list.picked_row(), forge_app::program_flag(forge_app::FlagId::f0), forge_app::program_text(forge_app::StateId::s0), forge_app::program_text(forge_app::StateId::s1) + 33);
 }
 static void other() { ++g_hooks; }
 
@@ -67,6 +73,7 @@ int main() {
   forge::add_hook(other);
   std::puts("pick");
   list.select(1);
+  std::puts("at once");
   list.select(1);
   std::printf("told %s, posted %d\\n", g_picked.c_str(), turn());
   std::puts("busy");
@@ -123,6 +130,9 @@ describe('given the common C++ of an app fed by its program', { skip: skipNoCxx 
       // Another window: what it read is new for the ones that are there too.
       'rows: [Alpha|Paused|8m 40s] [paused|odd|] picked -1 start 0 seeds 2 of 796 &known total never',
       'pick',
+      // The menu of a right click opens in the same event: what follows the selection cannot wait for the main loop.
+      'none: [Alpha|Paused|8m 40s] [paused|odd|] picked 1 start 1 seeds 2 of 796 &known total b',
+      'at once',
       'none: [Alpha|Paused|8m 40s] [paused|odd|] picked 1 start 1 seeds 2 of 796 &known total b',
       'told b, posted 1',
       'busy',

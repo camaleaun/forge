@@ -561,7 +561,7 @@ void start() { /* … */ }
 }  // namespace forge_program
 ```
 
-- **The words stay in the screens.** The program gives a state (`"paused"`), and `texts` has its text, which can be translated. A value can carry the arguments of its text: `{"left", {"8", "40"}}`. A value that is not in `texts` is shown as it is. These texts have no plural yet.
+- **The words stay in the screens.** The program gives a state (`"paused"`), and `texts` has its text, which can be translated. A value can carry the arguments of its text: `{"left", {"8", "40"}}`. A value that is not in `texts` is shown as it is, and `texts: { '': '0' }` says something for an empty one. These texts have no plural yet.
 - **Rows.** Each one has an `id` that is unique and never shown. One row can be selected, and the selection follows the `id` when rows move. When that row goes away nothing is selected, and `onPick` hears of it with an empty id. `onPick` is optional. A table with `rows` has no `group`, and each `programRows` is shown by one table.
 - **When it is read.** forge calls these functions on the main thread: before a window shows, and after each `call()`, each selection and each `forge::changed()`. The program calls `forge::changed()` when something changes by itself. It works from any thread, and many calls make one refresh. Do not call it while holding a lock that these functions take.
 - **A name that is missing in the C++ does not link.** An app or a version without any `.cpp` file gets an empty program: no rows, everything off, actions that do nothing.
@@ -579,7 +579,7 @@ const ask = state(true, { save: 'askBeforeRemoving' });
 <button onClick={when(ask, () => openWindow('confirm'), call('remove'))}>{__('Remove')}</button>
 ```
 
-`call()` and `when()` are also steps of a handler, done in order. To ask about what was selected when a window opened, tell the program first:
+`call()` and `when()` are also steps of a handler, done in order; a `when(programFlag(…))` after a `call()` still sees the value from before it. To ask about what was selected when a window opened, tell the program first:
 
 ```tsx
 const askRemove = () => { call('askRemove'); openWindow('confirm'); };

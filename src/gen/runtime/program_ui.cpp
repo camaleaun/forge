@@ -10,13 +10,14 @@ std::atomic<bool> g_started{false};
 std::atomic<bool> g_waiting{false};
 std::vector<void (*)()> g_hooks;
 
-void refresh(bool anew) {
-  g_waiting = false;  // before reading: a change from now on is for the next time
-  forge::read_program(anew);
+void refresh(forge::Read rows) {
+  if (rows != forge::Read::Nothing) g_waiting = false;  // before reading: a change from now on is for the next time
+  forge::read_rows(rows);
+  forge::read_values();
   for (std::size_t i = 0; i < g_hooks.size(); ++i) g_hooks[i]();
 }
 
-void run() { refresh(false); }
+void run() { refresh(forge::Read::Changes); }
 
 }  // namespace
 
@@ -34,7 +35,7 @@ void forge::add_hook(void (*hook)()) {
 #endif
   }
   if (std::find(g_hooks.begin(), g_hooks.end(), hook) == g_hooks.end()) g_hooks.push_back(hook);
-  refresh(true);
+  ::refresh(Read::All);
 }
 
 int forge::Listing::picked_row() const {
@@ -49,10 +50,13 @@ void forge::Listing::select(int row) {
   if (id == picked) return;
   picked = id;
   if (pick) pick(id);
+  ::refresh(Read::Nothing);
   changed();
 }
 
-void forge::Listing::refresh(bool anew) {
+void forge::Listing::refresh(Read what) {
+  change = Change::None;
+  if (what == Read::Nothing) return;
   const std::vector<Row> rows = read();
   std::vector<std::string> new_ids, new_cells;
   new_ids.reserve(rows.size());
@@ -64,7 +68,8 @@ void forge::Listing::refresh(bool anew) {
       new_cells.push_back(at < row.cells.size() ? say(place + i, row.cells[at]) : std::string());
     }
   }
-  change = anew || new_ids != ids ? Change::Rows : new_cells != cells ? Change::Cells : Change::None;
+  if (what == Read::All || new_ids != ids) change = Change::Rows;
+  else if (new_cells != cells) change = Change::Cells;
   ids.swap(new_ids);
   cells.swap(new_cells);
   if (picked.empty() || picked_row() >= 0) return;

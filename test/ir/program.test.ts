@@ -74,6 +74,11 @@ describe('given an app fed by its program', () => {
     ]);
   });
 
+  it('when nothing is given, then a text can say something for that too', async () => {
+    const ir = await app(`const n = programText('n', { texts: { '': '0' } });\nexport default function App() { return (<window title="M"><text>{n}</text></window>); }\n`);
+    assert.deepEqual(ir.states[0].initial, literal('0'));
+  });
+
   it('when an action is used twice, then it is one handler', async () => {
     const ir = await app(APP);
     const clicks = nodesOf(ir.root).filter((node) => node.on).map((node) => node.on!.click);

@@ -1,8 +1,8 @@
 // Between the program of an app and its windows; forge_app.hpp includes it, and the app's own C++ does not need it.
 // On the main thread, except changed().
 //
-// A refresh first reads everything the program gives (read_program), then runs the hook of each window built so far.
-// The hook brings its window up to date from what was read, and never calls the program itself.
+// A refresh first reads everything the program gives, then runs the hook of each window built so far. The hook brings its
+// window up to date from what was read, and never calls the program itself.
 #pragma once
 #include <string>
 #include <vector>
@@ -12,6 +12,7 @@
 namespace forge {
 
 enum class Change { None, Cells, Rows };  // Rows: other rows, or in another order
+enum class Read { Nothing, Changes, All };  // All: every row counts as another one
 
 // What one <table rows={…}> shows: forge_app::rows_<id of the table>. The texts are ready, in the language in use.
 struct Listing {
@@ -29,14 +30,18 @@ struct Listing {
   int size() const { return static_cast<int>(ids.size()); }
   const std::string& cell(int row, int column) const { return cells[static_cast<std::size_t>(row * columns + column)]; }
   int picked_row() const;  // where it is now, or -1: after Change::Rows the window selects this one
-  void select(int row);    // the person selected this row; -1 for none
-  void refresh(bool anew);
+  // The person selected this row; -1 for none. The hooks run before it returns, with Change::None: what is enabled is
+  // right for a menu that opens in the same event, and no table changes inside its own notification. Rows that depend
+  // on the selection follow from the main loop.
+  void select(int row);
+  void refresh(Read what);
 };
 
 // The words for a value in that place of the screens (generated, in program.cpp).
 std::string say(int place, const Value& value);
-// Reads the rows, the flags and the texts (generated). `anew`: every row counts as another one.
-void read_program(bool anew);
+// Read what the program gives (generated).
+void read_rows(Read what);
+void read_values();
 
 // Called by each window once it is built, before it shows; it runs the hooks at once, with Change::Rows everywhere. In
 // an app with language packs, only after set_refresh_hook(). A hook given again is not added again.
