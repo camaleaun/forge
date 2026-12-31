@@ -1269,6 +1269,12 @@ export function generateLinuxUi(ir: Ir, appId: string, i18n?: I18nGenOptions, sc
       ...(steps ? [] : [`gtk_widget_set_size_request(window, ${width}, ${height} + bar_height);`]),
     );
   }
+  if (layout.tray) {
+    const model = emitter.menus.tray(layout.tray.entries);
+    const { closeToTray } = layout.tray;
+    const keeps = closeToTray === undefined ? 'nullptr' : closeToTray === true ? '[] { return true; }' : `[] { return g_flags[${flagIndex(ir, closeToTray)}]; }`;
+    emitter.late.push(`forge_tray::add(app, window, ${model}, ${cppString(appId)}, ${cppString(ir.app.displayName ?? ir.app.name)}, kTrayPixels, kTraySize, ${keeps});`);
+  }
   const cases = emitter.handlers
     .map((handler, tag) => (handler === undefined ? '' : `    case ${tag}:\n      action_${handler}(g_surface);\n      break;\n`))
     .join('');
@@ -1355,10 +1361,16 @@ ${initialStates}` : ''}  GtkApplication* app = gtk_application_new(${cppString(a
   const flagged = withAreas(withFields(ir.flags || texts.size > 0 ? withFlags(framed, ir, appId, translated) : framed, ir, translated), ir, translated);
   const stored = withChoosers(withTexts(flagged, ir, translated), ir, translated);
   const menued = withMenus(withTables(stored, translated), ir, layout.menubar?.length ?? 0);
-  const source = screens ? asSetupScreens(menued, ir, 'linux', appId, translated) : menued;
+  const trayed = layout.tray ? withTray(menued) : menued;
+  const source = screens ? asSetupScreens(trayed, ir, 'linux', appId, translated) : trayed;
   const windowed = endingWithMain(withWindowMembers(source, ir, 'linux'), ir, 'linux');
   return ir.icons ? windowed.replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_icons.hpp"\n#include "icon_linux.hpp"\n') : windowed;
 }
+
+// <tray>: the runtime, the icon's pixels, and one window however often the app is opened.
+const withTray = (source: string): string => source
+  .replace('#include "forge_app.hpp"\n', '#include "forge_app.hpp"\n#include "forge_tray_icon.hpp"\n#include "tray_linux.hpp"\n')
+  .replace('void activate(GtkApplication* app, gpointer) {\n', 'void activate(GtkApplication* app, gpointer) {\n  if (forge_tray::g_tray.window) {\n    forge_tray::show_window();\n    return;\n  }\n');
 
 // What @media measures is the size of the window's content (not the screen): the root widget's allocation.
 const WINDOW_RESIZE = `

@@ -56,6 +56,14 @@ export class Menus {
     for (const menu of menus) this.submenu('bar', menu, 'bar');
   }
 
+  // <tray>: a menu of its own, whose actions the tray runtime shows over D-Bus. Returns the model.
+  tray(entries: MenuEntry[]): string {
+    const model = `menu_${++this.count}`;
+    this.host.emit('', `GMenu* ${model} = g_menu_new();`);
+    this.fill(model, entries, 'tray');
+    return model;
+  }
+
   context(widget: string, entries: MenuEntry[]): void {
     const model = `menu_${++this.count}`;
     this.host.emit(`GMenu* ${model} = g_menu_new();`);
@@ -63,7 +71,7 @@ export class Menus {
     this.host.emit(`add_context_menu(window, ${widget}, ${model});`);
   }
 
-  private submenu(into: string, menu: Menu, prefix: 'bar' | 'menu'): void {
+  private submenu(into: string, menu: Menu, prefix: 'bar' | 'menu' | 'tray'): void {
     const model = `menu_${++this.count}`;
     this.host.emit(`GMenu* ${model} = g_menu_new();`);
     this.fill(model, menu.items, prefix);
@@ -78,7 +86,7 @@ export class Menus {
   }
 
   // GTK draws a line between the sections of a menu: a separator ends one.
-  private fill(model: string, entries: MenuEntry[], prefix: 'bar' | 'menu'): void {
+  private fill(model: string, entries: MenuEntry[], prefix: 'bar' | 'menu' | 'tray'): void {
     const separated = entries.some((entry) => entry.kind === 'separator');
     let part = model;
     const section = (): void => {
@@ -93,18 +101,21 @@ export class Menus {
     }
   }
 
-  private item(into: string, item: MenuItem, prefix: 'bar' | 'menu'): void {
+  private item(into: string, item: MenuItem, prefix: 'bar' | 'menu' | 'tray'): void {
     const n = ++this.count;
     const name = `${prefix}-${n}`;
     const action = `action_${n}`;
     const marked = item.checked !== undefined;
     // A round mark is an action with the value it stands for: GTK draws one whose target is its state.
     const create = `menu_action(window, "${name}", ${item.radio ? 'G_VARIANT_TYPE_BOOLEAN' : 'nullptr'}, ${marked})`;
-    const used = marked || item.handler !== undefined || item.enabledBy !== undefined;
+    const shows = item.role === 'show';
+    const used = marked || shows || item.handler !== undefined || item.enabledBy !== undefined;
     this.host.emit(used ? `GSimpleAction* ${action} = ${create};` : `${create};`);
     if (marked) {
       const flag = this.host.flag(item.checked!);
       this.host.emit(`g_marks.push_back({${action}, ${flag}});`, `g_signal_connect(${action}, "activate", G_CALLBACK(on_mark), GINT_TO_POINTER(${flag}));`);
+    } else if (shows) {
+      this.host.emit(`g_signal_connect(${action}, "activate", G_CALLBACK(forge_tray::on_show), nullptr);`);
     } else if (item.handler !== undefined) {
       this.host.emit(`g_signal_connect(${action}, "activate", G_CALLBACK(on_item), GINT_TO_POINTER(${this.host.handler(item.handler)}));`);
     }
@@ -285,7 +296,7 @@ function sharingBar(source: string, menus: number): string {
 // The helpers of the menus a window has. `menus` counts those of its menu bar.
 export function withMenus(source: string, ir: Ir, menus: number): string {
   const has = (call: string): boolean => source.includes(call);
-  if (menus === 0 && !has('add_context_menu(window, ')) return source;
+  if (menus === 0 && !has('add_context_menu(window, ') && !has('forge_tray::add(')) return source;
   const helpers = [
     has('menu_part(') && PART,
     ACTION,

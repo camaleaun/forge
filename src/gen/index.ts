@@ -24,6 +24,7 @@ import { generateCmakeWindows } from './cmake-windows.ts';
 import { compressFiles } from './windows-compress.ts';
 import { generateDmgSetupScript } from './dmg.ts';
 import { generateIconsHeader } from './icons-cpp.ts';
+import { generateTrayIcon } from './tray-icon.ts';
 import { hasRtlPack } from './i18n-options.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { englishIr } from '../ir/text.ts';
@@ -151,6 +152,10 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
     [`${appId}.metainfo.xml`, generateMetainfo(ir, appId, meta)],
     ['snap/snapcraft.yaml', generateSnapcraft(ir, appId, meta, i18n)],
   ]);
+  if (hasTray(ir)) {
+    files.set('tray_linux.hpp', readFileSync(join(RUNTIME_DIR, 'tray_linux.hpp'), 'utf8'));
+    files.set('forge_tray_icon.hpp', generateTrayIcon(ir.app.icon ? iconSvg : undefined));
+  }
   if (ir.app.opens) files.set('opens.hpp', opensHeader(ir));
   if (ir.setup) files.set('ui_setup.cpp', generateLinuxUi(screensOf(ir), appId, i18n && { ...i18n, menu: false }, true));
   for (const { name, root } of ir.windows ?? []) {
@@ -170,6 +175,8 @@ function generateLinuxProject(ir: Ir, i18n: I18nGenOptions | undefined, http: bo
   }
   return files;
 }
+
+const hasTray = (ir: Ir): boolean => ir.root.children.some((child) => child.kind === 'tray');
 
 const windowOf = (ir: Ir, root: Ir['root']): Ir => ({ ...ir, root, setup: undefined, windows: undefined, flags: windowFlags(ir, root) });
 
