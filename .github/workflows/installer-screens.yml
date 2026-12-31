@@ -145,8 +145,37 @@ jobs:
           Measure-App $PWD "$PWD\test\fixtures\hello-app" hello-branch
           Measure-App $PWD "$PWD\test\fixtures\installer-app" installer
           Copy-Item -Recurse "$PWD\test\fixtures\installer-app" "$env:RUNNER_TEMP\plain-app"
-          $app = Get-Content -Raw "$env:RUNNER_TEMP\plain-app\App.tsx"
-          # The same first screen with nothing that drives the installation.
-          $app = $app -replace "(?s)\s*<step id=`"update`".*?(?=\s*</steps>)", "" -replace "state\(([^,()]*), \{ install: '\w+' \}\)", "state(`$1)" -replace "onClick=\{install\}", "onClick={finish}" -replace " shield", "" -replace "installStatus\(\)", "choice('ready')" -replace "<text visible=\{is\([^\n]*installError\(\)\}</text>", "" -replace "import \{ state, ", "import { choice, state, "
+          $app = @'
+          import { state, finish, quit, openWithoutInstalling, chooseFolder } from 'forge';
+          import './App.css';
+          const folder = state('');
+          const startMenu = state(true);
+          const desktop = state(false);
+          const quickLaunch = state(false);
+          const firewall = state(true);
+          const autostart = state(true, { save: 'startWithSystem', autostart: true });
+          const isDefault = state(true, { save: 'isDefault', associate: true });
+          function Setup() {
+            return (<window title="Setup"><steps>
+              <step id="welcome" width={420} height={420}>
+                <input value={folder} />
+                <button onClick={chooseFolder(folder)}>Browse</button>
+                <checkbox checked={startMenu}>Start menu</checkbox>
+                <checkbox checked={desktop}>Desktop</checkbox>
+                <checkbox checked={quickLaunch}>Quick Launch</checkbox>
+                <checkbox checked={firewall}>Firewall</checkbox>
+                <checkbox checked={autostart}>Start with the system</checkbox>
+                <checkbox checked={isDefault}>Default app</checkbox>
+                <button primary onClick={finish}>Finish</button>
+                <button onClick={openWithoutInstalling}>Just open</button>
+                <button cancel onClick={quit}>Close</button>
+              </step>
+            </steps></window>);
+          }
+          export const setup = Setup;
+          export default function App() {
+            return (<window title="Hello, forge"><text>Hello</text></window>);
+          }
+          '@
           Set-Content "$env:RUNNER_TEMP\plain-app\App.tsx" $app
           Measure-App $PWD "$env:RUNNER_TEMP\plain-app" plain-screens
