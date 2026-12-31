@@ -75,7 +75,7 @@ function menuEntry(node: Node): MenuEntry {
 // What a <menubar> or a <menu> holds.
 export const menuEntries = (node: Node): MenuEntry[] => tidy(node.children.map(menuEntry));
 
-const isMenu = (node: Node): boolean => node.kind === 'menubar' || node.kind === 'menu';
+const isMenu = (node: Node): boolean => node.kind === 'menubar' || node.kind === 'menu' || node.kind === 'tray';
 
 // On macOS About, Preferences and Quit are in the application menu, the last two with its own shortcuts.
 export function macMenus(menubar: MenuEntry[]): { application: Partial<Record<Role, MenuItem>>; menus: Menu[] } {
@@ -138,6 +138,7 @@ export type LayoutNode = {
   choose?: Node['choose'];  // button: the system dialog it opens (no handler)
   menubar?: Menu[];       // root only
   contextMenu?: MenuEntry[];  // what a right click on it shows
+  tray?: { entries: MenuEntry[]; closeToTray?: true | string };  // root only: the icon in the system's tray
   children: LayoutNode[];
 };
 
@@ -320,6 +321,8 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (bar && menuEntries(bar).length > 0) result.menubar = menuEntries(bar) as Menu[];
   const context = node.children.find((child) => child.kind === 'menu');
   if (context && menuEntries(context).length > 0) result.contextMenu = menuEntries(context);
+  const tray = node.children.find((child) => child.kind === 'tray');
+  if (tray) result.tray = { entries: menuEntries(tray), ...(tray.closeToTray === undefined ? {} : { closeToTray: tray.closeToTray }) };
   result.children = picks ? [] : node.children.filter((child) => !isMenu(child)).map((child) => build(child, result, languages));
   return result;
 }

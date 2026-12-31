@@ -2,7 +2,7 @@
 // than show something else in its place.
 import type { Ir, Node } from '../ir/types.ts';
 
-export type Piece = 'radio-row' | 'select-group' | 'derived-state' | 'menubar' | 'context-menu' | 'multiline-input' | 'scroll' | 'choose-path' | 'saved-text' | 'table';
+export type Piece = 'radio-row' | 'select-group' | 'derived-state' | 'menubar' | 'context-menu' | 'multiline-input' | 'scroll' | 'choose-path' | 'saved-text' | 'table' | 'tray';
 
 // Each generator adds here what it has: one entry per target, far enough apart to be changed at the same time.
 export const PIECES: Record<string, readonly Piece[]> = {
@@ -24,7 +24,8 @@ export function checkPieces(ir: Ir, target: string, have: readonly Piece[] = PIE
     ['radio-row', '<radio row> is', (node) => node.row === true],
     ['select-group', '<select group> is', (node) => node.select !== undefined && 'group' in node.select],
     ['menubar', '<menubar> is', (node) => node.kind === 'menubar'],
-    ['context-menu', 'contextMenu={…} is', (node) => node.kind !== 'menubar' && node.kind !== 'menu' && node.children.some((child) => child.kind === 'menu')],
+    ['context-menu', 'contextMenu={…} is', (node) => node.kind !== 'menubar' && node.kind !== 'menu' && node.kind !== 'tray' && node.children.some((child) => child.kind === 'menu')],
+    ['tray', '<tray> is', (node) => node.kind === 'tray'],
     ['multiline-input', '<input lines> is', (node) => node.lines !== undefined],
     ['scroll', 'overflow: scroll is', (node) => node.style.overflow === 'scroll'],
     ['table', '<table> is', (node) => node.kind === 'table'],

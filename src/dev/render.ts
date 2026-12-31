@@ -179,7 +179,7 @@ function enabledBy(ir: Ir, node: Node): string {
 
 // The attribute that ties an element to its context menu, which is kept for the end of the page.
 function contextMenu(node: Node, page: Page): string {
-  const menu = node.kind === 'menu' || node.kind === 'menubar' ? undefined : node.children.find((child) => child.kind === 'menu');
+  const menu = node.kind === 'menu' || node.kind === 'menubar' || node.kind === 'tray' ? undefined : node.children.find((child) => child.kind === 'menu');
   const entries = menu ? menuEntries(menu) : [];
   if (entries.length === 0) return '';
   page.popups.push(`<div data-context="${esc(node.id)}" role="menu" hidden>${menuList(entries, { ...page, inPopup: true }, [])}</div>`);
@@ -226,7 +226,7 @@ function renderNode(node: Node, page: Page, hiddenStep = false): string {
     text = esc(initial ? shown(initial) : '');
   }
   const style = styleAttr(node.kind, node.style, page.fill);
-  const children = node.children.filter((child) => child.kind !== 'menu' && child.kind !== 'menubar').map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
+  const children = node.children.filter((child) => child.kind !== 'menu' && child.kind !== 'menubar' && child.kind !== 'tray').map((child, index) => renderNode(child, page, node.kind === 'steps' && index > 0)).join('');
   switch (node.kind) {
     case 'icon':
       return iconSvg(ir.icons![node.icon!], attrs + style, iconSize(node.style), page.gradients);
@@ -362,6 +362,10 @@ const MENU_CSS = `
 [role=menuitemcheckbox][aria-checked=true] [data-tick]::before{content:"\\2713"}
 [role=menuitemradio][aria-checked=true] [data-tick]::before{content:"\\25CF"}
 [data-keys]{margin-inline-start:auto;padding-inline-start:24px;opacity:.65}`;
+const TRAY_CSS = `
+[data-tray]{position:fixed;inset-inline-end:8px;bottom:8px;z-index:19}
+[data-tray]>[data-menu]>[data-menu-title]{border:1px solid #8886;background:light-dark(#f8f8f8,#2b2b2b);color:light-dark(#222,#f2f2f7)}
+[data-tray]>[data-menu]>[data-menu-list]{top:auto;bottom:100%;inset-inline-start:auto;inset-inline-end:0}`;
 const WINDOW_CSS = `
 .forge-window{position:fixed;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;background:#0006}
 .forge-window-box{display:flex;flex-direction:column;max-width:96vw;max-height:96vh;overflow:hidden;border-radius:8px;box-shadow:0 12px 40px #0008;background:light-dark(#f0f0f0,#202020)}
@@ -968,6 +972,8 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const page: Page = { ir, texts, languages, gradients: { next: 0 }, popups: [], fill };
   const top = menus.length > 0 ? `<nav id="${esc(bar!.id)}" data-menubar role="menubar">${menuList(menus, page, [])}</nav>` : '';
   const card = top + renderNode(ir.root, page);
+  const tray = ir.root.children.find((child) => child.kind === 'tray');
+  const icon = tray ? `<div data-tray><div data-menu><button type="button" id="${esc(tray.id)}" data-menu-title="${esc(tray.id)}" aria-haspopup="true" title="Tray icon">${esc(ir.app.displayName ?? ir.app.name)}</button><div data-menu-list="${esc(tray.id)}" data-path="${esc(tray.id)}" role="menu" hidden>${menuList(menuEntries(tray), page, [tray.id])}</div></div></div>` : '';
   const apply = own ? ir.flags?.find((flag) => flag.unsaved) : undefined;
   const held = own ? { held: true } : {};
   const mark = apply ? `<span hidden data-unsaved="${esc(apply.id)}"></span>` : '';
@@ -987,12 +993,12 @@ export function renderPage(app: Ir, options: { languages?: string[]; setup?: boo
   const tools = select || cli ? `<div id="forge-tools">${select}${cli}</div>` : '';
   const media = mediaCss(ir.root);
   const notice = hasSteps(ir.root) ? '<div id="forge-notice" hidden>The app would quit here. The preview goes back to the first step.</div>' : '';
-  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${page.popups.join('')}${mark}${notice}${tools}`;
+  const body = `${media ? `<style id="forge-media">${media}</style>` : ''}${card}${icon}${page.popups.join('')}${mark}${notice}${tools}`;
   const json = `<script type="application/json" id="forge-ir">${safeJson({ ...ir, ...held, icons: undefined, languages, texts })}</script>`;
   const first = ir.root.children.find((child) => child.kind === 'steps')?.children[0]?.title ?? ir.root.title;
   const hasRows = (node: Node): boolean => node.row === true || node.children.some(hasRows);
   const has = (node: Node, test: (node: Node) => boolean): boolean => test(node) || node.children.some((child) => has(child, test));
-  const css = (has(ir.root, (node) => node.style.overflow === 'scroll') ? SCROLL_CSS : '') + (has(ir.root, (node) => node.table !== undefined) ? TABLE_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 ? MENU_CSS : '') + (ir.windows ? WINDOW_CSS : '');
+  const css = (has(ir.root, (node) => node.style.overflow === 'scroll') ? SCROLL_CSS : '') + (has(ir.root, (node) => node.table !== undefined) ? TABLE_CSS : '') + (has(ir.root, (node) => node.lines !== undefined) ? '\ntextarea{resize:none;font:inherit}' : '') + (hasRows(ir.root) ? ROW_CSS : '') + (menus.length > 0 || page.popups.length > 0 || tray ? MENU_CSS : '') + (tray ? TRAY_CSS : '') + (ir.windows ? WINDOW_CSS : '');
   return document_(first ? shown(first) : ir.app.name, body + json, APP_SCRIPT, css);
 }
 

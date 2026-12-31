@@ -30,7 +30,7 @@ export type Binding = TextValue | { kind: 'state'; state: string };
 // 'Insert', 'Enter', ',' or '.'.
 export type Shortcut = { ctrl?: true; alt?: true; shift?: true; key: string };
 // An <item> that macOS moves to the application menu.
-export type Role = 'about' | 'preferences' | 'quit';
+export type Role = 'about' | 'preferences' | 'quit' | 'show';  // show: of a <tray>, brings the window back
 
 // A <table>: fixed columns and rows, all data. Cells are shown as written; __() translates one. With `group`, the
 // selected row is a value of that choice: `picked` is the one it starts with (no row may have it: nothing is selected).
@@ -44,7 +44,7 @@ export type Table = {
 };
 
 export type Node = {
-  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon' | 'menubar' | 'menu' | 'item' | 'separator' | 'table';
+  kind: 'window' | 'view' | 'steps' | 'step' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'group' | 'select' | 'option' | 'progress' | 'icon' | 'menubar' | 'menu' | 'item' | 'separator' | 'table' | 'tray';
   id: string;
   classes: string[];
   title?: TextValue;
@@ -102,6 +102,8 @@ export type Node = {
   shortcut?: Shortcut;
   role?: Role;
   radio?: true;
+  // <tray>: an icon with a menu in the system's tray. Closing the window keeps the app there: always, or while that flag is on.
+  closeToTray?: true | string;
   children: Node[];
   loc: Loc;
 };

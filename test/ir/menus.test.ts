@@ -138,7 +138,7 @@ describe('given menus written wrong', () => {
     ['a menu without a title', '<menubar><menu></menu></menubar>', /<menu> needs a title/],
     ['an item that does two things', file('<item checked={on} onClick={quit}>x</item>'), /onClick, checked or href, only one/],
     ['a link that can be disabled', file('<item href="https://example.com/" enabled={on}>x</item>'), /<item href> is always enabled/],
-    ['an unknown role', file('<item role="help">x</item>'), /role must be "about", "preferences" or "quit"/],
+    ['an unknown role', file('<item role="help">x</item>'), /role must be "about", "preferences", "quit" or "show"/],
     ['the same role twice', file('<item role="about">x</item><item role="about">y</item>'), /two <item> with role="about"/],
     ['an unknown key', file('<item shortcut="Ctrl+Home">x</item>'), /unknown shortcut "Ctrl\+Home"/],
     ['a letter without Ctrl', file('<item shortcut="Shift+O">x</item>'), /"Shift\+O" needs Ctrl/],

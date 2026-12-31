@@ -47,7 +47,7 @@ function parseShortcut(text: unknown): Shortcut | undefined {
 // What a contextMenu can belong to.
 const HOSTS = ['view', 'group', 'text', 'button', 'checkbox', 'radio', 'table'];
 
-const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon', 'menubar', 'menu', 'item', 'separator', 'table', 'column', 'row'];
+const KINDS = ['window', 'view', 'steps', 'step', 'text', 'button', 'checkbox', 'radio', 'input', 'group', 'select', 'option', 'progress', 'icon', 'menubar', 'menu', 'item', 'separator', 'table', 'tray', 'column', 'row'];
 
 function isVNode(value: unknown): value is VNode {
   return typeof value === 'object' && value !== null && 'type' in value;
@@ -282,9 +282,17 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     if (typeof props.id === 'string') checkId(props.id, loc);
     // `parent` is undefined for the root and for the <menu> of a contextMenu.
     if (kind === 'menubar' && parent !== 'window') at(loc, "<menubar> is a direct child of the app's <window>");
-    if (kind === 'menu' && parent !== undefined && parent !== 'menubar' && parent !== 'menu') at(loc, '<menu> is only supported in a <menubar>, a <menu> or contextMenu={…}');
-    if (kind === 'menu' && (parent === 'menubar' || parent === 'menu') && props.title === undefined) at(loc, '<menu> needs a title');
-    if ((kind === 'item' || kind === 'separator') && parent !== 'menu') at(loc, `<${kind}> is only supported in a <menu>`);
+    if (kind === 'menu' && parent !== undefined && parent !== 'menubar' && parent !== 'menu' && parent !== 'tray') at(loc, '<menu> is only supported in a <menubar>, a <menu> or contextMenu={…}');
+    if (kind === 'menu' && (parent === 'menubar' || parent === 'menu' || parent === 'tray') && props.title === undefined) at(loc, '<menu> needs a title');
+    if (kind === 'tray') {
+      if (parent !== 'window') at(loc, "<tray> is a direct child of the app's <window>");
+      if (vnode.children.some((child) => !isVNode(child) || !['item', 'menu', 'separator'].includes(child.type as string))) at(loc, '<tray> can only contain <item>, <menu> and <separator>');
+      else if (vnode.children.length === 0) at(loc, '<tray> needs at least one <item>');
+      if (props.closeToTray === true) node.closeToTray = true;
+      else if (props.closeToTray instanceof Flag) node.closeToTray = props.closeToTray.id;
+      else if (props.closeToTray !== undefined) at(loc, 'closeToTray is a bare attribute or a state(true) or state(false)');
+    } else if (props.closeToTray !== undefined) at(loc, 'closeToTray is only supported on <tray>');
+    if ((kind === 'item' || kind === 'separator') && parent !== 'menu' && parent !== 'tray') at(loc, `<${kind}> is only supported in a <menu>`);
     if (kind === 'menubar' && vnode.children.some((child) => !isVNode(child) || child.type !== 'menu')) at(loc, '<menubar> can only contain <menu> elements');
     if (kind === 'menu' && vnode.children.some((child) => !isVNode(child) || !['item', 'menu', 'separator'].includes(child.type as string))) at(loc, '<menu> can only contain <item>, <menu> and <separator>');
     if (kind === 'separator' && vnode.children.length > 0) at(loc, '<separator> cannot have children');
@@ -305,7 +313,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     }
     if (props.role !== undefined) {
       if (kind !== 'item') at(loc, 'role is only supported on <item>');
-      else if (props.role !== 'about' && props.role !== 'preferences' && props.role !== 'quit') at(loc, 'role must be "about", "preferences" or "quit"');
+      else if (props.role === 'show' && [props.onClick, props.checked, props.href].some((value) => value !== undefined)) at(loc, 'an <item role="show"> takes no onClick, checked or href: it brings the window back');
+      else if (props.role !== 'about' && props.role !== 'preferences' && props.role !== 'quit' && props.role !== 'show') at(loc, 'role must be "about", "preferences", "quit" or "show"');
       else node.role = props.role;
     }
     if (kind === 'steps' && parent !== 'window') at(loc, '<steps> must be a direct child of the root <window>');
@@ -617,7 +626,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
     for (const node of nodesOf(window)) {
       const group = node.checked === undefined ? undefined : flagById.get(node.checked)!.choice?.group;
       if (group !== undefined && tables.has(group)) at(node.loc, 'the choice of a <table> has no other control: ask about it with is()');
-      for (const id of [node.enabledBy, node.visibleBy]) {
+      for (const id of [node.enabledBy, node.visibleBy, typeof node.closeToTray === 'string' ? node.closeToTray : undefined]) {
         if (id === undefined) continue;
         if (partsOf(flagById.get(id)!).some((part) => part.choice && tables.has(part.choice.group) && tables.get(part.choice.group)!.window !== window)) {
           at(node.loc, 'the selection of a <table> is only known in its own window');
@@ -646,7 +655,7 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
       const made = registeredFlags().find((flag) => flag.id === id)?.derived;
       return id === waiting.id || (made !== undefined && (made.op === 'not' ? [made.of] : made.of).some((flag) => waits(flag.id)));
     };
-    const uses = (node: Node): Node | undefined => (waits(node.enabledBy) || waits(node.visibleBy) ? node : node.children.map(uses).find(Boolean));
+    const uses = (node: Node): Node | undefined => (waits(node.enabledBy) || waits(node.visibleBy) || (typeof node.closeToTray === 'string' && waits(node.closeToTray)) ? node : node.children.map(uses).find(Boolean));
     for (const window of [root, ...(setup ? [setup] : [])]) {
       const found = uses(window);
       if (found) at(found.loc, 'unsaved() only works in a window of export const windows');
@@ -702,6 +711,26 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   if (bars.length > 0 && root.children.some((child) => child.kind === 'steps')) at(bars[0].loc, 'a <window> with <steps> cannot have a <menubar>');
   for (const other of [...(setup ? [setup] : []), ...windows.map((window) => window.root)]) {
     for (const found of barsIn(other)) at(found.loc, "<menubar> is a direct child of the app's <window>");
+  }
+  const trays = nodesOf(root).filter((node) => node.kind === 'tray');
+  if (trays.length > 1) at(trays[1].loc, 'the <window> can have only one <tray>');
+  if (trays.length > 0 && root.children.some((child) => child.kind === 'steps')) at(trays[0].loc, 'a <window> with <steps> cannot have a <tray>');
+  for (const other of [...(setup ? [setup] : []), ...windows.map((window) => window.root)]) {
+    for (const found of nodesOf(other).filter((node) => node.kind === 'tray')) at(found.loc, "<tray> is a direct child of the app's <window>");
+  }
+  const inTray = new Set(trays.flatMap(nodesOf));
+  for (const node of windowRoots.flatMap(nodesOf)) {
+    if (node.role === 'show' && !inTray.has(node)) at(node.loc, 'role="show" is only supported in a <tray>');
+  }
+  for (const node of inTray) {
+    if (node.shortcut) at(node.loc, 'shortcut is only supported in the <menubar>');
+    if (node.role && node.role !== 'show') at(node.loc, 'in a <tray>, role must be "show"');
+  }
+  for (const tray of trays) {
+    if (tray.closeToTray === undefined) continue;
+    const items = nodesOf(tray);
+    if (!items.some((node) => node.role === 'show')) at(tray.loc, 'closing to the tray needs an <item role="show">: a click on the icon only opens the menu on some desktops');
+    if (!items.some((node) => effectsOfNode(node).some((effect) => effect.op === 'quit'))) at(tray.loc, 'closing to the tray needs an <item onClick={quit}>, so that the app can be left');
   }
   const used = new Set<string>();
   const roles = new Set<string>();

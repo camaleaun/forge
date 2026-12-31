@@ -361,6 +361,37 @@ Where forge adds its Language menu, it goes after the app's menus.
 <view contextMenu={<menu><item checked={statusBar}>{__('Show &Status Bar')}</item></menu>}>…</view>
 ```
 
+## Tray icon
+
+`<tray>`, a direct child of the app's `<window>`, puts the app's icon in the system's tray (the menu bar on macOS) while the app runs, with a menu. It holds what a `<menu>` holds: `<item>`, `<separator />` and submenus. There is one per app; the other windows, the setup screens and a window with `<steps>` cannot have one.
+
+```tsx
+const closeToTray = state(true, { save: 'closeToTray' });
+
+<tray closeToTray={closeToTray}>
+  <item role="show">{__('&Show fTorrent')}</item>
+  <separator />
+  <item onClick={() => openWindow('preferences')}>{__('&Preferences')}</item>
+  <item onClick={quit}>{__('E&xit')}</item>
+</tray>
+```
+
+The items are those of a menu (`onClick`, `checked`, `href`, `enabled`), without shortcuts. `role="show"` brings the window back and takes no other action; it is the only role here.
+
+`closeToTray` (bare, or a state, so that the person can choose) makes the close button of the window hide it and keep the app running; the app is left by an item with `quit`, which closing to the tray requires, together with a `role="show"` item. Without it, closing quits and the icon goes away. Minimizing is not changed.
+
+A click on the icon brings the window back and a right click opens the menu, on Windows and macOS. On Linux the desktop decides what a click does: see below.
+
+| System | The icon |
+|---|---|
+| Windows | In the notification area. |
+| macOS | A status item in the menu bar. Clicking the Dock icon also brings the window back. |
+| Linux | A StatusNotifierItem over D-Bus, which KDE shows by itself and Ubuntu shows with its AppIndicator extension, enabled by default. There a click opens the menu and a double click shows the window. |
+
+Where no tray shows the icon (plain GNOME on Linux, for example), closing the window quits, whatever `closeToTray` says: the window is never hidden where it cannot be brought back.
+
+In the preview, a button in the lower corner stands for the icon and opens its menu.
+
 ## More windows
 
 `export const windows = { preferences: Preferences }` in `App.tsx` gives the app more windows: each is a component that returns a `<window>`, styled by the same CSS. `openWindow('preferences')` shows it, on top of the one that opened it. What is ticked in it is kept until `saveSettings()`; `closeWindow()`, Escape on a `<button cancel>` and the close button drop what was not saved. A language chosen there applies at once. Closing the main window ends the app. A window nothing opens is left out. Each window carries only the states it uses, so another window adds little to the program.

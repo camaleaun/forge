@@ -65,6 +65,15 @@ describe('given a piece that a generator may not have', () => {
       if (!PIECES[target].includes('menubar')) assert.throws(() => generateProject(ir, target), MENUBAR);
     }
   });
+  it('when the app has a tray and the target lacks it, then the error says where and what', async () => {
+    const ir = await build('<tray><item>x</item></tray>', 'root');
+    const says = /App\.tsx:\d+:\d+: <tray> is not available on \w+ yet/;
+    for (const target of TARGETS) {
+      assert.throws(() => checkPieces(ir, target, []), says);
+      assert.doesNotThrow(() => checkPieces(ir, target, ['tray']));
+      if (!PIECES[target].includes('tray')) assert.throws(() => generateProject(ir, target), says);
+    }
+  });
   it('when the app uses none of them, then every target takes it', async () => {
     const ir = await build('<text>x</text>', 'window');
     for (const target of TARGETS) assert.doesNotThrow(() => checkPieces(ir, target, []));
