@@ -1,4 +1,4 @@
-import type { Binding, MediaQuery, Node, Role, Shortcut, Style, TextValue } from '../ir/types.ts';
+import type { Binding, MediaQuery, Node, Role, Shortcut, Style, Table, TextValue } from '../ir/types.ts';
 import { PHYSICAL_UNSET } from '../css/logical.ts';
 import { languageName } from '../i18n/names.ts';
 import type { I18nGenOptions } from './i18n-options.ts';
@@ -23,6 +23,10 @@ export const AUTO = -1;
 // The side of an <icon> without width and height, and of the icon inside a button.
 export const ICON_SIZE = 24;
 export const BUTTON_ICON_SIZE = 16;
+// A <table> scrolls itself, so its rows and columns never size it: this is its natural size, which stretch, flex,
+// width and height change as for any control.
+export const TABLE_WIDTH = 240;
+export const TABLE_HEIGHT = 120;
 export type Changes = Partial<{ horizontal: boolean; gap: number; padding: Padding; paddingRtl: Padding; width: number; height: number; grow: boolean } & Paint>;
 export type LayoutVariant = { query: MediaQuery; set: Changes };
 
@@ -99,7 +103,7 @@ export type LayoutNode = {
   link?: string;        // a <link>: the address it opens
   primary?: boolean;  // the default button (Enter)
   cancel?: boolean;   // answers Escape
-  kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon' | 'frame';  // frame: the group box Windows makes for a <group>
+  kind: 'box' | 'text' | 'button' | 'checkbox' | 'radio' | 'input' | 'select' | 'progress' | 'icon' | 'table' | 'frame';  // frame: the group box Windows makes for a <group>
   icon?: number;          // <icon>, or a button or row with an icon: which of Ir.icons
   row?: true;             // a <radio row>: no circle, filled while picked; its `icon`, its text, its `count`
   count?: Binding;
@@ -130,6 +134,8 @@ export type LayoutNode = {
   variants?: LayoutVariant[];     // @media variants in cascade order (a later one wins)
   lines?: number;         // input: a field of several lines, `lines` high unless CSS sets its height
   scroll?: true;          // a box that scrolls vertically; it takes the room its parent gives, not that of its content
+  table?: Table;            // its columns and rows, as data: write them as arrays and one loop, not code per row
+  choose?: Node['choose'];  // button: the system dialog it opens (no handler)
   menubar?: Menu[];       // root only
   contextMenu?: MenuEntry[];  // what a right click on it shows
   children: LayoutNode[];
@@ -275,6 +281,8 @@ function build(node: Node, parent: LayoutNode | undefined, languages: [string, s
   if (node.visibleBy !== undefined) result.visibleBy = node.visibleBy;
   if (node.number !== undefined) result.number = node.number;
   if (node.lines !== undefined) result.lines = node.lines;
+  if (node.choose) result.choose = node.choose;
+  if (node.table) result.table = node.table;
   if (style.overflow === 'scroll') result.scroll = true;
   if (node.icon !== undefined) result.icon = node.icon;
   // An icon has no natural size: it is never stretched, and a side that is not set follows the other one.
