@@ -328,21 +328,34 @@ void answer_dialog(const char* text, int button) {
   }
   if (!found) return static_cast<void>(std::puts("no dialog"));
   Sleep(1000);  // it fills itself after it shows
-  if (*text) {
-    static HWND field;
-    field = nullptr;
+  static HWND field;
+  field = nullptr;
+  for (int left = 10000; *text && left > 0 && !field; left -= 50) {
+    // The box for the name, which a slow runner may not have made yet.
     EnumChildWindows(found, [](HWND child, LPARAM) -> BOOL {
+      if (GetDlgCtrlID(child) != 1148 || !IsWindowVisible(child) || !IsWindowEnabled(child)) return TRUE;
       char type[16] = "";
       GetClassNameA(child, type, 16);
-      if (lstrcmpiA(type, "Edit") != 0 || !IsWindowVisible(child)) return TRUE;
+      if (lstrcmpiA(type, "Edit") != 0) return TRUE;
       field = child;
       return FALSE;
     }, 0);
-    SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+    if (!field) Sleep(50);
   }
-  if (*text) print_edits(found);
-  PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
-  for (int left = 10000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  if (*text && !field) {
+    print_edits(found);
+    return static_cast<void>(std::puts("no name field"));
+  }
+  // Asked again only while the dialog stays: once it closes, what the app did with it is what counts.
+  for (int tries = 0; tries < 3 && IsWindow(found) && IsWindowVisible(found); tries++) {
+    if (tries) std::puts("asked again");
+    if (field) {
+      SendMessageA(field, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(text));
+      print_edits(found);
+    }
+    PostMessageW(found, WM_COMMAND, MAKEWPARAM(button, BN_CLICKED), 0);
+    for (int left = 3000; left > 0 && IsWindow(found) && IsWindowVisible(found); left -= 50) Sleep(50);
+  }
   std::puts(IsWindow(found) && IsWindowVisible(found) ? "dialog open" : "dialog closed");
 }
 
