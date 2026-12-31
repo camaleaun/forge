@@ -93,16 +93,24 @@ describe('given a generated i18n hello project on Linux', { skip: !canBuild && S
     const id = /gtk_application_new\("([^"]+)"/.exec(readFileSync(join(dir, 'ui_linux.cpp'), 'utf8'))![1];
     const path = `/${id.replaceAll('.', '/').replaceAll('-', '_')}`;
     // GTK publishes the actions and the menu bar of an app on the session bus.
+    // Each step waits for its answer: how long the app takes to reach the bus, or to change, differs by machine.
     const script = `"$1" & app=$!
-sleep 3
-show() {
-  gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Describe language
-  gdbus call --session --dest ${id} --object-path ${path}/menus/menubar --method org.gtk.Menus.Start '[0,1,2,3]'
+describe() { gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Describe language; }
+menubar() { gdbus call --session --dest ${id} --object-path ${path}/menus/menubar --method org.gtk.Menus.Start '[0,1,2,3]'; }
+until_says() {
+  for try in $(seq 150); do
+    case "$("$1" 2>/dev/null)" in *"$2"*) return 0 ;; esac
+    sleep 0.2
+  done
 }
-show
+until_says describe "(true"
+until_says menubar "'Language'"
+describe
+menubar
 gdbus call --session --dest ${id} --object-path ${path} --method org.gtk.Actions.Activate language "[<'pt-BR'>]" '{}'
-sleep 1
-show
+until_says describe "'pt-BR'"
+describe
+menubar
 kill $app`;
     try {
       const env = { PATH: process.env.PATH ?? '', HOME: home, GDK_BACKEND: 'x11', LANG: 'C.UTF-8', FORGE_LOCALE_PREFERENCE: 'en', FORGE_I18N_CACHE_DIR: cache };
