@@ -241,6 +241,10 @@ describe('given generated Windows apps', { skip }, () => {
     assert.equal(shown(await app.drive('dump'))[0], 'on Big', 'the main box is as it was');
     await app.drive('click', 'Preferences');
     assert.deepEqual((await prefs('wait', '200', 'dump')).slice(0, 3), ['on Big', 'on 80', 'off Apply']);
+    // A number typed and dropped with Cancel is not waiting when the window opens again.
+    await prefs('fill', '0', '42', 'click', 'Cancel', 'wait', '100');
+    await app.drive('click', 'Preferences');
+    assert.deepEqual((await prefs('wait', '200', 'dump')).slice(0, 3), ['on Big', 'on 80', 'off Apply'], 'the dropped number is not waiting');
     // Apply: stored, the main window follows, and the button waits again.
     assert.deepEqual((await prefs('tick', 'Big', 'click', 'Apply', 'wait', '100', 'dump')).slice(0, 3), ['on+checked Big', 'on 80', 'off Apply']);
     assert.equal(shown(await app.drive('dump'))[0], 'on+checked Big');
