@@ -206,7 +206,7 @@ function generateWindowsProject(ir: Ir, i18n: I18nGenOptions | undefined, http: 
   if (hasIcons(ir)) files.set('forge_icons.hpp', generateIconsHeader(ir.icons!));
   if (icon) files.set('app.ico', buildIco(iconSvg));
   // What reads a window written as data: only for an app that has one.
-  for (const header of ['win_layout.hpp', 'win_table.hpp', 'win_scroll.hpp', 'win_menu.hpp']) {
+  for (const header of ['win_layout.hpp', 'win_table.hpp', 'win_scroll.hpp', 'win_menu.hpp', 'win_list.hpp']) {
     if ([...files.values()].some((content) => typeof content === 'string' && content.includes(`#include "${header}"`))) files.set(header, readFileSync(join(RUNTIME_DIR, header), 'utf8'));
   }
   return files;

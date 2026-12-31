@@ -1,0 +1,142 @@
+// The tables of a generated Windows app, built with Visual C++ (warnings are errors) and driven with win_probe.
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { generateProject, runtimeFilesFor, writeProjectFiles, RUNTIME_DIR } from '../../../src/gen/index.ts';
+import type { I18nGenOptions } from '../../../src/gen/i18n-options.ts';
+import type { Ir } from '../../../src/ir/types.ts';
+import { compile, msvcEnvironment, skipNoMsvc } from './msvc.ts';
+import { ROOT } from '../helpers.ts';
+import { tableIr } from '../windows-data-app.ts';
+import { bundledArabic } from './rtl-irs.ts';
+
+const hasCmake = spawnSync('cmake', ['--version']).status === 0;
+const skip = skipNoMsvc || (!hasCmake && 'needs cmake');
+const APP_ID = `local.forge.data-${process.pid}`;
+const running = new Set<ChildProcess>();
+let base = '';
+let probe = '';
+const shots = process.env.FORGE_SHOTS;
+
+function start(command: string, args: string[], env = process.env): Promise<{ status: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env });
+    let output = '';
+    child.stdout.on('data', (chunk) => (output += chunk));
+    child.stderr.on('data', (chunk) => (output += chunk));
+    child.on('close', (status) => resolve({ status, output }));
+  });
+}
+
+async function build(name: string, ir: Ir, options: { i18n?: I18nGenOptions; windowsTables?: boolean } = {}): Promise<string> {
+  const source = join(base, `${name} source`);
+  const out = join(base, `${name} build`);
+  writeProjectFiles(generateProject(ir, 'windows', { appId: APP_ID, ...options }), source);
+  for (const file of runtimeFilesFor(options.i18n, 'windows', ir)) writeFileSync(join(source, file), readFileSync(join(RUNTIME_DIR, file)));
+  const configured = await start('cmake', ['-S', source, '-B', out, '-G', 'NMake Makefiles'], msvcEnvironment());
+  assert.equal(configured.status, 0, configured.output);
+  const built = await start('cmake', ['--build', out, '--config', 'Release'], msvcEnvironment());
+  assert.equal(built.status, 0, built.output);
+  assert.doesNotMatch(built.output, /warning C\d+|warning LNK\d+/, built.output);
+  return join(out, `${ir.app.name}.exe`);
+}
+
+function open(binary: string, env: Record<string, string> = {}) {
+  const child = spawn(binary, [], { env: { ...process.env, LANG: '', LC_ALL: '', LC_MESSAGES: '', FORGE_LOCALE: '', FORGE_LOCALE_PREFERENCE: 'en', ...env }, stdio: 'ignore' });
+  running.add(child);
+  child.on('exit', () => running.delete(child));
+  return {
+    stop: () => child.kill(),
+    drive: async (...commands: string[]): Promise<string[]> => {
+      const result = await start(probe, [String(child.pid), ...commands]);
+      assert.equal(result.status, 0, result.output);
+      return result.output.trim().split(/\r?\n/);
+    },
+  };
+}
+
+// The state and text of each visible control.
+const controls = (dump: string[]) => dump.slice(1).filter((line) => /^\w+( -?\d+){4} /.test(line)).map((line) => {
+  const [type, x, y, w, h, state, ...text] = line.split(' ');
+  return { type, x: Number(x), y: Number(y), w: Number(w), h: Number(h), state, text: text.join(' ') };
+});
+
+// A table that picks, one that does not, and what follows the first.
+const BODY = `<table group={picked} contextMenu={<menu><item enabled={is(picked, 'b')}>Start</item></menu>}>
+  <column width={120} align="center">Name</column><column width={60} align="end">Size</column>
+  <row value="a" cells={['One', 1]} /><row value="b" cells={['Two', 2]} />
+</table>
+<table><column width={120}>Other</column><row cells={['x']} /></table>
+<button enabled={not(is(picked, 'none'))} onClick={() => saveSettings()}>Remove</button>
+<text visible={is(picked, 'b')}>The second</text>`;
+const CSS = 'window { width: 260px; height: 340px; padding: 8px; gap: 6px; }';
+
+describe('given the tables of a Windows app', { skip }, () => {
+  const made: Record<string, string> = {};
+
+  before(async () => {
+    base = mkdtempSync(join(tmpdir(), 'forge win data '));
+    if (shots) mkdirSync(shots, { recursive: true });
+    probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
+    const main = () => tableIr(BODY.replace('onClick={() => saveSettings()}', 'onClick={() => quit()}'), { css: CSS });
+    const light = await main();
+    light.app.darkMode = false;
+    const builds: [string, Promise<string>][] = [
+      ['written', build('list', await main())],
+      ['table', build('list-table', await main(), { windowsTables: true })],
+      ['light', build('list-light', light)],
+      ['rtl', build('list-rtl', await main(), { i18n: bundledArabic(), windowsTables: true })],
+      ['window', build('list-window', await tableIr(BODY, { window: true, css: CSS }))],
+    ];
+    for (const [name, binary] of builds) made[name] = await binary;
+  });
+  after(() => {
+    for (const child of running) child.kill();
+    spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  it('when they are built, then their weight is said', () => {
+    console.log(`Windows ${process.arch}: an app with two tables ${statSync(made.written).size} bytes`);
+  });
+
+  for (const [how, appearance] of [['written', 'light'], ['written', 'dark'], ['table', 'light'], ['table', 'dark'], ['light', 'dark'], ['rtl', 'dark']]) {
+    it(`when rows are picked (${how}, ${appearance}), then what follows them does`, async () => {
+      const app = open(made[how], { FORGE_APPEARANCE: appearance });
+      const now = async (...commands: string[]) => {
+        const out = await app.drive(...commands, 'wait', '200', 'list', '0', 'dump');
+        const all = controls(out.slice(1));
+        return { list: out.find((line) => /^list /.test(line)), button: all.find((c) => c.type === 'Button')!.state.split('+')[0], second: all.some((c) => c.type === 'Static') };
+      };
+      assert.deepEqual(await now('wait', '300'), { list: 'list 2 -1', button: 'off', second: false });
+      assert.deepEqual(await now('row', '0', '1'), { list: 'list 2 1', button: 'on', second: true });
+      // A press on no row leaves the selection, with either button.
+      assert.deepEqual(await now('row', '0', '4'), { list: 'list 2 1', button: 'on', second: true });
+      assert.deepEqual(await now('row', '0', '0'), { list: 'list 2 0', button: 'on', second: false });
+      // A right click picks the row under it before the menu shows.
+      await app.drive('rightrow', '0', '1');
+      assert.deepEqual(await now(), { list: 'list 2 1', button: 'on', second: true });
+      // Nothing is selected in a table without a choice.
+      assert.equal((await app.drive('row', '1', '0', 'list', '1'))[0], 'list 1 -1');
+      const table = controls(await app.drive('dump')).find((c) => c.type === 'SysListView32')!;
+      const [background] = await app.drive('pixel', String(table.x + table.w - 6), String(table.y + table.h - 6));
+      if (how !== 'rtl') assert.equal(background, appearance === 'dark' && how !== 'light' ? '2b2b2b' : 'ffffff');
+      if (shots) await app.drive('shot', join(shots, `table-${how}-${appearance}.bmp`));
+      app.stop();
+    });
+  }
+
+  it('when the window of a table is closed and opened again, then it starts as at first', async () => {
+    const app = open(made.window, { FORGE_APPEARANCE: 'light' });
+    await app.drive('wait', '300', 'click', 'O', 'wait', '300', 'title', 'W', 'row', '0', '1');
+    assert.equal((await app.drive('title', 'W', 'list', '0'))[0], 'list 2 1');
+    const out = await app.drive('title', 'W', 'close', 'title', 'M', 'click', 'O', 'wait', '300', 'title', 'W', 'list', '0', 'dump');
+    assert.equal(out[0], 'list 2 -1');
+    assert.equal(controls(out.slice(1)).find((c) => c.text === 'Remove')!.state.split('+')[0], 'off');
+    app.stop();
+  });
+});

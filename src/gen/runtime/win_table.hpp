@@ -7,7 +7,7 @@
 
 namespace forge::win {
 
-enum : unsigned char { kButtonClass, kStaticClass, kEditClass, kComboClass, kProgressClass, kScrollClass };
+enum : unsigned char { kButtonClass, kStaticClass, kEditClass, kComboClass, kProgressClass, kScrollClass, kListClass };
 struct ControlRow {
   DWORD style;
   unsigned char type;
@@ -17,7 +17,7 @@ struct ControlText {  // only of the controls made with a text, in their order
   const wchar_t* text;
 };
 FORGE_ONCE void make_controls(HWND window, HWND* h, const ControlRow* rows, int count, const ControlText* texts, int texts_count, int first_id) {
-  const wchar_t* const types[] = {L"BUTTON", L"STATIC", L"EDIT", L"COMBOBOX", PROGRESS_CLASSW, L"SCROLLBAR"};
+  const wchar_t* const types[] = {L"BUTTON", L"STATIC", L"EDIT", L"COMBOBOX", PROGRESS_CLASSW, L"SCROLLBAR", WC_LISTVIEWW};
   for (int i = 0, t = 0; i < count; ++i) {
     const wchar_t* text = t < texts_count && texts[t].control == i ? texts[t++].text : L"";
     h[i] = make_control(window, types[rows[i].type], text, rows[i].style, first_id + i);

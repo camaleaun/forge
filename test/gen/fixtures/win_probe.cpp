@@ -223,6 +223,35 @@ void pixel(int x, int y) {
   std::printf("%02x%02x%02x\n", GetRValue(color), GetGValue(color), GetBValue(color));
 }
 
+// The Nth visible list view (<table>), from 0.
+HWND list_at(int index) {
+  for (const HWND child : controls()) {
+    char type[64] = "";
+    GetClassNameA(child, type, 64);
+    if (lstrcmpiA(type, WC_LISTVIEWA) == 0 && IsWindowVisible(child) && index-- == 0) return child;
+  }
+  return nullptr;
+}
+void print_list(int index) {
+  const HWND list = list_at(index);
+  if (!list) return static_cast<void>(std::puts("no list"));
+  std::printf("list %d %d\n", static_cast<int>(SendMessageW(list, LVM_GETITEMCOUNT, 0, 0)), static_cast<int>(SendMessageW(list, LVM_GETNEXTITEM, static_cast<WPARAM>(-1), LVNI_SELECTED)));
+}
+// A press on row `row` of it (past the last one: on no row), with the left or the right button.
+void press_row(int index, int row, bool right) {
+  const HWND list = list_at(index), header = reinterpret_cast<HWND>(SendMessageW(list, LVM_GETHEADER, 0, 0));
+  RECT top = {};
+  if (header && IsWindowVisible(header)) GetWindowRect(header, &top);
+  const auto tall = [list](int rows) { return static_cast<int>(HIWORD(SendMessageW(list, LVM_APPROXIMATEVIEWRECT, static_cast<WPARAM>(rows), MAKELPARAM(-1, -1)))); };
+  const int height = tall(2) - tall(1);
+  const LPARAM at = MAKELPARAM(height, top.bottom - top.top + height * row + height / 2);
+  PostMessageW(list, right ? WM_RBUTTONDOWN : WM_LBUTTONDOWN, right ? MK_RBUTTON : MK_LBUTTON, at);
+  PostMessageW(list, right ? WM_RBUTTONUP : WM_LBUTTONUP, 0, at);
+  Sleep(300);
+  // A right press opens the menu of the table: closed again.
+  if (FindWindowW(L"#32768", nullptr)) PostMessageW(g_window, WM_KEYDOWN, VK_ESCAPE, 1), Sleep(150);
+}
+
 void shot(const char* file) {
   RECT r;
   GetWindowRect(g_window, &r);
@@ -510,6 +539,10 @@ int drive(int argc, char** argv) {
     } else if (command == "context") {
       const int x = std::atoi(argv[++i]), y = std::atoi(argv[++i]);
       context(x, y, std::atoi(argv[++i]));
+    } else if (command == "list") print_list(std::atoi(argv[++i]));
+    else if (command == "row" || command == "rightrow") {
+      const int index = std::atoi(argv[++i]);
+      press_row(index, std::atoi(argv[++i]), command == "rightrow");
     } else if (command == "wheel") wheel(std::atoi(argv[++i]));
     else if (command == "directions") directions();
     else if (command == "menuflags") menu_flags();
