@@ -182,6 +182,10 @@ export class Layout {
       this.needsLarger = true;
       return { w: () => `larger(${text()}.cx + S(24), S(75))`, h: () => `larger(${text()}.cy + S(8), S(23))` };
     }
+    if (node.kind === 'checkbox' || node.kind === 'radio') {
+      this.needsLarger = true;
+      return { w: () => `${text()}.cx + S(20)`, h: () => `larger(${text()}.cy, S(17))` };
+    }
     if (node.kind === 'select') {
       const size = once(() => scope.local(`t_${name}`, `choices_size(h[${control}], ${font()})`, 'SIZE'));
       this.needsLarger = true;

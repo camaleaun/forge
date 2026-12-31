@@ -10,6 +10,9 @@ import type { Changes, LayoutNode } from './layout.ts';
 import { hasStepTitles, navigationUsed, screenTitle } from './steps.ts';
 import { hasMnemonics } from '../i18n/mnemonic.ts';
 import { textExpr } from './text-cpp.ts';
+import { appIdFor } from '../project/app-id.ts';
+import { flagCode, flagIndex, isToggle, startsGroup, usesFlags } from './windows-flags.ts';
+import { shows } from './choices.ts';
 import { Layout, condition, radiusOf } from './windows-layout.ts';
 import type { Widget } from './windows-layout.ts';
 
@@ -86,7 +89,7 @@ class App {
   private visit(node: LayoutNode, parent: Widget | undefined, gone: boolean): Widget {
     const widget: Widget = { node, name: node.id.replace(/\W/g, '_'), parent, children: [], gone: gone || (node.when !== undefined && !this.translated) };
     this.widgets.push(widget);
-    if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress') {
+    if (node.kind === 'text' || node.kind === 'button' || node.kind === 'select' || node.kind === 'progress' || node.kind === 'checkbox' || node.kind === 'radio') {
       widget.control = this.controls.length;
       this.controls.push(widget);
     }
@@ -108,6 +111,7 @@ class App {
       this.flags.push(widget.name);
       also(`on_${widget.name}`);
     }
+    if (node.visibleBy !== undefined) also(`g_flags[${flagIndex(this.ir, node.visibleBy)}]`);
     widget.flag = flag;
     widget.children = node.children.map((child) => this.visit(child, widget, widget.gone));
     return widget;
@@ -138,7 +142,7 @@ class App {
   // A button that shows a shortcut letter: its text is bound, and the packs mark it.
   marks(widget: Widget): boolean {
     const { node } = widget;
-    return this.mnemonics && node.kind === 'button' && node.content !== undefined && node.content.kind !== 'literal';
+    return this.mnemonics && (node.kind === 'button' || isToggle(widget)) && node.content !== undefined && node.content.kind !== 'literal';
   }
 
   textFlags(widget: Widget): string {
@@ -179,7 +183,7 @@ class App {
   // Without language packs the generator knows the text of a label or a button: a constant, or the buffer of a state.
   knownText(widget: Widget): string | undefined {
     const { content, kind } = widget.node;
-    if (this.translated || (kind !== 'text' && kind !== 'button')) return undefined;
+    if (this.translated || (kind !== 'text' && kind !== 'button' && !isToggle(widget))) return undefined;
     return content?.kind === 'state' ? `text_${content.state}` : wide(this.initialText(widget));
   }
 
@@ -211,7 +215,9 @@ class App {
   controlStyle(widget: Widget): { type: string; style: string } {
     const { node } = widget;
     const visible = widget.gone || widget.flag !== undefined ? '' : 'WS_VISIBLE';
-    const styles = (...parts: string[]): string => [visible, ...parts].filter(Boolean).join(' | ') || '0';
+    const group = this.ir.flags && startsGroup(this.ir, this.controls, widget) ? 'WS_GROUP' : '';
+    const styles = (...parts: string[]): string => [visible, group, ...parts].filter(Boolean).join(' | ') || '0';
+    if (isToggle(widget)) return { type: 'L"BUTTON"', style: styles('WS_TABSTOP', node.kind === 'radio' ? 'BS_AUTORADIOBUTTON' : 'BS_AUTOCHECKBOX') };
     if (node.kind === 'text') {
       const align = this.labelAlign(widget);
       return { type: 'L"STATIC"', style: styles(align.constant ? align.expr : 'SS_LEFT', 'SS_NOPREFIX') };
@@ -236,7 +242,7 @@ const block = (lines: string[], indent = '  '): string => lines.map((line) => (l
 const fn = (head: string, lines: string[]): string => `${head} {\n${block(lines)}}\n`;
 
 // ui_windows.cpp (the app's window) or ui_setup.cpp (`screens`: the app's own first-run screens).
-export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false): string {
+export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false, appId = appIdFor(ir.app, 'windows')): string {
   const app = new App(ir, i18n);
   const { translated, rtl, menu, controls, steps, flags, boxes, dark } = app;
   const used = navigationUsed(ir);
@@ -248,14 +254,17 @@ export function generateWindowsUi(ir: Ir, i18n?: I18nGenOptions, screens = false
   const icons = buttons.filter((widget) => widget.node.icon !== undefined && !app.custom(widget));
   const customs = buttons.filter((widget) => app.custom(widget));
   const stepped = steps.length > 0;
+  const flagged = usesFlags(controls, app.widgets);
+  const toggles = controls.filter(isToggle);
+  const showing = shows(ir.root);
   const hasPainting = boxes.length > 0;
   const textColored = controls.some((widget) => widget.node.kind !== 'progress' && sometimes(widget.node, 'color') && !app.custom(widget));
   const backed = app.widgets.some((widget) => (widget.node.kind === 'box' || widget.node.kind === 'text') && sometimes(widget.node, 'background'));
   // One default button and nothing else to choose: the dialog keys of Windows do all there is to do. Otherwise forge
   // says what Enter and Escape press.
-  const ownKeys = stepped || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
+  const ownKeys = stepped || toggles.length > 0 || buttons.length > 1 || selects.length > 0 || customs.length > 0 || buttons.some((widget) => widget.node.cancel || !widget.node.primary);
   const only = !ownKeys && buttons.length === 1 && !buttons[0].gone && buttons[0].flag === undefined && !buttons[0].node.disabledDuringDownload ? buttons[0] : undefined;
-  const redraws = hasPainting || app.variants || translated || stepped;
+  const redraws = hasPainting || app.variants || translated || stepped || showing;
 
   const idOf = (widget: Widget): string => String(FIRST_ID + widget.control!);
 
@@ -350,6 +359,12 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   } else functions.push(fn('SIZE window_size()', [`return outer_size(S(${app.size[0]}), S(${app.size[1]}), ${style}, ${hasMenu}, g_dpi);`]));
 
   if (ownKeys) functions.push(`HWND primary_button() { return ${app.buttonOfScreen('primary')}; }\n`);
+  const defaulted = buttons.find((widget) => widget.node.primary);
+  const states = flagged ? flagCode(ir, controls, { appId, primary: ownKeys ? 'primary_button()' : defaulted ? `h[${defaulted.control}]` : 'nullptr', translated, shows: showing, idOf }) : undefined;
+  if (states) {
+    globals.push(states.globals);
+    functions.push(...[states.storage, states.functions].filter(Boolean));
+  }
 
   // --- texts ---
   const words = (value: TextValue, marked = false): string =>
@@ -426,7 +441,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- creating the controls ---
   const create: string[] = [];
   const styles = controls.map((widget) => app.controlStyle(widget));
-  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' ? app.initialText(widget) : '');
+  const firstText = (widget: Widget): string => app.knownText(widget) ?? wide(widget.node.kind === 'text' || widget.node.kind === 'button' || isToggle(widget) ? app.initialText(widget) : '');
   if (controls.length > 4) {
     create.push(
       'static const struct { const wchar_t* type; const wchar_t* text; DWORD style; } rows[] = {',
@@ -449,7 +464,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
   // --- right to left ---
   if (rtl) {
     const lines = ['if (g_rtl == rtl) return false;', 'g_rtl = rtl;'];
-    for (const widget of controls) lines.push(`direct(h[${widget.control}], ${widget.node.kind === 'select' || widget.node.kind === 'progress'}, rtl);`);
+    for (const widget of controls) lines.push(`direct(h[${widget.control}], ${widget.node.kind === 'select' || widget.node.kind === 'progress' || isToggle(widget)}, rtl);`);
     lines.push('set_extended_style(g_window, WS_EX_RTLREADING, rtl);');
     if (menu) lines.push('mirror_menu(GetMenu(g_window), rtl);', 'DrawMenuBar(g_window);');
     functions.splice(functions.findIndex((text) => text.startsWith('void refresh_all()')), 0, fn('bool set_rtl(bool rtl)', [...lines, 'return true;']));
@@ -521,6 +536,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     const action = `action_${handler}(g_surface);`;
     handlers.push(`    case ${idOf(widget)}: ${app.custom(widget) ? `if (HIWORD(wparam) == BN_CLICKED) ${action}` : action} break;`);
   }
+  handlers.push(...(states?.cases ?? []));
   const cancel = app.buttonOfScreen('cancel');
   if (only && handlers.length === 1) commands.push(`if (LOWORD(wparam) == ${idOf(only)}) action_${only.node.handler}(g_surface);`);
   else {
@@ -555,7 +571,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
 
   // Colors. A light window without any of the CSS keeps what a dialog has, high contrast included.
   const colorsOfControls: string[] = [];
-  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button') && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
+  const coloredControls = controls.filter((widget) => (widget.node.kind === 'text' || widget.node.kind === 'button' || isToggle(widget)) && !app.custom(widget) && (app.behind(widget) !== WINDOW_COLOR || (widget.node.kind === 'text' && sometimes(widget.node, 'color'))));
   const texts = controls.some((widget) => widget.node.kind === 'text');
   if (coloredControls.length > 0) {
     colorsOfControls.push(`COLORREF text = ${TEXT_COLOR}, behind = ${WINDOW_COLOR};`, 'switch (GetDlgCtrlID(reinterpret_cast<HWND>(lparam))) {');
@@ -577,6 +593,9 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
       'SetBkColor(reinterpret_cast<HDC>(wparam), GetSysColor(COLOR_3DFACE));',
       'return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_3DFACE));',
     ]);
+  }
+  if (dark && toggles.length > 0) {
+    scoped('WM_NOTIFY', ['const NMCUSTOMDRAW& draw = *reinterpret_cast<const NMCUSTOMDRAW*>(lparam);', 'if (draw.hdr.code == static_cast<UINT>(NM_CUSTOMDRAW) && theme::dark()) return draw_check(draw, g_dpi);', 'break;']);
   }
   if (hasPainting) {
     when('WM_ERASEBKGND', ['return 1;  // WM_PAINT covers everything']);
@@ -658,6 +677,7 @@ HFONT own_font(OwnFont& kept, int size, int weight) {
     '  const SIZE actual = window_size();',
     '  SetWindowPos(g_window, nullptr, 0, 0, actual.cx, actual.cy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);',
     '}',
+    ...(states?.starts ?? []),
     'layout();',
     'ShowWindow(g_window, SW_SHOWDEFAULT);',
     '',
@@ -758,7 +778,7 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
   const plain: [Widget, string][] = [];
   for (const widget of controls) {
     const { content } = widget.node;
-    if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button')) continue;
+    if (content === undefined || (widget.node.kind !== 'text' && widget.node.kind !== 'button' && !isToggle(widget))) continue;
     if (content.kind === 'state') lines.push(put(widget, `g_states[static_cast<std::size_t>(StateId::${content.state})]`));
     else if (content.kind !== 'literal') {
       const id = /^Text::msg\((\d+)\)$/.exec(textExpr(ir, content))?.[1];
@@ -814,8 +834,11 @@ function refresh(app: App, words: (value: TextValue, marked?: boolean) => string
     );
   }
   const bars = controls.filter((widget) => widget.node.progress?.source === 'language-download');
-  const waiting = controls.filter((widget) => widget.node.disabledDuringDownload);
+  // One that a state also enables is sync_flags()'s to say.
+  const waiting = controls.filter((widget) => widget.node.disabledDuringDownload && widget.node.enabledBy === undefined);
+  const both = controls.some((widget) => widget.node.disabledDuringDownload && widget.node.enabledBy !== undefined);
   const views = app.widgets.filter((widget) => widget.node.when !== undefined && !widget.gone);
+  if (both) lines.push('sync_flags();');
   if (bars.length + waiting.length + views.length > 0) lines.push('const bool downloading = download_active();');
   const show = (name: string, condition: string): void => {
     lines.push(`if (on_${name} != ${condition}) on_${name} = !on_${name}, changed = true;`);

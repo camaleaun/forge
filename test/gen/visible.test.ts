@@ -32,8 +32,7 @@ describe('given elements that are visible while a state is on', () => {
   });
   it('when it is misused, then the build says how', async () => {
     assert.match((await build('<text visible={true}>x</text>')).errors.join('\n'), /visible must be a state\(true\) or state\(false\)/);
-    assert.match((await build('<checkbox checked={more}>More</checkbox><text visible={more}>x</text>', 'windows')).errors.join('\n'), /not available on Windows yet/);
-    assert.match((await build('<text visible={more}>x</text>', 'windows')).errors.join('\n'), /not available on Windows yet/);
+    assert.deepEqual((await build('<checkbox checked={more}>More</checkbox><text visible={more}>x</text>', 'windows')).errors, []);
   });
   it('when the preview is rendered, then what depends on an off state starts hidden', async () => {
     const page = renderPage((await build()).ir!);

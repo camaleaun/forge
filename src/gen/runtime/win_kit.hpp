@@ -6,6 +6,7 @@
 
 #include <commctrl.h>
 #include <uxtheme.h>
+#include <vssym32.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -279,10 +280,12 @@ inline void set_enabled(HWND window, HWND control, bool enabled, HWND primary) {
   if (enabled && GetFocus() == window) focus_default(window, primary);
 }
 
+// A button that Enter presses: not a check box or a radio, which the default button answers for.
 inline bool is_button(HWND control) {
   wchar_t type[8] = L"";
   GetClassNameW(control, type, 8);
-  return lstrcmpiW(type, L"Button") == 0;
+  const LONG kind = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK;
+  return lstrcmpiW(type, L"Button") == 0 && (kind <= BS_DEFPUSHBUTTON || kind == BS_OWNERDRAW);
 }
 
 inline bool dropped_down(HWND focus) {
@@ -304,7 +307,28 @@ inline bool handle_key(const MSG& message, HWND window, HWND primary, HWND cance
   return true;
 }
 
+// --- Kept values ----------------------------------------------------------------------------------
+
+// A value that is not there, or does not read as what it should be, leaves what the app has.
+inline void load_flag(const wchar_t* key, const wchar_t* name, bool& flag) {
+  DWORD on = 0, size = sizeof(on);
+  if (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, nullptr, &on, &size) == ERROR_SUCCESS) flag = on != 0;
+}
+inline void keep_flag(const wchar_t* key, const wchar_t* name, bool flag) {
+  const DWORD on = flag;
+  RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_DWORD, &on, sizeof(on));
+}
+inline bool kept_value(const wchar_t* key, const wchar_t* name, const wchar_t* value) {
+  wchar_t text[128] = L"";
+  DWORD size = sizeof(text);
+  return RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, nullptr, text, &size) == ERROR_SUCCESS && lstrcmpW(text, value) == 0;
+}
+inline void keep_value(const wchar_t* key, const wchar_t* name, const wchar_t* value) {
+  RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ, value, static_cast<DWORD>((lstrlenW(value) + 1) * sizeof(wchar_t)));
+}
+
 // --- Painting -------------------------------------------------------------------------------------
+
 
 // 0xRRGGBBAA painted over `behind` (GDI has no alpha for plain fills).
 inline COLORREF over(std::uint32_t rgba, COLORREF behind) {
@@ -326,6 +350,44 @@ inline void fill_round(HDC dc, const RECT& area, COLORREF color, int radius) {
   RoundRect(dc, area.left, area.top, area.right + 1, area.bottom + 1, 2 * radius, 2 * radius);
   SelectObject(dc, pen);
   SelectObject(dc, brush);
+}
+
+// The dark look of a check box or a radio has black text: this draws the same box with the text in the theme's color.
+FORGE_ONCE LRESULT draw_check(const NMCUSTOMDRAW& draw, UINT dpi) {
+  const HWND control = draw.hdr.hwndFrom;
+  const LONG kind = GetWindowLongW(control, GWL_STYLE) & BS_TYPEMASK;
+  if (draw.dwDrawStage != CDDS_PREPAINT || (kind != BS_AUTOCHECKBOX && kind != BS_AUTORADIOBUTTON)) return CDRF_DODEFAULT;
+  const int part = kind == BS_AUTOCHECKBOX ? BP_CHECKBOX : BP_RADIOBUTTON;
+  const bool disabled = (draw.uItemState & CDIS_DISABLED) != 0;
+  // Unchecked 1 to 4 and checked 5 to 8, the same for both: at rest, hot, pressed, disabled.
+  const int state = (SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED ? 5 : 1) +
+                    (disabled ? 3 : draw.uItemState & CDIS_SELECTED ? 2 : draw.uItemState & CDIS_HOT ? 1 : 0);
+  RECT area = draw.rc;
+  fill(draw.hdc, area, theme::color(COLOR_3DFACE));
+  const HTHEME look = OpenThemeData(control, L"Button");
+  SIZE box = {MulDiv(13, static_cast<int>(dpi), 96), MulDiv(13, static_cast<int>(dpi), 96)};
+  if (look) {
+    GetThemePartSize(look, draw.hdc, part, state, nullptr, TS_DRAW, &box);
+    const int top = (area.top + area.bottom - box.cy) / 2;
+    const RECT place = {area.left, top, area.left + box.cx, top + box.cy};
+    DrawThemeBackground(look, draw.hdc, part, state, &place, nullptr);
+    CloseThemeData(look);
+  }
+  const Text16 text(control);
+  area.left += box.cx + MulDiv(3, static_cast<int>(dpi), 96);
+  SetBkMode(draw.hdc, TRANSPARENT);
+  SetTextColor(draw.hdc, theme::color(disabled ? COLOR_GRAYTEXT : COLOR_BTNTEXT));
+  const LRESULT hidden = SendMessageW(control, WM_QUERYUISTATE, 0, 0);
+  const UINT format = DT_SINGLELINE | (hidden & UISF_HIDEACCEL ? DT_HIDEPREFIX : 0);
+  DrawTextW(draw.hdc, text.c_str(), -1, &area, format | DT_VCENTER);
+  if ((draw.uItemState & CDIS_FOCUS) && !(hidden & UISF_HIDEFOCUS)) {
+    RECT around = area;
+    DrawTextW(draw.hdc, text.c_str(), -1, &around, format | DT_CALCRECT);
+    const int top = (area.top + area.bottom - (around.bottom - around.top)) / 2;
+    around = {area.left - 1, top, around.right + 1, top + (around.bottom - around.top)};
+    DrawFocusRect(draw.hdc, &around);
+  }
+  return CDRF_SKIPDEFAULT;
 }
 
 // The answer to WM_CTLCOLORSTATIC and WM_CTLCOLORBTN.

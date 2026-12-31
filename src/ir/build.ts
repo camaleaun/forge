@@ -417,9 +417,8 @@ export function buildIr(input: BuildInput): { ir?: Ir; errors: string[]; icons?:
   openFrom(root);
   if (input.target === 'windows' && windows.length > 0) errors.push(`${file}: a second window is not available on Windows yet`);
 
-  const usesFlags = (node: Node): boolean => node.kind === 'checkbox' || node.kind === 'radio' || node.enabledBy !== undefined || node.visibleBy !== undefined || node.number !== undefined || node.children.some(usesFlags);
-  if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFlags) || (setup !== undefined && usesFlags(setup)))) errors.push(`${file}: <checkbox> and enabled are not available on Windows yet`);
-
+  const later = registeredFlags().some((flag) => flag.unsaved || flag.autostart || flag.associate);
+  if (input.target === 'windows' && later) errors.push(`${file}: unsaved(), autostart and associate are not available on Windows yet`);
   const usesFields = (node: Node): boolean => node.kind === 'group' || node.kind === 'input' || node.children.some(usesFields);
   if (input.target === 'windows' && ([root, ...windows.map((window) => window.root)].some(usesFields) || (setup !== undefined && usesFields(setup)))) errors.push(`${file}: <group> and <input> are not available on Windows yet`);
 

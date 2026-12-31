@@ -48,7 +48,7 @@ describe('given radios of two choices', () => {
     await says('<radio group={size} value="small">x</radio><radio group={size} value="small">y</radio>', /two <radio> of the same choice with the value "small"/);
     await says(`<radio group={size} value="small">x</radio><button enabled={is(size, 'huge')}>Go</button>`, /is\(…, "huge"\): no <radio> has that value/);
     assert.match((await build(BODY, 'macos', `const size = choice('small', { save: 'size' });\nconst tone = choice('dark', { save: 'size' });\n`)).errors.join('\n'), /"size" is used by two states/);
-    assert.match((await build(BODY, 'windows')).errors.join('\n'), /not available on Windows yet/);
+    assert.deepEqual((await build(BODY, 'windows')).errors, []);
   });
   it('when a group is off, then its radios are off too', async () => {
     const { ir, errors } = await build('<radio group={size} value="small">x</radio><radio group={size} value="big">y</radio><group title="G" enabled={is(size, \'big\')}><radio group={tone} value="dark">d</radio></group>');

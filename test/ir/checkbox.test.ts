@@ -36,7 +36,17 @@ describe('given checkboxes bound to states that are on or off', () => {
     assert.match((await build('<checkbox checked={true}>Start</checkbox>')).errors.join('\n'), /checked must be a state\(true\) or state\(false\)/);
     assert.match((await build('<text>{on}</text>')).errors.join('\n'), /is on or off: it cannot be shown as text/);
     assert.match((await build('<text enabled={on}>x</text>')).errors.join('\n'), /enabled is only supported on <button>, <checkbox>, <radio>, <input> and <group>/);
-    assert.match((await build(BOXES, 'windows')).errors.join('\n'), /<checkbox> and enabled are not available on Windows yet/);
+    assert.deepEqual((await build(BOXES, 'windows')).errors, []);
+  });
+  it('when a saved state also starts the app with the system, then Windows still refuses it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'forge-check-'));
+    try {
+      cpSync(fixture, dir, { recursive: true });
+      writeFileSync(join(dir, 'App.tsx'), `const on = state(false, { save: 'on', autostart: true });\nexport default function App() {\n  return (<window title="Main"><checkbox checked={on}>Start</checkbox></window>);\n}\n`);
+      assert.match((await buildProjectIr(dir, 'windows')).errors.join('\n'), /unsaved\(\), autostart and associate are not available on Windows yet/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
   it('when the preview is rendered, then each box starts as its state and what depends on an off state is disabled', async () => {
     const page = renderPage((await build(BOXES)).ir!);

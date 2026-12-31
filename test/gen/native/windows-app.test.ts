@@ -18,6 +18,7 @@ import { footerIr, titledStepsIr } from './steps-irs.ts';
 import { everythingIr } from './all-features-ir.ts';
 import { confirmSetupIr, setupIr } from './setup-irs.ts';
 import { followingIr } from './win-irs.ts';
+import { flagsIr } from './flags-ir.ts';
 import { iconIr } from '../icon-ir.ts';
 import { encodePng } from '../../../src/dmg/png.ts';
 
@@ -108,13 +109,14 @@ describe('given generated Windows apps', { skip }, () => {
   let resizing = '';
   let following = '';
   let asking = '';
+  let flags = '';
 
   before(async () => {
     base = mkdtempSync(join(tmpdir(), 'forge win app '));
     probe = compile(base, 'probe', [join(ROOT, 'test/gen/fixtures/win_probe.cpp')], { libs: ['user32.lib', 'gdi32.lib'] });
     const waiting = helloI18nIr();
     waiting.root.children[1].disabledDuringDownload = true;
-    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking] = await Promise.all([
+    [hello, steps, footer, translated, bundled, icons, marked, failed, colored, wrapped, everything, resizing, linked, screens, following, asking, flags] = await Promise.all([
       build('hello', helloIr(), {}, []),
       build('steps', titledStepsIr()),
       build('footer', footerIr()),
@@ -131,12 +133,33 @@ describe('given generated Windows apps', { skip }, () => {
       build('screens', setupIr()),
       build('following', followingIr(), { i18n: optionsFor({ appId: APP_ID }) }),
       build('asking', confirmSetupIr(), { i18n: optionsFor({ appId: APP_ID }) }),
+      build('flags', flagsIr()),
     ]);
   });
   after(() => {
     for (const child of running) child.kill();
     spawnSync('reg', ['delete', `HKCU\\Software\\${APP_ID}`, '/f']);
     rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+
+  it('when boxes and radios are clicked, then they change, enable and show what depends on them, and are kept', async () => {
+    // type x y w h state text: the state and the text of each visible control.
+    const shown = (dump: string[]) => dump.slice(1).map((line) => line.split(' ').slice(5).join(' ').replace('+focus', ''));
+    const app = open(flags, { FORGE_APPEARANCE: 'light' });
+    assert.deepEqual(shown(await app.drive('wait', '200', 'dump')), ['on More', 'on+checked Small', 'on Big', 'off Very big', 'on+checked Kept']);
+    assert.deepEqual(shown(await app.drive('tick', 'More', 'tick', 'Big', 'wait', '100', 'dump')), ['on+checked More', 'on Small', 'on+checked Big', 'on Very big', 'on Details', 'on+checked Kept']);
+    await app.drive('tick', 'Very big', 'tick', 'Kept', 'wait', '100');
+    const file = join(base, 'flags.bmp');
+    await app.drive('shot', file);
+    printWindow(file);
+    app.stop();
+    await app.exit;
+    const again = open(flags, { FORGE_APPEARANCE: 'dark' });
+    // "More" is not saved; the others come back.
+    assert.deepEqual(shown(await again.drive('wait', '200', 'dump')), ['on More', 'on Small', 'on+checked Big', 'on+checked Very big', 'on Kept']);
+    await again.drive('shot', file);
+    printWindow(file);
+    again.stop();
   });
 
   describe('and the command line of the hello app', () => {
